@@ -264,67 +264,47 @@ export function condenseAcademicSentence(
     Boolean(options?.preserveContrast) ||
     /\b(whereas|unlike|in contrast|differs from|compared (?:to|with)|rather than)\b/i.test(text);
 
-  // 4. Trim bloated secondary trailing clauses when sentence exceeds level budget
-  const wordLimit = level === 'short' ? 12 : level === 'detailed' ? 15 : 18;
+  // 4. Trim bloated secondary trailing clauses ONLY in short mode when sentence is overly verbose
+  //    In detailed and comprehensive modes, preserve full explanatory clauses, conditions, and rationales!
   const words = text.split(/\s+/).filter(Boolean);
 
-  if (!hasFormula && words.length > wordLimit) {
-    // Strip trailing "; additionally/moreover/furthermore ..." elaboration
+  if (level === 'short' && !hasFormula && words.length > 18) {
+    // Strip trailing "; additionally/moreover/furthermore ..." elaboration in short executive summaries
     const semiIdx = text.search(/;\s+(?:additionally|furthermore|moreover|consequently|in addition|similarly)\b/i);
-    if (semiIdx >= 24) {
+    if (semiIdx >= 28) {
       const head = text.slice(0, semiIdx).trim();
-      if (head.split(/\s+/).length >= 6) {
+      if (head.split(/\s+/).length >= 8) {
         text = head;
       }
     }
 
-    // If still long and not a contrast sentence, prune verbose trailing ", which ..." / ", thereby ..." / ", while also ..."
+    // Only trim non-restrictive relative glosses if still > 21 words and no critical mechanism/condition in tail
     const currentWords = text.split(/\s+/).filter(Boolean);
-    if (!hasContrast && currentWords.length > wordLimit) {
+    if (!hasContrast && currentWords.length > 21) {
       const relMatch = text.match(
-        /^(.{24,}?),\s+(?:which (?:often|typically|generally|essentially|ultimately|helps|allows|means|serves|is often)\b|thereby\b|in turn\b|thus allowing\b|especially when\b)(.+)$/i
+        /^(.{28,}?),\s+(?:which (?:often|typically|generally|essentially|ultimately)\b|in turn\b)(.+)$/i
       );
       if (relMatch) {
         const candidateHead = relMatch[1].trim();
         const tailText = relMatch[2];
-        const tailHasCriticalData = /[=→⇌]|(?:\d+(?:\.\d+)?\s*(?:%|°|m\/s|kg|mol|kJ|ATP|NADH))/.test(tailText);
+        const tailHasCriticalData =
+          /[=→⇌]|(?:\d+(?:\.\d+)?\s*(?:%|°|m\/s|kg|mol|kJ|ATP|NADH))/.test(tailText) ||
+          /\b(?:because|since|unless|prevents|enables|produces|causes|inhibits|triggers|synthesizes)\b/i.test(tailText);
         const headWords = candidateHead.split(/\s+/);
         const lastWord = headWords[headWords.length - 1]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-        if (headWords.length >= 6 && !tailHasCriticalData && !DANGLING_END_WORDS.has(lastWord)) {
+        if (headWords.length >= 8 && !tailHasCriticalData && !DANGLING_END_WORDS.has(lastWord)) {
           text = candidateHead;
         }
       }
     }
+  }
 
-    // Prune bloated trailing purpose/prepositional tails when sentence exceeds word budget
-    if (!hasContrast) {
-      const shortWords = text.split(/\s+/).filter(Boolean);
-      const triggerLen = level === 'short' ? wordLimit + 1 : wordLimit + 2;
-      if (shortWords.length > triggerLen) {
-        const tailCut = text.match(
-          /^(.{24,}?)\s+(?:so that\b|despite\b|prior to\b|before\s+(?:any|acknowledging)\b|across all\b|across the\b|in separate\b|without synchronized\b|to the client\b)(.+)$/i
-        );
-        if (tailCut) {
-          const candidateHead = tailCut[1].trim().replace(/,$/, '');
-          const tailText = tailCut[2];
-          const tailHasCriticalData = /[=→⇌]|(?:\d+(?:\.\d+)?\s*(?:%|°|m\/s|kg|mol|kJ|ATP|NADH))/.test(tailText);
-          const headWords = candidateHead.split(/\s+/);
-          const lastWord = headWords[headWords.length - 1]?.toLowerCase().replace(/[^a-z]/g, '') || '';
-          if (headWords.length >= 7 && !tailHasCriticalData && !DANGLING_END_WORDS.has(lastWord)) {
-            text = candidateHead;
-          }
-        }
-      }
-    }
-
-    // Remove verbose mid-sentence non-restrictive filler appositive (", in many respects, ")
-    const stillWords = text.split(/\s+/).filter(Boolean);
-    if (level !== 'comprehensive' && stillWords.length > wordLimit + 3) {
-      text = text.replace(
-        /,\s+(?:in (?:many|most|several) (?:cases|respects|ways)|as (?:generally|widely) understood|at least in part),/gi,
-        ','
-      );
-    }
+  // Remove purely empty verbal fillers across non-comprehensive levels without cutting substantive meaning
+  if (level !== 'comprehensive') {
+    text = text.replace(
+      /,\s+(?:in (?:many|most|several) (?:cases|respects|ways)|as (?:generally|widely) understood|at least in part),/gi,
+      ','
+    );
   }
 
   text = simplifyAcademicLanguage(text);
@@ -344,7 +324,7 @@ function parseSubjectPredicate(sentence: string): ParsedSubjectPredicate | null 
     return null;
   }
   const match = clean.match(
-    /^(?:The\s+)?([A-Z][A-Za-z0-9₀-₉'/-]*(?:\s+[A-Za-z0-9₀-₉'/-]+){0,3})\s+((?:is|are|was|were|has|have|can|converts?|produces?|synthesizes?|reduces?|increases?|causes?|drives?|occurs?|uses?|requires?|operates?|regulates?|measures?|represents?|contains?|stores?|transfers?|carries?|absorbs?|breaks?\s+down)\s+.{10,140})$/
+    /^(?:The\s+|An?\s+)?([A-Z][A-Za-z0-9₀-₉'/-]*(?:\s+[A-Za-z0-9₀-₉'/-]+){0,4})\s+((?:is|are|was|were|has|have|can|may|will|converts?|produces?|synthesizes?|catalyzes?|reduces?|increases?|causes?|drives?|occurs?|uses?|requires?|operates?|regulates?|measures?|represents?|contains?|stores?|transfers?|carries?|absorbs?|lowers?|breaks?\s+down|consists?|enforces?|maintains?|divides?|relies?|generates?|triggers?|prevents?|enables?|allows?|supports?|controls?|governs?|balances?)\s+.{10,240})$/
   );
   if (!match) return null;
   const subject = match[1].trim();
@@ -359,9 +339,40 @@ function parseSubjectPredicate(sentence: string): ParsedSubjectPredicate | null 
   };
 }
 
+function applyAntecedentContext(unit: AnalyzedUnit): string {
+  const text = unit.formattedText;
+  const sub = unit.antecedentSubject?.trim();
+  if (!sub) return text;
+  if (
+    /^(?:It\s+(?:should|must|can|may|might|will|could|would)\s+be\s+(?:noted|emphasized|remembered|highlighted|understood|observed|acknowledged|recognized|seen)\b|It\s+(?:is|was|has\s+been)\s+(?:important|worth|essential|critical|clear|evident|apparent|possible|likely|unlikely|true|widely|generally|broadly|commonly|often|noted|acknowledged|recognized|understood|observed|shown|established|assumed|estimated)\b)/i.test(
+      text.trim()
+    )
+  ) {
+    return text;
+  }
+  const isPluralSub = /s$/i.test(sub) && !/(?:sis|ss|us|is)$/i.test(sub);
+  if (
+    /^(?:It|This)\s+(?=(?:is|was|has|can|may|will|must|should|does|(?:(?:also|then|frequently|often|usually|typically|primarily|directly|subsequently|ultimately|further|nevertheless)\s+)?[a-z]+s\b))/i.test(
+      text
+    )
+  ) {
+    return text.replace(/^(?:It|This)\b/i, sub);
+  }
+  if (/^This\s+(?:process|mechanism|pathway|method|system|principle|reaction|effect|technique|phenomenon|structure|approach|concept|stage|phase)\b/i.test(text)) {
+    return text.replace(
+      /^This\s+(?:process|mechanism|pathway|method|system|principle|reaction|effect|technique|phenomenon|structure|approach|concept|stage|phase)\b/i,
+      sub
+    );
+  }
+  if (isPluralSub && /^(?:They|These)\s+/i.test(text)) {
+    return text.replace(/^(?:They|These)\b/i, sub);
+  }
+  return text;
+}
+
 /**
  * Merges and condenses related study units (including units originating across
- * different pages or sections) into fewer, tighter, non-repetitive synthesized points.
+ * different pages or sections) into cohesive, non-repetitive synthesized study notes.
  */
 export function fuseRelatedUnits(
   units: AnalyzedUnit[],
@@ -374,7 +385,8 @@ export function fuseRelatedUnits(
 
   const condensedItems = units
     .map((u) => {
-      const condensed = condenseAcademicSentence(u.formattedText, level);
+      const contextualText = applyAntecedentContext(u);
+      const condensed = condenseAcademicSentence(contextualText, level);
       return {
         unit: u,
         condensed,
@@ -386,6 +398,7 @@ export function fuseRelatedUnits(
 
   const usedIndices = new Set<number>();
   const fusedOutputs: string[] = [];
+  const maxMergedWords = level === 'short' ? 22 : level === 'detailed' ? 46 : 64;
 
   for (let i = 0; i < condensedItems.length; i++) {
     if (fusedOutputs.length >= maxItems) break;
@@ -395,7 +408,7 @@ export function fuseRelatedUnits(
     const primary = condensedItems[i];
     let mergedText = primary.condensed;
 
-    // Look ahead for a complementary unit on the exact same core subject (same section OR different page)
+    // Look ahead for complementary units sharing the same core subject (across paragraphs or pages)
     if (primary.parsed) {
       for (let j = i + 1; j < condensedItems.length; j++) {
         if (usedIndices.has(j)) continue;
@@ -405,12 +418,12 @@ export function fuseRelatedUnits(
 
         const sim = tokenSimilarity(primary.tokens, secondary.tokens);
         // If essentially identical, absorb without adding bloat
-        if (sim.containment >= 0.72) {
+        if (sim.containment >= 0.78 && sim.jaccard >= 0.62) {
           usedIndices.add(j);
           continue;
         }
 
-        // Merge distinct predicates cleanly under one synthesized sentence when compact
+        // Merge distinct predicates cleanly under one synthesized academic explanation
         const pred1 = primary.parsed.predicate.replace(/^also\s+/i, '');
         const pred2 = secondary.parsed.predicate.replace(/^also\s+/i, '');
         const isDef1 = /^(?:is|are)\s+(?:a|an|the)\s+/i.test(pred1);
@@ -419,15 +432,17 @@ export function fuseRelatedUnits(
         let candidateMerge = '';
         if (isDef1 && isAction2) {
           const appositive = pred1.replace(/^(?:is|are)\s+/i, '');
-          if (appositive.split(/\s+/).length <= 10) {
+          if (appositive.split(/\s+/).length <= 14) {
             candidateMerge = `${primary.parsed.subject} (${appositive}) ${pred2}`;
+          } else {
+            candidateMerge = `${primary.parsed.subject} ${pred1}; moreover, it ${pred2}`;
           }
         } else {
           candidateMerge = `${primary.parsed.subject} ${pred1}, and ${pred2}`;
         }
 
         const mergeWords = candidateMerge.split(/\s+/).filter(Boolean).length;
-        if (candidateMerge && mergeWords <= (level === 'short' ? 18 : 30)) {
+        if (candidateMerge && mergeWords <= maxMergedWords) {
           mergedText = finalizeSentencePunctuation(candidateMerge);
           usedIndices.add(j);
           break;
@@ -440,7 +455,15 @@ export function fuseRelatedUnits(
     const alreadyCovered = fusedOutputs.some((prev) => {
       const prevToks = contentTokens(prev);
       const { jaccard, containment } = tokenSimilarity(mergedToks, prevToks);
-      return jaccard >= 0.6 || containment >= 0.76;
+      if (jaccard >= 0.72) return true;
+      if (containment >= 0.84) {
+        let novel = 0;
+        for (const t of mergedToks) {
+          if (t.length >= 4 && !prevToks.has(t)) novel++;
+        }
+        return novel < 2;
+      }
+      return false;
     });
     if (alreadyCovered) continue;
 
@@ -505,13 +528,15 @@ export function composeDocumentOverview(
 
   if (namedSections.length >= 2) {
     const sampleHeadings =
-      namedSections.length <= 3
+      namedSections.length <= 4
         ? namedSections
-        : [
-            namedSections[0],
-            namedSections[Math.floor(namedSections.length / 2)],
-            namedSections[namedSections.length - 1],
-          ];
+        : level === 'comprehensive'
+          ? selectDistributedSections(namedSections, Math.min(6, namedSections.length))
+          : [
+              namedSections[0],
+              namedSections[Math.floor(namedSections.length / 2)],
+              namedSections[namedSections.length - 1],
+            ];
     const uniqueSample = Array.from(new Set(sampleHeadings));
     const coreThemes =
       uniqueSample.length >= 2
@@ -522,21 +547,21 @@ export function composeDocumentOverview(
       level === 'short'
         ? `Key areas: ${coreThemes}.`
         : level === 'detailed'
-          ? `Covers ${coreThemes}.`
-          : `Covers ${namedSections.length} sections: ${coreThemes}.`;
+          ? `Key topics include ${coreThemes}.`
+          : `Covers ${namedSections.length} core topics spanning ${coreThemes}.`;
     parts.push(scopeLine);
   } else if (profile.keyPhrases.length >= 3) {
-    const topPhrases = profile.keyPhrases.slice(0, 3).join(', ');
-    parts.push(`Focus: ${topPhrases}.`);
+    const topPhrases = profile.keyPhrases.slice(0, 4).join(', ');
+    parts.push(`Focuses on ${topPhrases}.`);
   }
 
-  // Add a distinct synthesis anchor from middle/late document only for longer Comprehensive documents
-  if (level === 'comprehensive' && profile.units.length >= 26 && rankedProse.length >= 2) {
+  // Add a distinct synthesis anchor from middle/late document when long multi-part material warrants integration
+  if (level !== 'short' && profile.units.length >= 26 && rankedProse.length >= 2) {
     const leadToks = contentTokens(thesisSentence);
     const lateAnchor = rankedProse.find((u) => {
       if (usedFingerprints.includes(u.fingerprint)) return false;
       const sim = tokenSimilarity(leadToks, u.tokens);
-      return sim.containment < 0.45 && u.orderIndex >= Math.floor(profile.units.length * 0.35);
+      return sim.containment < 0.45 && u.orderIndex >= Math.floor(profile.units.length * 0.4);
     });
     if (lateAnchor) {
       const condensedAnchor = condenseAcademicSentence(lateAnchor.formattedText, level);
@@ -549,7 +574,7 @@ export function composeDocumentOverview(
 
   const combined = sanitizeFn(parts.join(' ').replace(/\s{2,}/g, ' ').trim());
   return {
-    overview: level !== 'comprehensive' ? simplifyAcademicLanguage(combined, profile.definitions) : combined,
+    overview: level === 'short' ? simplifyAcademicLanguage(combined, profile.definitions) : combined,
     usedFingerprints,
   };
 }
@@ -593,9 +618,9 @@ export function composeFinalRecap(
     return [];
   }
 
-  const isLargeDoc = profile.units.length >= 25;
+  const isLargeDoc = profile.units.length >= 28;
   const recapTarget =
-    level === 'comprehensive' ? (isLargeDoc ? 4 : 2) : level === 'detailed' ? (isLargeDoc ? 3 : 2) : 2;
+    level === 'comprehensive' ? (isLargeDoc ? 5 : 1) : level === 'detailed' ? (isLargeDoc ? 3 : 1) : 1;
   const recap: string[] = [];
   const excludedPool = [...keyTakeaways, ...excludedTexts];
   const excludedFps = new Set(excludedPool.map((t) => normalizedFingerprint(t)));
@@ -611,11 +636,24 @@ export function composeFinalRecap(
     });
   };
 
-  // 1. High-level progression synthesis when sections span multiple chapters (never echoes Cause & Formula Checks)
+  const isPairAlreadyMentioned = (a: string, b: string): boolean => {
+    const al = a.toLowerCase();
+    const bl = b.toLowerCase();
+    return excludedPool.some((txt) => {
+      const tl = txt.toLowerCase();
+      return tl.includes(al) && tl.includes(bl);
+    });
+  };
+
+  // 1. High-level progression synthesis when sections span multiple chapters (skip if already stated in overview/revision)
   const namedSecs = profile.sections
     .map((s) => s.heading)
     .filter((h) => !/^Page \d+$/i.test(h) && !/^Core Content$/i.test(h));
-  if (namedSecs.length >= 2 && recap.length < recapTarget) {
+  if (
+    namedSecs.length >= 2 &&
+    recap.length < recapTarget &&
+    !isPairAlreadyMentioned(namedSecs[0], namedSecs[namedSecs.length - 1])
+  ) {
     const arcNote = sanitizeFn(
       `Core Arc: Progresses from ${namedSecs[0]} through ${namedSecs[namedSecs.length - 1]}.`
     );
@@ -625,8 +663,9 @@ export function composeFinalRecap(
   }
 
   // 2. Cross-section integration synthesis ONLY if not already covered in Cause & Formula Checks
-  for (const rel of profile.sectionRelationships.slice(0, 2)) {
+  for (const rel of profile.sectionRelationships) {
     if (recap.length >= recapTarget) break;
+    if (isPairAlreadyMentioned(rel.fromSection, rel.toSection)) continue;
     const concepts = rel.sharedConcepts.slice(0, 2).join(' and ');
     if (!concepts) continue;
     const note = sanitizeFn(

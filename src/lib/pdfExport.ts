@@ -376,7 +376,22 @@ export function buildSummaryPdfBytes(rawSummary: StructuredSummary): Uint8Array 
       if (diag.caption) {
         pushBody(diag.caption, { indentPt: 10, font: 'F3' });
       }
-      if (diag.nodes && diag.nodes.length > 0) {
+      if (diag.timelineEvents && diag.timelineEvents.length > 0) {
+        for (const ev of diag.timelineEvents) {
+          pushBody(`- [${ev.dateLabel}] ${ev.title}: ${ev.detail}`, { indentPt: 12, size: 9.5 });
+        }
+      } else if (diag.chartSpec && diag.chartSpec.items.length > 0) {
+        for (const item of diag.chartSpec.items) {
+          pushBody(`- ${item.label}: ${item.formattedValue}`, { indentPt: 12, size: 9.5 });
+        }
+      } else if (diag.infographicSpec && diag.infographicSpec.pillars.length > 0) {
+        for (const pillar of diag.infographicSpec.pillars) {
+          pushBody(
+            `- ${pillar.title}${pillar.metricOrTag ? ` (${pillar.metricOrTag})` : ''}: ${pillar.summary}`,
+            { indentPt: 12, size: 9.5 }
+          );
+        }
+      } else if (diag.nodes && diag.nodes.length > 0) {
         pushBody(
           `Components: ${diag.nodes.map((n) => (n.sublabel ? `${n.label} (${n.sublabel})` : n.label)).join(' -> ')}`,
           { indentPt: 12 }

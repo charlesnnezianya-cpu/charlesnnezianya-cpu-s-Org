@@ -10,7 +10,10 @@ export type EducationalDiagramType =
   | 'comparison_matrix'
   | 'cartesian_plot'
   | 'scientific_system'
-  | 'candlestick_chart';
+  | 'candlestick_chart'
+  | 'timeline'
+  | 'data_chart'
+  | 'infographic';
 
 export interface DiagramNode {
   id: string;
@@ -73,12 +76,59 @@ export interface CandlestickChartSpec {
   trendNote?: string;
 }
 
+export interface TimelineMilestone {
+  id: string;
+  dateLabel: string;
+  sortKey: number;
+  title: string;
+  detail: string;
+  category?: string;
+  tone?: DiagramNode['tone'];
+}
+
+export interface DataChartBarItem {
+  id: string;
+  label: string;
+  value: number;
+  formattedValue: string;
+  detail?: string;
+  tone?: DiagramNode['tone'];
+}
+
+export interface DataChartSpec {
+  chartKind: 'bar' | 'trend' | 'proportion';
+  unit?: string;
+  xAxisLabel?: string;
+  yAxisLabel?: string;
+  sourceContextNote?: string;
+  items: DataChartBarItem[];
+}
+
+export interface InfographicPillar {
+  id: string;
+  title: string;
+  summary: string;
+  metricOrTag?: string;
+  detail: string;
+  tone?: DiagramNode['tone'];
+}
+
+export interface InfographicSpec {
+  centralTheme: string;
+  themeDetail?: string;
+  disciplineLabel: string;
+  pillars: InfographicPillar[];
+  synthesisTakeaway?: string;
+}
+
 export interface EducationalDiagramSpec {
   id?: string;
   type: EducationalDiagramType;
   title: string;
   subject?: string;
   caption?: string;
+  targetConceptHeading?: string;
+  flowMode?: 'linear' | 'cycle' | 'branching';
   nodes?: DiagramNode[];
   edges?: DiagramEdge[];
   columns?: string[];
@@ -88,6 +138,9 @@ export interface EducationalDiagramSpec {
   series?: PlotSeries[];
   annotations?: { x: number; y: number; text: string }[];
   candlestickSpec?: CandlestickChartSpec;
+  timelineEvents?: TimelineMilestone[];
+  chartSpec?: DataChartSpec;
+  infographicSpec?: InfographicSpec;
 }
 
 export interface UserProfile {
@@ -188,7 +241,8 @@ export type SummaryVisualTargetSection =
   | 'classifications'
   | 'processes'
   | 'distinctions'
-  | 'formulas';
+  | 'formulas'
+  | 'facts';
 
 export type SummaryVisualType =
   | 'illustration'
@@ -196,7 +250,10 @@ export type SummaryVisualType =
   | 'concept_map'
   | 'process_sequence'
   | 'comparative_visual'
-  | 'spatial_scene';
+  | 'spatial_scene'
+  | 'timeline'
+  | 'chart'
+  | 'infographic';
 
 export interface SummaryVisualVerifiedLabel {
   label: string;

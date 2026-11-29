@@ -17,6 +17,9 @@ const VISUAL_TYPE_LABEL: Record<SummaryVisualAid['visualType'], string> = {
   process_sequence: 'Process Sequence',
   comparative_visual: 'Comparative Visual',
   spatial_scene: 'Spatial Composition',
+  timeline: 'Chronological Timeline',
+  chart: 'Quantitative Chart',
+  infographic: 'Topic Infographic',
 };
 
 /**

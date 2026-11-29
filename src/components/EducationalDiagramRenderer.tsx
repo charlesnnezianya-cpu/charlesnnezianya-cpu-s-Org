@@ -1,5 +1,17 @@
 import React, { useId, useMemo, useState } from 'react';
-import { GitBranch, Info, Layers, LineChart, Table2 } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  GitBranch,
+  Info,
+  Layers,
+  LayoutGrid,
+  LineChart,
+  RotateCcw,
+  Table2,
+} from 'lucide-react';
 import type { DiagramEdge, DiagramNode, EducationalDiagramSpec } from '../types/brainstine';
 
 interface EducationalDiagramRendererProps {
@@ -97,24 +109,44 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
   const TypeIcon =
     spec.type === 'cartesian_plot' || spec.type === 'candlestick_chart'
       ? LineChart
-      : spec.type === 'comparison_matrix'
-        ? Table2
-        : spec.type === 'scientific_system'
-          ? Layers
-          : GitBranch;
+      : spec.type === 'data_chart'
+        ? BarChart3
+        : spec.type === 'timeline'
+          ? Clock
+          : spec.type === 'infographic'
+            ? LayoutGrid
+            : spec.type === 'comparison_matrix'
+              ? Table2
+              : spec.type === 'scientific_system'
+                ? Layers
+                : GitBranch;
 
   const typeLabel =
     spec.type === 'process_flow'
-      ? 'Process Diagram'
+      ? spec.flowMode === 'cycle'
+        ? 'Feedback & Cycle Diagram'
+        : spec.flowMode === 'branching'
+          ? 'Decision & Pathway Flowchart'
+          : 'Process Flowchart'
       : spec.type === 'concept_map'
         ? 'Concept Map'
         : spec.type === 'comparison_matrix'
           ? 'Comparison Visual'
           : spec.type === 'cartesian_plot'
             ? 'Quantitative Plot'
-            : spec.type === 'candlestick_chart'
-              ? 'Price Action & OHLC Chart'
-              : 'Labeled System Diagram';
+            : spec.type === 'data_chart'
+              ? spec.chartSpec?.chartKind === 'proportion'
+                ? 'Proportional Breakdown Chart'
+                : spec.chartSpec?.chartKind === 'trend'
+                  ? 'Quantitative Trend Chart'
+                  : 'Quantitative Bar Chart'
+              : spec.type === 'timeline'
+                ? 'Chronological Timeline'
+                : spec.type === 'infographic'
+                  ? 'Visual Study Infographic'
+                  : spec.type === 'candlestick_chart'
+                    ? 'Price Action & OHLC Chart'
+                    : 'Labeled System Diagram';
 
   const renderProcessOrConceptSvg = () => {
     if (nodes.length === 0) return null;
@@ -211,6 +243,55 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
           const fromPos = positions.get(edge.from);
           const toPos = positions.get(edge.to);
           if (!fromPos || !toPos) return null;
+
+          const isCycleBackEdge =
+            isProcess &&
+            spec.flowMode === 'cycle' &&
+            nodes.length >= 3 &&
+            edge.from === nodes[nodes.length - 1].id &&
+            edge.to === nodes[0].id;
+
+          if (isCycleBackEdge) {
+            const sx = fromPos.x + boxW / 2;
+            const sy = fromPos.y + boxH + 2;
+            const ex = toPos.x + boxW / 2;
+            const ey = toPos.y + boxH + 6;
+            const curveDepth = Math.max(sy, ey) + 26;
+            const pathD = `M ${sx} ${sy} C ${sx} ${curveDepth}, ${ex} ${curveDepth}, ${ex} ${ey}`;
+            const labelX = (sx + ex) / 2;
+            const labelY = curveDepth - 6;
+            return (
+              <g key={`edge-${idx}`}>
+                <path
+                  d={pathD}
+                  fill="none"
+                  strokeWidth="1.8"
+                  strokeDasharray="5 4"
+                  className="stroke-emerald-600/80 dark:stroke-emerald-400/80"
+                  markerEnd={`url(#arrow-${markerId})`}
+                />
+                {edge.label && (
+                  <g transform={`translate(${labelX}, ${labelY})`}>
+                    <rect
+                      x={-44}
+                      y={-9}
+                      width={88}
+                      height={18}
+                      rx={5}
+                      className="fill-emerald-50 stroke-emerald-200 dark:fill-emerald-950/90 dark:stroke-emerald-700"
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      className="fill-emerald-700 text-[9px] font-semibold dark:fill-emerald-300"
+                    >
+                      {edge.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          }
 
           const x1 = fromPos.x + boxW / 2;
           const y1 = fromPos.y + boxH / 2;
@@ -960,6 +1041,462 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
     );
   };
 
+  const renderTimeline = () => {
+    const events = spec.timelineEvents ?? [];
+    if (events.length === 0) return null;
+
+    return (
+      <div className="space-y-3 p-1">
+        <div className="relative pl-5 sm:pl-6">
+          <div
+            className="absolute bottom-3 left-2 top-3 w-px bg-slate-200 dark:bg-slate-700"
+            aria-hidden="true"
+          />
+          <ol className="space-y-2.5">
+            {events.map((ev, idx) => {
+              const isSelected = selectedNodeId === ev.id;
+              return (
+                <li key={ev.id} className="relative">
+                  <span
+                    className={`absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-xs border transition-colors sm:-left-[23px] ${
+                      isSelected
+                        ? 'border-blue-700 bg-blue-600 dark:border-sky-300 dark:bg-sky-400'
+                        : idx === 0
+                          ? 'border-blue-600 bg-white dark:border-sky-400 dark:bg-slate-900'
+                          : idx === events.length - 1
+                            ? 'border-emerald-600 bg-emerald-500 dark:border-emerald-400'
+                            : 'border-slate-400 bg-white dark:border-slate-500 dark:bg-slate-900'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNodeId(isSelected ? null : ev.id)}
+                    aria-pressed={isSelected}
+                    className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                      isSelected
+                        ? 'border-blue-500 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-950/45'
+                        : 'border-slate-200/90 bg-slate-50/50 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-900/45 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold tracking-tight text-blue-700 tabular-nums dark:text-sky-300">
+                        {ev.dateLabel}
+                      </span>
+                      {ev.category && (
+                        <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                          {ev.category}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 font-display text-xs font-semibold text-slate-900 dark:text-white">
+                      {ev.title}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-slate-600 line-clamp-2 dark:text-slate-300">
+                      {ev.detail}
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </div>
+    );
+  };
+
+  const renderDataChartSvg = () => {
+    const cs = spec.chartSpec;
+    if (!cs || !cs.items || cs.items.length === 0) return null;
+    const items = cs.items;
+
+    const paletteFill = (tone?: DiagramNode['tone']) =>
+      tone === 'success'
+        ? '#059669'
+        : tone === 'warning'
+          ? '#D97706'
+          : tone === 'accent'
+            ? '#0284C7'
+            : tone === 'neutral'
+              ? '#64748B'
+              : '#1D4ED8';
+
+    if (cs.chartKind === 'proportion') {
+      const total = items.reduce((sum, it) => sum + Math.max(0, it.value), 0) || 1;
+      return (
+        <div className="space-y-3 p-1.5">
+          <div className="flex h-6 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+            {items.map((item) => {
+              const pct = Math.max(4, (item.value / total) * 100);
+              const isSelected = selectedNodeId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={`${item.label}: ${item.formattedValue}`}
+                  onClick={() => setSelectedNodeId(isSelected ? null : item.id)}
+                  style={{ width: `${pct}%`, backgroundColor: paletteFill(item.tone) }}
+                  className={`h-full transition-opacity focus:outline-none ${
+                    isSelected ? 'ring-2 ring-inset ring-white dark:ring-slate-950' : 'hover:opacity-90'
+                  }`}
+                  aria-label={`${item.label}: ${item.formattedValue}`}
+                />
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {items.map((item) => {
+              const isSelected = selectedNodeId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedNodeId(isSelected ? null : item.id)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-950/45'
+                      : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-900/45 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-xs"
+                      style={{ backgroundColor: paletteFill(item.tone) }}
+                    />
+                    <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                      {item.label}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
+                    {item.formattedValue}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (cs.chartKind === 'trend') {
+      const svgW = 660;
+      const svgH = 260;
+      const padL = 54;
+      const padR = 26;
+      const padT = 28;
+      const padB = 48;
+      const plotW = svgW - padL - padR;
+      const plotH = svgH - padT - padB;
+
+      const vals = items.map((i) => i.value);
+      const rawMax = Math.max(...vals);
+      const rawMin = Math.min(0, Math.min(...vals));
+      const maxV = rawMax + Math.max(1, (rawMax - rawMin) * 0.16);
+      const minV = rawMin;
+
+      const mapX = (idx: number) =>
+        items.length === 1 ? padL + plotW / 2 : padL + (idx / (items.length - 1)) * plotW;
+      const mapY = (val: number) =>
+        padT + plotH - ((val - minV) / Math.max(0.001, maxV - minV)) * plotH;
+
+      const pts = items.map((it, idx) => `${mapX(idx)},${mapY(it.value)}`).join(' ');
+      const areaPts = `${padL},${padT + plotH} ${pts} ${mapX(items.length - 1)},${padT + plotH}`;
+
+      return (
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="h-auto w-full select-none"
+          role="img"
+          aria-label={spec.title}
+        >
+          {[0, 0.25, 0.5, 0.75, 1].map((t, i) => {
+            const y = padT + plotH * (1 - t);
+            const tickVal = minV + (maxV - minV) * t;
+            return (
+              <g key={`t-${i}`}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={padL + plotW}
+                  y2={y}
+                  className="stroke-slate-200 dark:stroke-slate-800"
+                  strokeWidth="1"
+                />
+                <text
+                  x={padL - 8}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="fill-slate-500 font-mono text-[9.5px] dark:fill-slate-400"
+                >
+                  {Number(tickVal.toFixed(1))}
+                </text>
+              </g>
+            );
+          })}
+          <line
+            x1={padL}
+            y1={padT}
+            x2={padL}
+            y2={padT + plotH}
+            className="stroke-slate-400 dark:stroke-slate-600"
+            strokeWidth="1.4"
+          />
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={padL + plotW}
+            y2={padT + plotH}
+            className="stroke-slate-400 dark:stroke-slate-600"
+            strokeWidth="1.4"
+          />
+          <polygon points={areaPts} className="fill-blue-500/10 dark:fill-sky-400/15" />
+          <polyline
+            fill="none"
+            stroke="#0284C7"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={pts}
+          />
+          {items.map((item, idx) => {
+            const cx = mapX(idx);
+            const cy = mapY(item.value);
+            const isSelected = selectedNodeId === item.id;
+            return (
+              <g
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedNodeId(isSelected ? null : item.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedNodeId(isSelected ? null : item.id);
+                  }
+                }}
+                className="cursor-pointer focus:outline-none"
+              >
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={isSelected ? 6.5 : 4.8}
+                  fill="#0284C7"
+                  className="stroke-white dark:stroke-slate-900"
+                  strokeWidth="2"
+                />
+                <text
+                  x={cx}
+                  y={cy - 10}
+                  textAnchor="middle"
+                  className="fill-slate-800 font-mono text-[10px] font-bold dark:fill-sky-200"
+                >
+                  {item.formattedValue}
+                </text>
+                <text
+                  x={cx}
+                  y={padT + plotH + 18}
+                  textAnchor="middle"
+                  className="fill-slate-600 text-[10px] font-medium dark:fill-slate-300"
+                >
+                  {item.label.length > 16 ? `${item.label.slice(0, 15)}…` : item.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      );
+    }
+
+    // Default: Crisp Horizontal/Vertical Bar Comparison Chart
+    const svgW = 660;
+    const rowH = 38;
+    const padL = 178;
+    const padR = 82;
+    const padT = 16;
+    const padB = 22;
+    const svgH = padT + items.length * rowH + padB;
+    const plotW = svgW - padL - padR;
+    const maxVal = Math.max(...items.map((i) => i.value), 1);
+
+    return (
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        className="h-auto w-full select-none"
+        role="img"
+        aria-label={spec.title}
+      >
+        {[0, 0.5, 1].map((t, i) => {
+          const x = padL + plotW * t;
+          return (
+            <line
+              key={`bg-${i}`}
+              x1={x}
+              y1={padT - 4}
+              x2={x}
+              y2={svgH - padB}
+              className="stroke-slate-200 dark:stroke-slate-800"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        {items.map((item, idx) => {
+          const y = padT + idx * rowH;
+          const barW = Math.max(8, (item.value / maxVal) * plotW);
+          const isSelected = selectedNodeId === item.id;
+          return (
+            <g
+              key={item.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => setSelectedNodeId(isSelected ? null : item.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelectedNodeId(isSelected ? null : item.id);
+                }
+              }}
+              className="cursor-pointer focus:outline-none"
+            >
+              <text
+                x={padL - 10}
+                y={y + 18}
+                textAnchor="end"
+                className="fill-slate-700 text-[11px] font-medium dark:fill-slate-200"
+              >
+                {item.label.length > 24 ? `${item.label.slice(0, 23)}…` : item.label}
+              </text>
+              <rect
+                x={padL}
+                y={y + 5}
+                width={plotW}
+                height={20}
+                rx={5}
+                className="fill-slate-100 dark:fill-slate-800/70"
+              />
+              <rect
+                x={padL}
+                y={y + 5}
+                width={barW}
+                height={20}
+                rx={5}
+                fill={paletteFill(item.tone)}
+                stroke={isSelected ? '#0F172A' : 'none'}
+                strokeWidth={isSelected ? 1.5 : 0}
+              />
+              <text
+                x={padL + barW + 8}
+                y={y + 19}
+                className="fill-slate-900 font-mono text-[11px] font-bold tabular-nums dark:fill-white"
+              >
+                {item.formattedValue}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    );
+  };
+
+  const renderInfographic = () => {
+    const info = spec.infographicSpec;
+    if (!info || !info.pillars || info.pillars.length === 0) return null;
+
+    return (
+      <div className="space-y-3 p-1">
+        <div className="rounded-lg border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-blue-700 dark:text-sky-400">
+            {info.disciplineLabel}
+          </p>
+          <h6 className="mt-0.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+            {info.centralTheme}
+          </h6>
+          {info.themeDetail && (
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              {info.themeDetail}
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {info.pillars.map((pillar, idx) => {
+            const isSelected = selectedNodeId === pillar.id;
+            const toneBadge =
+              pillar.tone === 'success'
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : pillar.tone === 'warning'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : pillar.tone === 'accent'
+                    ? 'text-sky-700 dark:text-sky-300'
+                    : 'text-blue-700 dark:text-cyan-300';
+            return (
+              <button
+                key={pillar.id}
+                type="button"
+                onClick={() => setSelectedNodeId(isSelected ? null : pillar.id)}
+                aria-pressed={isSelected}
+                className={`flex flex-col justify-between rounded-lg border p-3 text-left transition-colors ${
+                  isSelected
+                    ? 'border-blue-500 bg-blue-50/60 dark:border-sky-400 dark:bg-sky-950/40'
+                    : 'border-slate-200/90 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={`font-mono text-[11px] font-bold tabular-nums ${toneBadge}`}>
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    {pillar.metricOrTag && (
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                        {pillar.metricOrTag}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 font-display text-xs font-semibold text-slate-900 dark:text-white">
+                    {pillar.title}
+                  </p>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    {pillar.summary}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {info.synthesisTakeaway && (
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300">
+            <span className="font-semibold text-slate-900 dark:text-white">Key Synthesis: </span>
+            {info.synthesisTakeaway}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Ordered interactive items for step-by-step progression on sequential/timeline visuals
+  const stepItems = useMemo(() => {
+    if (spec.type === 'timeline' && spec.timelineEvents && spec.timelineEvents.length >= 2) {
+      return spec.timelineEvents.map((e) => e.id);
+    }
+    if (spec.type === 'process_flow' && nodes.length >= 2) {
+      return nodes.map((n) => n.id);
+    }
+    return [];
+  }, [spec.type, spec.timelineEvents, nodes]);
+
+  const activeStepIdx = selectedNodeId ? stepItems.indexOf(selectedNodeId) : -1;
+
+  const handleStepDelta = (delta: number) => {
+    if (stepItems.length === 0) return;
+    if (activeStepIdx === -1) {
+      setSelectedNodeId(delta > 0 ? stepItems[0] : stepItems[stepItems.length - 1]);
+      return;
+    }
+    const nextIdx = (activeStepIdx + delta + stepItems.length) % stepItems.length;
+    setSelectedNodeId(stepItems[nextIdx]);
+  };
+
   return (
     <figure
       className={`my-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/80 dark:border-slate-700/80 dark:bg-slate-900/60 ${
@@ -981,12 +1518,47 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
             </p>
           </div>
         </div>
-        {nodes.some((n) => n.detail) && (
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            <Info className="h-3 w-3" aria-hidden="true" />
-            <span>Tap a block for notes</span>
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {stepItems.length >= 2 && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <button
+                type="button"
+                onClick={() => handleStepDelta(-1)}
+                aria-label="Previous stage"
+                className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span className="px-1 font-mono text-[10.5px] tabular-nums">
+                {activeStepIdx >= 0 ? `${activeStepIdx + 1}/${stepItems.length}` : 'Step'}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleStepDelta(1)}
+                aria-label="Next stage"
+                className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              {activeStepIdx >= 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedNodeId(null)}
+                  aria-label="Reset stage highlight"
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+          {nodes.some((n) => n.detail) && stepItems.length < 2 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <Info className="h-3 w-3" aria-hidden="true" />
+              <span>Tap a block for notes</span>
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-slate-800 dark:bg-[#0B1426]">
@@ -996,9 +1568,15 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
             ? renderCartesianPlotSvg()
             : spec.type === 'candlestick_chart'
               ? renderCandlestickChartSvg()
-              : spec.type === 'scientific_system'
-                ? renderScientificSystemSvg()
-                : renderProcessOrConceptSvg()}
+              : spec.type === 'timeline'
+                ? renderTimeline()
+                : spec.type === 'data_chart'
+                  ? renderDataChartSvg()
+                  : spec.type === 'infographic'
+                    ? renderInfographic()
+                    : spec.type === 'scientific_system'
+                      ? renderScientificSystemSvg()
+                      : renderProcessOrConceptSvg()}
       </div>
 
       {spec.type === 'cartesian_plot' && (spec.series?.length ?? 0) > 1 && (
@@ -1041,3 +1619,4 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
     </figure>
   );
 });
+

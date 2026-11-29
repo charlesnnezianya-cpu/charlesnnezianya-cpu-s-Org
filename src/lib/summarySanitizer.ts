@@ -132,7 +132,11 @@ function cleanSingleLineSourceAndPageRefs(line: string): string {
   out = out.replace(/^[,;:]+\s*/, '');
 
   // Capitalize first alphabetic character of a plain prose line when stripped lead-in left lowercase
-  if (/^[a-z]/.test(out) && !/^[a-z]\)/.test(out)) {
+  if (
+    /^[a-z]/.test(out) &&
+    !/^[a-z]\)/.test(out) &&
+    !/^(?:e\.g\.|i\.e\.|pH|pKa|mRNA|tRNA|rRNA|cDNA|d[A-Za-z0-9Δ]*\/d[A-Za-z0-9]+|[a-z]\s*=)/.test(out)
+  ) {
     out = out.charAt(0).toUpperCase() + out.slice(1);
   }
 
@@ -326,6 +330,52 @@ export function sanitizeStructuredSummary(summary: StructuredSummary): Structure
                   })),
                 }
               : {}),
+            ...(d.timelineEvents
+              ? {
+                  timelineEvents: d.timelineEvents.map((ev) => ({
+                    ...ev,
+                    dateLabel: cleanStr(ev.dateLabel),
+                    title: cleanStr(ev.title),
+                    detail: cleanStr(ev.detail),
+                    ...(ev.category ? { category: cleanStr(ev.category) } : {}),
+                  })),
+                }
+              : {}),
+            ...(d.chartSpec
+              ? {
+                  chartSpec: {
+                    ...d.chartSpec,
+                    items: (d.chartSpec.items || []).map((it) => ({
+                      ...it,
+                      label: cleanStr(it.label),
+                      formattedValue: cleanStr(it.formattedValue),
+                      ...(it.detail ? { detail: cleanStr(it.detail) } : {}),
+                    })),
+                  },
+                }
+              : {}),
+            ...(d.infographicSpec
+              ? {
+                  infographicSpec: {
+                    ...d.infographicSpec,
+                    centralTheme: cleanStr(d.infographicSpec.centralTheme),
+                    disciplineLabel: cleanStr(d.infographicSpec.disciplineLabel),
+                    ...(d.infographicSpec.themeDetail
+                      ? { themeDetail: cleanStr(d.infographicSpec.themeDetail) }
+                      : {}),
+                    ...(d.infographicSpec.synthesisTakeaway
+                      ? { synthesisTakeaway: cleanStr(d.infographicSpec.synthesisTakeaway) }
+                      : {}),
+                    pillars: (d.infographicSpec.pillars || []).map((p) => ({
+                      ...p,
+                      title: cleanStr(p.title),
+                      summary: cleanStr(p.summary),
+                      detail: cleanStr(p.detail),
+                      ...(p.metricOrTag ? { metricOrTag: cleanStr(p.metricOrTag) } : {}),
+                    })),
+                  },
+                }
+              : {}),
           })),
         }
       : {}),
@@ -335,10 +385,22 @@ export function sanitizeStructuredSummary(summary: StructuredSummary): Structure
             ...v,
             conceptTitle: cleanStr(v.conceptTitle),
             caption: cleanStr(v.caption),
+            ...(v.necessityReason ? { necessityReason: cleanStr(v.necessityReason) } : {}),
             verifiedLabels: (v.verifiedLabels || []).map((l) => ({
               label: cleanStr(l.label),
               ...(l.detail ? { detail: cleanStr(l.detail) } : {}),
             })),
+            ...(v.diagramSpec
+              ? {
+                  diagramSpec: {
+                    ...v.diagramSpec,
+                    title: cleanStr(v.diagramSpec.title),
+                    ...(v.diagramSpec.caption
+                      ? { caption: cleanStr(v.diagramSpec.caption) }
+                      : {}),
+                  },
+                }
+              : {}),
           })),
         }
       : {}),

@@ -209,6 +209,22 @@ export function SummaryDisplay({
       ? validatedPersistedVisuals
       : fallbackVisuals;
 
+  const renderedInlineDiagramKeys = new Set(
+    visualAids
+      .filter((v) => v.modality === 'diagram' && v.diagramSpec)
+      .flatMap((v) => [v.diagramSpec?.id || '', v.diagramSpec?.title || ''])
+      .filter(Boolean)
+  );
+
+  // Avoid rendering duplicate diagrams in the bottom section when already shown inline beside their concept
+  const remainingDiagrams = diagrams.filter(
+    (d) =>
+      !(
+        (d.id && renderedInlineDiagramKeys.has(d.id)) ||
+        (d.title && renderedInlineDiagramKeys.has(d.title))
+      )
+  );
+
   const getVisualsForSection = (section: SummaryVisualTargetSection, index?: number) =>
     visualAids.filter(
       (v) =>
@@ -224,6 +240,7 @@ export function SummaryDisplay({
     if (v.targetSection === 'processes' && processes.length === 0) return true;
     if (v.targetSection === 'formulas' && summary.formulasOrFrameworks.length === 0) return true;
     if (v.targetSection === 'distinctions' && distinctions.length === 0) return true;
+    if (v.targetSection === 'facts' && summary.importantFacts.length === 0) return true;
     return false;
   });
 
@@ -791,29 +808,46 @@ export function SummaryDisplay({
         )}
 
         {/* E4. Additional Key Details (Non-redundant factual specifics) */}
-        {summary.importantFacts.length > 0 && (
-          <section>
-            {renderSectionHeader('facts', 'Additional Key Details', summary.importantFacts.length)}
-            {expandedSections.facts && (
-              <ul className="space-y-2 pb-6 pl-5 max-w-[74ch]">
-                {summary.importantFacts.map((fact, idx) => (
-                  <li
-                    key={idx}
-                    className="relative text-sm leading-[1.7] text-slate-700 academic-selectable dark:text-slate-300"
-                  >
-                    <span
-                      className="absolute -left-4 top-0 text-slate-400 select-none dark:text-slate-500"
-                      aria-hidden="true"
-                    >
-                      –
-                    </span>
-                    <ScientificText text={fact} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+        {summary.importantFacts.length > 0 && (() => {
+          const factVisuals = getVisualsForSection('facts');
+          const hasVisuals = factVisuals.length > 0;
+          return (
+            <section>
+              {renderSectionHeader('facts', 'Additional Key Details', summary.importantFacts.length)}
+              {expandedSections.facts && (
+                <div
+                  className={`pb-6 ${
+                    hasVisuals ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start' : 'max-w-[74ch]'
+                  }`}
+                >
+                  <ul className={`space-y-2 pl-5 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
+                    {summary.importantFacts.map((fact, idx) => (
+                      <li
+                        key={idx}
+                        className="relative text-sm leading-[1.7] text-slate-700 academic-selectable dark:text-slate-300"
+                      >
+                        <span
+                          className="absolute -left-4 top-0 text-slate-400 select-none dark:text-slate-500"
+                          aria-hidden="true"
+                        >
+                          –
+                        </span>
+                        <ScientificText text={fact} />
+                      </li>
+                    ))}
+                  </ul>
+                  {hasVisuals && (
+                    <aside className="space-y-4 lg:col-span-5">
+                      {factVisuals.map((vis) => (
+                        <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                      ))}
+                    </aside>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* F. Examples */}
         {summary.relevantExamples.length > 0 && (
@@ -924,12 +958,12 @@ export function SummaryDisplay({
           </section>
         )}
 
-        {diagrams.length > 0 && (
+        {remainingDiagrams.length > 0 && (
           <section>
-            {renderSectionHeader('diagrams', 'Diagrams & Schematics', diagrams.length)}
+            {renderSectionHeader('diagrams', 'Diagrams & Schematics', remainingDiagrams.length)}
             {expandedSections.diagrams && (
               <div className="space-y-4 pb-6">
-                {diagrams.map((diag, idx) => (
+                {remainingDiagrams.map((diag, idx) => (
                   <EducationalDiagramRenderer key={idx} spec={diag} />
                 ))}
               </div>

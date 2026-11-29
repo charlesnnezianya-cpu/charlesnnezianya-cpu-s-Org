@@ -32,6 +32,7 @@ export interface AnalyzedUnit {
   pageNumber: number | null;
   sectionHeading: string | null;
   subheading: string | null;
+  antecedentSubject?: string | null;
   orderIndex: number;
   isBullet: boolean;
   isStep: boolean;
@@ -248,6 +249,21 @@ export const ACADEMIC_STOP_WORDS = new Set([
   'primarily', 'largely', 'mostly', 'high', 'higher', 'low', 'lower', 'most',
   'more', 'less', 'new', 'old', 'first', 'second', 'third', 'last', 'next',
   'early', 'late', 'able', 'can', 'play', 'plays', 'role',
+  'two', 'three', 'four', 'five', 'six', 'main', 'overall',
+  'acknowledged', 'recognized', 'accepted', 'understood', 'observed', 'noted',
+  'emphasized', 'discussed', 'mentioned', 'indicated', 'suggested', 'described',
+  'explained', 'presented', 'introduced', 'focused', 'allow', 'allows', 'allowed',
+  'allowing', 'enable', 'enables', 'enabled', 'enabling', 'help', 'helps',
+  'provide', 'provides', 'provided', 'require', 'requires', 'required',
+  'ensure', 'ensures', 'ensuring', 'remain', 'remains', 'become', 'becomes',
+  'became', 'involve', 'involves', 'involved', 'involving', 'include', 'includes',
+  'included', 'including', 'consist', 'consists', 'contain', 'contains',
+  'occur', 'occurs', 'occurred', 'achieve', 'achieves', 'achieved',
+  'prevent', 'prevents', 'maintain', 'maintains', 'support', 'supports',
+  'depend', 'depends', 'relies', 'rely', 'relied', 'crucial', 'vital',
+  'essential', 'fundamental', 'significant', 'major', 'minor', 'key', 'core',
+  'basic', 'specific', 'certain', 'common', 'particular', 'appropriate',
+  'effective', 'efficient', 'useful', 'necessary', 'wait', 'waiting',
 ]);
 
 export const SUBJECT_LEXICONS: Array<{ subject: string; terms: string[]; peerTerms: string[] }> = [
@@ -1203,7 +1219,8 @@ export function isRedundantAgainstPool(
   candidateTokens: Set<string>,
   pool: Array<{ fp: string; tokens: Set<string> }>,
   jaccardThreshold = 0.54,
-  containmentThreshold = 0.74
+  containmentThreshold = 0.74,
+  minNovelTokensForOverride = Infinity
 ): boolean {
   const fp = normalizedFingerprint(candidateText);
   if (!fp) return true;
@@ -1219,6 +1236,17 @@ export function isRedundantAgainstPool(
     }
     const { jaccard, containment } = tokenSimilarity(candidateTokens, item.tokens);
     if (jaccard >= jaccardThreshold || containment >= containmentThreshold) {
+      if (Number.isFinite(minNovelTokensForOverride) && jaccard < 0.72 && candidateTokens.size >= 5) {
+        let novelCount = 0;
+        for (const tok of candidateTokens) {
+          if (tok.length >= 4 && !item.tokens.has(tok)) {
+            novelCount++;
+          }
+        }
+        if (novelCount >= minNovelTokensForOverride) {
+          continue;
+        }
+      }
       return true;
     }
   }
@@ -1342,6 +1370,10 @@ export function detectHeadingInfo(
     const candidate = trimmed.slice(0, -1).trim();
     if (
       !/^(?:note|example|formula|equation|reaction|warning|tip|page|step\s*\d+|figure\s*\d+|table\s*\d+)$/i.test(
+        candidate
+      ) &&
+      !/^(?:there|these|those|the\s+(?:\d+|two|three|four|five|six|seven|following))\b/i.test(candidate) &&
+      !/\b(?:are|is|were|was|include|includes|consist|consists|comprise|comprises|follows?|divided|classified)\b/i.test(
         candidate
       )
     ) {
@@ -1547,10 +1579,20 @@ function extractQuantitiesAndUnits(text: string): string[] {
 }
 
 function extractVariableNotes(text: string): FormulaVariableNote[] {
-  const whereMatch = text.match(/\bwhere\s+(.{6,220})$/i);
-  if (!whereMatch) return [];
+  const whereMatch = text.match(
+    /\b(?:where|in which|here,?|in this equation,?)\s+(.{6,260})$/i
+  );
+  let tail = whereMatch ? whereMatch[1].replace(/[.?!]$/, '').trim() : '';
 
-  const tail = whereMatch[1].replace(/[.?!]$/, '').trim();
+  // Also check parenthetical variable lists like "(F = force, m = mass, a = acceleration)"
+  if (!tail) {
+    const parenMatch = text.match(/\(([^()]{8,220})\)/);
+    if (parenMatch && /=|\bis\b|\brepresents?\b|\bdenotes?\b/i.test(parenMatch[1])) {
+      tail = parenMatch[1].trim();
+    }
+  }
+  if (!tail) return [];
+
   const segments = tail.split(/,\s*(?:and\s+)?|\s+and\s+|\s*;\s*/);
   const vars: FormulaVariableNote[] = [];
 
@@ -1558,7 +1600,7 @@ function extractVariableNotes(text: string): FormulaVariableNote[] {
     const m = seg
       .trim()
       .match(
-        /^([A-Za-zΔαβγλμθωΩ][A-Za-z0-9_₀-₉¹²³⁰-⁹']*)\s+(?:is|represents|denotes|=|:)\s+(.{3,90})$/i
+        /^([A-Za-zΔαβγλμθωΩ][A-Za-z0-9_₀-₉¹²³⁰-⁹'/]*)\s+(?:is|are|represents?|denotes?|stands?\s+for|means?|=|:)\s+(.{3,95})$/i
       );
     if (m) {
       vars.push({
@@ -1567,10 +1609,13 @@ function extractVariableNotes(text: string): FormulaVariableNote[] {
       });
     }
   }
-  return vars.slice(0, 6);
+  return vars.slice(0, 8);
 }
 
-function extractFormulaFromUnit(unit: AnalyzedUnit): ExtractedFormula | null {
+function extractFormulaFromUnit(
+  unit: AnalyzedUnit,
+  nextUnit?: AnalyzedUnit
+): ExtractedFormula | null {
   const text = unit.formattedText;
 
   if (/[→⇌]/.test(text)) {
@@ -1625,82 +1670,148 @@ function extractFormulaFromUnit(unit: AnalyzedUnit): ExtractedFormula | null {
   const eqMatch = text.match(
     /(?:^|[\s:(])([A-Za-zΔαβγλμθωΩ][A-Za-z0-9_₀-₉¹²³⁰-⁹']*)\s*([=≈∝])\s*([A-Za-z0-9ΔαβγλμθπρσωΩ₀-₉¹²³⁰-⁹⁺⁻*/·×÷+\-^()[\].\s]{1,55})(?=[,.;:)]|\s+where\b|\s+for\b|$)/
   );
-  if (!eqMatch) return null;
+  if (eqMatch) {
+    const lhs = eqMatch[1].trim();
+    const op = eqMatch[2];
+    const rhs = eqMatch[3].trim();
 
-  const lhs = eqMatch[1].trim();
-  const op = eqMatch[2];
-  const rhs = eqMatch[3].trim();
+    const rhsHasMathSignal =
+      /[0-9+\-*/×·÷()[\]²³⁻¹⁻²⁻³⁰-⁹₀-₉]/.test(rhs) ||
+      /^[A-Za-zΔαβγλμθπρσωΩ]{1,4}(?:\s*[A-Za-z0-9_]{1,4})*$/.test(rhs);
+    if (rhsHasMathSignal && lhs.length <= 18 && rhs.length > 0 && rhs.split(/\s+/).length <= 8) {
+      const expr = `${lhs} ${op} ${rhs}`;
+      let variables = extractVariableNotes(text);
+      if (
+        variables.length === 0 &&
+        nextUnit &&
+        /^(?:here|where|in this equation|in the (?:formula|equation) above)\b/i.test(
+          nextUnit.formattedText
+        )
+      ) {
+        variables = extractVariableNotes(nextUnit.formattedText);
+      }
 
-  const rhsHasMathSignal =
-    /[0-9+\-*/×·÷()[\]²³⁻¹⁻²⁻³⁰-⁹₀-₉]/.test(rhs) ||
-    /^[A-Za-zΔαβγλμθπρσωΩ]{1,4}(?:\s*[A-Za-z0-9_]{1,4})*$/.test(rhs);
-  if (!rhsHasMathSignal || lhs.length > 18 || rhs.length === 0 || rhs.split(/\s+/).length > 8) {
-    return null;
+      let name = unit.sectionHeading || 'Formula';
+      const beforeEq = text.slice(0, text.indexOf(eqMatch[0])).trim();
+      const labelColonMatch = beforeEq.match(/([A-Z][A-Za-z0-9\s'-]{2,45}):\s*$/);
+      const statesMatch = beforeEq.match(
+        /([A-Z][A-Za-z0-9\s'-]{2,48}?)\s+(?:states that|is expressed as|is given by|is calculated as|is defined as|equation|formula)\s*$/i
+      );
+      if (labelColonMatch) {
+        name = labelColonMatch[1].trim();
+      } else if (statesMatch) {
+        name = statesMatch[1].trim();
+      } else if (lhs === 'F' && /ma/.test(rhs)) {
+        name = "Newton's Second Law";
+      } else if (/^E$/i.test(lhs) && /mc/.test(rhs)) {
+        name = 'Mass-Energy Equivalence';
+      } else if (lhs === 'KE' || lhs === 'K' || lhs === 'E_k') {
+        name = 'Kinetic Energy';
+      } else if (lhs === 'PE' || lhs === 'U' || lhs === 'E_p') {
+        name = 'Potential Energy';
+      } else if (lhs === 'PV') {
+        name = 'Ideal Gas Law';
+      } else if (lhs === 'pH') {
+        name = 'pH Definition';
+      } else if (lhs === 'ΔG') {
+        name = 'Gibbs Free Energy';
+      } else if (lhs === 'V' && /IR/.test(rhs)) {
+        name = "Ohm's Law";
+      } else if (!unit.sectionHeading) {
+        name = `Equation (${lhs})`;
+      }
+
+      let rawUsage = text.replace(/\bwhere\s+.+$/i, '').trim();
+      if (rawUsage.length < 18) {
+        rawUsage = text;
+      }
+      rawUsage = stripBoilerplatePrefix(rawUsage);
+
+      return {
+        name,
+        expressionOrStructure: expr,
+        usage: attachPageCitation(rawUsage, unit.pageNumber),
+        rawUsage,
+        variables,
+        sectionHeading: unit.sectionHeading,
+        pageNumber: unit.pageNumber,
+        salience: unit.score,
+        sourceText: text,
+        isChemicalReaction: false,
+      };
+    }
   }
 
-  const expr = `${lhs} ${op} ${rhs}`;
-  const variables = extractVariableNotes(text);
-
-  let name = unit.sectionHeading || 'Formula';
-  const beforeEq = text.slice(0, text.indexOf(eqMatch[0])).trim();
-  const labelColonMatch = beforeEq.match(/([A-Z][A-Za-z0-9\s'-]{2,45}):\s*$/);
-  const statesMatch = beforeEq.match(
-    /([A-Z][A-Za-z0-9\s'-]{2,48}?)\s+(?:states that|is expressed as|is given by|is calculated as|is defined as|equation|formula)\s*$/i
+  // Named quantitative or qualitative Principles, Laws, Theorems, Rules & Hypotheses
+  const principleMatch = text.match(
+    /^(?:The\s+)?([A-Z][A-Za-z0-9'’\s-]{2,48}?\b(?:Law|Principle|Theorem|Hypothesis|Rule|Postulate|Doctrine|Paradox|Trilemma|Lemma|Corollary|Axiom|Model|Effect))\s+(?:states|holds|establishes|proposes|asserts|predicts|dictates|requires|demonstrates|shows)\s+(?:that\s+)?(.{18,220}?)[.?!]?$/i
   );
-  if (labelColonMatch) {
-    name = labelColonMatch[1].trim();
-  } else if (statesMatch) {
-    name = statesMatch[1].trim();
-  } else if (lhs === 'F' && /ma/.test(rhs)) {
-    name = "Newton's Second Law";
-  } else if (/^E$/i.test(lhs) && /mc/.test(rhs)) {
-    name = 'Mass-Energy Equivalence';
-  } else if (lhs === 'KE' || lhs === 'K' || lhs === 'E_k') {
-    name = 'Kinetic Energy';
-  } else if (lhs === 'PE' || lhs === 'U' || lhs === 'E_p') {
-    name = 'Potential Energy';
-  } else if (lhs === 'PV') {
-    name = 'Ideal Gas Law';
-  } else if (lhs === 'pH') {
-    name = 'pH Definition';
-  } else if (lhs === 'ΔG') {
-    name = 'Gibbs Free Energy';
-  } else if (lhs === 'V' && /IR/.test(rhs)) {
-    name = "Ohm's Law";
-  } else if (!unit.sectionHeading) {
-    name = `Equation (${lhs})`;
+  if (principleMatch) {
+    const principleName = principleMatch[1].trim();
+    const coreStatement = principleMatch[2].trim();
+    const conciseCore =
+      coreStatement.length > 90
+        ? `${coreStatement.split(/[,;]\s+/)[0].trim()}`
+        : coreStatement;
+    return {
+      name: principleName,
+      expressionOrStructure: conciseCore.charAt(0).toUpperCase() + conciseCore.slice(1),
+      usage: attachPageCitation(stripBoilerplatePrefix(text), unit.pageNumber),
+      rawUsage: stripBoilerplatePrefix(text),
+      variables: [],
+      sectionHeading: unit.sectionHeading,
+      pageNumber: unit.pageNumber,
+      salience: unit.score,
+      sourceText: text,
+      isChemicalReaction: false,
+    };
   }
 
-  let rawUsage = text.replace(/\bwhere\s+.+$/i, '').trim();
-  if (rawUsage.length < 18) {
-    rawUsage = text;
-  }
-  rawUsage = stripBoilerplatePrefix(rawUsage);
+  return null;
+}
 
-  return {
-    name,
-    expressionOrStructure: expr,
-    usage: attachPageCitation(rawUsage, unit.pageNumber),
-    rawUsage,
-    variables,
-    sectionHeading: unit.sectionHeading,
-    pageNumber: unit.pageNumber,
-    salience: unit.score,
-    sourceText: text,
-    isChemicalReaction: false,
-  };
+function isDummyExpletiveIt(text: string): boolean {
+  return /^(?:It\s+(?:should|must|can|may|might|will|could|would)\s+be\s+(?:noted|emphasized|remembered|highlighted|understood|observed|acknowledged|recognized|seen)\b|It\s+(?:is|was|has\s+been)\s+(?:important|worth|essential|critical|clear|evident|apparent|possible|likely|unlikely|true|widely|generally|broadly|commonly|often|noted|acknowledged|recognized|understood|observed|shown|established|assumed|estimated)\b)/i.test(
+    text.trim()
+  );
+}
+
+function resolveTextWithAntecedent(unit: AnalyzedUnit): string {
+  const text = unit.formattedText;
+  if (!unit.antecedentSubject || isDummyExpletiveIt(text)) return text;
+  const sub = unit.antecedentSubject.trim();
+  if (!sub) return text;
+
+  const isPluralSub = /s$/i.test(sub) && !/(?:sis|ss|us|is)$/i.test(sub);
+  if (
+    /^(?:It|This)\s+(?=(?:is|was|has|can|may|will|must|should|does|(?:(?:also|then|frequently|often|usually|typically|primarily|directly|subsequently|ultimately|further|nevertheless)\s+)?[a-z]+s\b))/i.test(
+      text
+    )
+  ) {
+    return text.replace(/^(?:It|This)\b/i, sub);
+  }
+  if (/^This\s+(?:process|mechanism|pathway|method|system|principle|reaction|effect|technique|phenomenon|structure|approach|concept|stage|phase)\b/i.test(text)) {
+    return text.replace(
+      /^This\s+(?:process|mechanism|pathway|method|system|principle|reaction|effect|technique|phenomenon|structure|approach|concept|stage|phase)\b/i,
+      sub
+    );
+  }
+  if (isPluralSub && /^(?:They|These)\s+/i.test(text)) {
+    return text.replace(/^(?:They|These)\b/i, sub);
+  }
+  return text;
 }
 
 function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | null {
-  const text = unit.formattedText;
-  if (text.length < 22 || text.length > 340) return null;
+  const text = resolveTextWithAntecedent(unit);
+  if (text.length < 22 || text.length > 440) return null;
 
-  const colonMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'-]{2,45}):\s+(.{18,})$/);
+  const colonMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'()-]{2,52}):\s+(.{18,})$/);
   if (colonMatch) {
     const rawTerm = colonMatch[1].trim();
     const rawDef = colonMatch[2].trim();
     if (
-      rawTerm.split(/\s+/).length <= 5 &&
+      rawTerm.split(/\s+/).length <= 6 &&
       !/^(?:note|example|formula|equation|reaction|step\s*\d+|page\s*\d+|figure\s*\d+|table\s*\d+|section\s*\d+|chapter\s*\d+|case\s*\d+|warning|caution|tip|hint|important|remember|summary|recap)$/i.test(
         rawTerm
       ) &&
@@ -1722,12 +1833,12 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
   }
 
   // Dash / em-dash definition: "Term — definition text"
-  const dashMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'-]{2,45})\s+[—–-]\s+(.{18,})$/);
+  const dashMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'()-]{2,52})\s+[—–-]\s+(.{18,})$/);
   if (dashMatch) {
     const rawTerm = dashMatch[1].trim().replace(/^(?:the|an?)\s+/i, '');
     const rawDef = dashMatch[2].trim();
     if (
-      rawTerm.split(/\s+/).length <= 5 &&
+      rawTerm.split(/\s+/).length <= 6 &&
       !/^(?:note|example|step\s*\d+|page\s*\d+|figure\s*\d+|warning|summary|recap)/i.test(rawTerm) &&
       !/^[A-Z]{2,5}\s+\d{2,4}\b/i.test(rawTerm) &&
       !/table of contents/i.test(rawTerm) &&
@@ -1748,11 +1859,11 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
 
   // Parenthetical definition: "Chlorophyll (a green pigment that absorbs light energy) ..."
   const parenDefMatch = text.match(
-    /\b([A-Z][A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹'-]{2,34})\s+\(((?:a|an|the)\s+[^()]{14,130})\)/i
+    /\b([A-Z][A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹'-]{2,34})\s+\(((?:a|an|the|also called)\s+[^()]{14,140})\)/i
   );
   if (parenDefMatch) {
     const rawTerm = parenDefMatch[1].trim();
-    const rawDef = parenDefMatch[2].trim();
+    const rawDef = parenDefMatch[2].replace(/^also called\s+/i, '').trim();
     if (!/^(?:e\.g\.|i\.e\.|see|page|fig)/i.test(rawDef) && rawTerm.split(/\s+/).length <= 4) {
       const cleanDef = rawDef.charAt(0).toUpperCase() + rawDef.slice(1);
       return {
@@ -1768,8 +1879,30 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
     }
   }
 
+  // Appositive phrase definition: "Term, a/an/the <description that/which...>, <predicate>"
+  const appositiveMatch = text.match(
+    /^([A-Z][A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹'-]+(?:\s+[A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹'-]+){0,3}),\s+((?:a|an|the)\s+(?:[a-z-]+\s+){1,14}(?:that|which|who|used|responsible|capable|found|secreted|produced)[^,]{6,95}),\s+(.{8,})$/i
+  );
+  if (appositiveMatch) {
+    const rawTerm = appositiveMatch[1].trim();
+    const rawDef = appositiveMatch[2].trim();
+    if (rawTerm.length >= 3 && rawDef.length >= 16) {
+      const cleanDef = rawDef.charAt(0).toUpperCase() + rawDef.slice(1);
+      return {
+        term: rawTerm,
+        definition: attachPageCitation(cleanDef, unit.pageNumber),
+        rawDefinition: cleanDef,
+        origin: 'source',
+        sectionHeading: unit.sectionHeading,
+        pageNumber: unit.pageNumber,
+        salience: unit.score * 0.96,
+        sourceText: text,
+      };
+    }
+  }
+
   const defMatch = text.match(
-    /^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹()'-]+(?:\s+[A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹()'-]+){0,5})\s+(is defined as|are defined as|refers to|means|denotes|represents|describes the|is the process(?: of| by which)?|(?:is|are) (?:a|an|the)\s+(?:[a-z-]+\s+){0,3}(?:process|pathway|reaction|mechanism|molecule|compound|substance|pigment|enzyme|protein|organelle|carrier|force|law|principle|measure|quantity|ratio|rate|property|state|system|bond|energy|unit|branch|study|theory|phenomenon|structure|device|method|movement|transfer|conversion|set|region|layer|fluid|gas|ion|acid|base|technique|algorithm|model|concept|framework|metric|rule|value|field|function|component))\b\s*(.+)$/i
+    /^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹()'-]+(?:\s+[A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹()'-]+){0,5})\s+(is defined as|are defined as|(?:is|are)\s+known as|(?:is|are)\s+called|refers to|means|denotes|represents|describes|consists of|is characterized by|occurs when|measures|is the process(?: of| by which)?|(?:is|are) (?:a|an|the)?\s*(?:[a-z-]+\s+){0,3}(?:process|pathway|reaction|mechanism|molecule|compound|substance|pigment|enzyme|catalysts?|hormone|protein|organelle|carrier|force|law|principle|measure|quantity|ratio|rate|property|state|system|bond|energy|unit|branch|study|theory|phenomenon|structure|device|method|movement|transfer|conversion|set|region|layer|fluid|gas|ion|acid|base|technique|algorithm|model|concept|framework|metric|rule|value|field|function|component|condition|disorder|syndrome|doctrine|policy|institution|circuit|cell|organ|bilayers?|macromolecules?|polymers?|monomers?|receptors?|transporters?|indicators?))\b\s*(.+)$/i
   );
 
   if (defMatch) {
@@ -1779,16 +1912,22 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
 
     if (
       rawTerm.length >= 2 &&
-      rawTerm.length <= 48 &&
-      !/^(?:it|this|that|these|those|they|there|here|which|what)$/i.test(rawTerm) &&
+      rawTerm.length <= 52 &&
+      !/^(?:it|this|that|these|those|they|there|here|which|what|such|some|many)$/i.test(rawTerm) &&
       rest.length >= 12
     ) {
       let cleanDef = '';
-      if (/^(?:is defined as|are defined as|refers to|means|denotes|represents)$/i.test(connector)) {
+      if (/^(?:is defined as|are defined as|(?:is|are)\s+known as|(?:is|are)\s+called|refers to|means|denotes|represents|describes)$/i.test(connector)) {
         cleanDef = rest.replace(/^(?:the|a|an)\s+/i, (m) => m.charAt(0).toUpperCase() + m.slice(1));
         cleanDef = cleanDef.charAt(0).toUpperCase() + cleanDef.slice(1);
-      } else if (/^describes the$/i.test(connector)) {
-        cleanDef = `The ${rest}`;
+      } else if (/^occurs when$/i.test(connector)) {
+        cleanDef = `Occurs when ${rest}`;
+      } else if (/^consists of$/i.test(connector)) {
+        cleanDef = `Consists of ${rest}`;
+      } else if (/^is characterized by$/i.test(connector)) {
+        cleanDef = `Characterized by ${rest}`;
+      } else if (/^measures$/i.test(connector)) {
+        cleanDef = `Measures ${rest}`;
       } else {
         const strippedVerb = connector.replace(/^(?:is|are)\s+(?:a(?:n)?\s+|the\s+)?/i, '');
         const combined = `${strippedVerb} ${rest}`.trim();
@@ -1812,40 +1951,64 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
 }
 
 function extractDistinctionFromUnit(unit: AnalyzedUnit): ExtractedDistinction | null {
-  const text = unit.formattedText;
-  if (text.length < 30) return null;
+  const text = resolveTextWithAntecedent(unit);
+  if (text.length < 26) return null;
 
   const hasContrast =
-    /\b(whereas|in contrast|unlike|differs from|difference between|compared (?:to|with)|on the other hand|as opposed to|versus|\bvs\.?\b)\b/i.test(
+    /\b(whereas|in contrast|unlike|differs from|difference between|compared (?:to|with)|on the other hand|as opposed to|by contrast|conversely|rather than|versus|\bvs\.?\b)\b/i.test(
+      text
+    ) ||
+    /^(?:While|Whereas)\s+[A-Za-z0-9\s'-]{3,45}\s+(?:is|are|uses|occurs|produces|relies|favors|operates|requires|increases|decreases|proceeds|releases)\b[^.]{4,95},\s+[A-Za-z0-9\s'-]{3,45}\s+(?:is|are|uses|occurs|produces|relies|favors|operates|requires|increases|decreases|proceeds|releases)\b/i.test(
       text
     );
   if (!hasContrast) return null;
+
+  const trimContrastSubject = (raw: string): string =>
+    raw
+      .replace(/^(?:the|an?)\s+/i, '')
+      .replace(/\s+(?:that|which|who|where|like|such\s+as)\s+.+$/i, '')
+      .trim()
+      .replace(/^(.)/, (c) => c.toUpperCase());
 
   let pairTitle = unit.sectionHeading ? `${unit.sectionHeading} Distinction` : 'Key Distinction';
   let subjectA: string | null = null;
   let subjectB: string | null = null;
 
   const diffBetween = text.match(
-    /difference between\s+([A-Za-z0-9\s'-]{2,28}?)\s+and\s+([A-Za-z0-9\s'-]{2,28}?)(?=\s+(?:is|are|lies|involves)|[,.;])/i
+    /difference between\s+([A-Za-z0-9\s'-]{2,34}?)\s+and\s+([A-Za-z0-9\s'-]{2,34}?)(?=\s+(?:is|are|lies|involves)|[,.;])/i
   );
   const unlikeMatch = text.match(
-    /^Unlike\s+([A-Za-z0-9\s'-]{2,32}?),\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,32}?)\s+(?:is|are|has|have|uses|occurs|produces|transfers|takes)/i
+    /^(?:Unlike|In contrast (?:to|with)|Compared (?:with|to)|As opposed to)\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,52}?)(?:\s+(?:that|which|like|such\s+as)\s+[^,]{3,60})?,\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,36}?)\s+(?:is|are|has|have|uses|occurs|produces|transfers|takes|relies|pumps|moves|operates|executes|maintains|releases|requires|favors|prioritizes|lowers|increases|reduces|raises|alters?|suppresses|promotes|stimulates|activates|inhibits|triggers|differs|acts)/i
   );
   const whereasMatch = text.match(
-    /^([A-Z][A-Za-z0-9\s'-]{1,28}?)\s+(?:is|are|occurs|uses|involves|produces|has|have)\b[^;,.]{3,65},?\s+whereas\s+([A-Za-z0-9\s'-]{2,28}?)\s+(?:is|are|occurs|uses|involves|produces|has|have)/i
+    /^([A-Z][A-Za-z0-9\s'-]{1,34}?)\s+(?:is|are|occurs|uses|involves|produces|has|have|relies|favors|operates|moves|manages|proceeds|provides|guarantees|maintains|supports|enables|requires|lacks|stores|exhibits|achieves|delivers|yields|does\s+(?:not\s+)?[a-z]+)\b[^;,.]{3,95},?\s+(?:whereas|while)\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,34}?)\s+(?:is|are|occurs|uses|involves|produces|has|have|relies|favors|operates|moves|passively|proceeds|provides|guarantees|maintains|supports|enables|requires|lacks|stores|exhibits|achieves|delivers|yields|does\s+(?:not\s+)?[a-z]+)/i
+  );
+  const differsMatch = text.match(
+    /^([A-Z][A-Za-z0-9\s'-]{2,34}?)\s+differs from\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,34}?)(?=\s+(?:in|by|because|since)|[,.;])/i
+  );
+  const whileMatch = text.match(
+    /^(?:While|Whereas)\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,36}?)\s+(?:is|are|uses|occurs|produces|relies|favors|operates|requires|increases|decreases|proceeds|releases)\b[^,.]{3,85},\s+(?:the\s+)?([A-Za-z0-9\s'-]{2,36}?)\s+(?:is|are|uses|occurs|produces|relies|favors|operates|requires|increases|decreases|proceeds|releases)/i
   );
 
   if (diffBetween) {
-    subjectA = diffBetween[1].trim();
-    subjectB = diffBetween[2].trim();
+    subjectA = trimContrastSubject(diffBetween[1]);
+    subjectB = trimContrastSubject(diffBetween[2]);
     pairTitle = `${subjectA} vs. ${subjectB}`;
   } else if (unlikeMatch) {
-    subjectA = unlikeMatch[2].trim();
-    subjectB = unlikeMatch[1].trim();
+    subjectA = trimContrastSubject(unlikeMatch[2]);
+    subjectB = trimContrastSubject(unlikeMatch[1]);
     pairTitle = `${subjectA} vs. ${subjectB}`;
   } else if (whereasMatch) {
-    subjectA = whereasMatch[1].trim();
-    subjectB = whereasMatch[2].trim();
+    subjectA = trimContrastSubject(whereasMatch[1]);
+    subjectB = trimContrastSubject(whereasMatch[2]);
+    pairTitle = `${subjectA} vs. ${subjectB}`;
+  } else if (differsMatch) {
+    subjectA = trimContrastSubject(differsMatch[1]);
+    subjectB = trimContrastSubject(differsMatch[2]);
+    pairTitle = `${subjectA} vs. ${subjectB}`;
+  } else if (whileMatch) {
+    subjectA = trimContrastSubject(whileMatch[1]);
+    subjectB = trimContrastSubject(whileMatch[2]);
     pairTitle = `${subjectA} vs. ${subjectB}`;
   }
 
@@ -1869,7 +2032,7 @@ function isProcessOrMechanismUnit(unit: AnalyzedUnit): boolean {
 
   if (
     unit.isStep ||
-    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|translation)\b/i.test(
+    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|translation|workflow|procedure|protocol|signaling|feedback\s+loop|election)\b/i.test(
       heading
     )
   ) {
@@ -1877,19 +2040,21 @@ function isProcessOrMechanismUnit(unit: AnalyzedUnit): boolean {
   }
 
   return (
-    /^(?:first|initially|second|third|next|then|subsequently|finally)\b/i.test(text) ||
-    /\b(?:stage\s+\d+|phase\s+\d+|step\s+\d+|splits\s+.+?\s+into|converts\s+.+?\s+into|breaks down\s+.+?\s+into|catalyzes|synthesizes|transports|pumps|triggers)\b/i.test(
+    /^(?:first|initially|second|third|fourth|next|then|subsequently|meanwhile|thereafter|ultimately|finally|in the (?:first|second|next|final)\s+(?:stage|step|phase))\b/i.test(
+      text
+    ) ||
+    /\b(?:stage\s+\d+|phase\s+\d+|step\s+\d+|splits\s+.+?\s+into|converts\s+.+?\s+into|transforms\s+.+?\s+into|breaks down\s+.+?\s+into|catalyzes|synthesizes|transports|pumps|triggers|activates|phosphorylates|oxidizes|transitions\s+into|followed\s+by)\b/i.test(
       text
     )
   );
 }
 
 function extractCauseEffectFromUnit(unit: AnalyzedUnit): ExtractedCauseEffect | null {
-  const text = stripBoilerplatePrefix(unit.formattedText);
-  if (text.length < 28 || text.length > 280) return null;
+  const text = stripBoilerplatePrefix(resolveTextWithAntecedent(unit));
+  if (text.length < 28 || text.length > 320) return null;
 
   const forwardMatch = text.match(
-    /^(.{12,130}?)\s+(causes|leads to|results in|triggers|produces|generates|drives|enables|prevents|lowers)\s+(.{10,140}?)[.?!]?$/i
+    /^(.{12,145}?)\s+(causes|leads to|results in|triggers|produces|generates|drives|enables|prevents|lowers|increases|decreases|reduces|induces|promotes|inhibits|accelerates|suppresses)\s+(.{10,155}?)[.?!]?$/i
   );
   if (forwardMatch) {
     const cause = forwardMatch[1].trim();
@@ -1907,11 +2072,23 @@ function extractCauseEffectFromUnit(unit: AnalyzedUnit): ExtractedCauseEffect | 
     }
   }
 
-  const becauseMatch = text.match(/^(.{15,140}?)\s+because\s+(.{12,140}?)[.?!]?$/i);
+  const becauseMatch = text.match(/^(.{15,155}?)\s+(?:because|since)\s+(.{12,155}?)[.?!]?$/i);
   if (becauseMatch) {
     return {
       cause: becauseMatch[2].trim(),
       effect: becauseMatch[1].trim(),
+      relationshipText: text,
+      sectionHeading: unit.sectionHeading,
+      pageNumber: unit.pageNumber,
+      salience: unit.score,
+    };
+  }
+
+  const dueToMatch = text.match(/^(?:Due to|As a result of)\s+([^,]{10,110}),\s+(.{14,165}?)[.?!]?$/i);
+  if (dueToMatch) {
+    return {
+      cause: dueToMatch[1].trim(),
+      effect: dueToMatch[2].trim(),
       relationshipText: text,
       sectionHeading: unit.sectionHeading,
       pageNumber: unit.pageNumber,
@@ -1933,21 +2110,21 @@ function splitMemberList(rawList: string): string[] {
   return rawList
     .split(/,\s*(?:and\s+|or\s+)?|\s+and\s+|\s*;\s*/i)
     .map((m) => cleanMemberLabel(m))
-    .filter((m) => m.length >= 2 && m.length <= 55 && !/^(?:etc|and so on|others|more)$/i.test(m));
+    .filter((m) => m.length >= 2 && m.length <= 58 && !/^(?:etc|and so on|others|more)$/i.test(m));
 }
 
 function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassification | null {
   let text = stripBoilerplatePrefix(unit.formattedText);
-  if (text.length < 24 || text.length > 340) return null;
+  if (text.length < 24 || text.length > 380) return null;
 
   // Strip optional leading label such as "Types of Memory Models: There are..." without stripping "There are two main types of X: ..."
   if (
-    !/^(?:there\s+(?:are|is)\b|the\s+(?:\d+|two|three|four|five|six)?\s*(?:main|primary|major|basic|common|key)?\s*(?:types|classes|categories|forms|groups|kinds)\s+of\b)/i.test(
+    !/^(?:there\s+(?:are|is)\b|the\s+(?:\d+|two|three|four|five|six|seven)\s*(?:main|primary|major|basic|common|key)?\s*(?:types|classes|categories|forms|groups|kinds|subtypes|variants)\s+of\b)/i.test(
       text
     )
   ) {
     text = text
-      .replace(/^[A-Z][A-Za-z0-9\s'-]{2,48}:\s+(?=(?:There|The|Two|Three|Four|Five|Six)\b)/i, '')
+      .replace(/^[A-Z][A-Za-z0-9\s'-]{2,48}:\s+(?=(?:There|The|Two|Three|Four|Five|Six|Seven)\b)/i, '')
       .trim();
   }
 
@@ -1955,21 +2132,21 @@ function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassificat
     // "There are two main types of problems: well-defined problems and ill-defined problems."
     {
       regex:
-        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six)?\s*(?:main|primary|major|basic|common|key|distinct)?\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods)\s+of\s+)([A-Za-z0-9\s'-]{3,48}?)(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,170}?)[.?!]?$/i,
+        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|basic|common|key|distinct)?\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants)\s+of\s+)([A-Za-z0-9\s'-]{3,48}?)(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,190}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "The two primary categories of memory are short-term memory and long-term memory."
     {
       regex:
-        /^(?:the\s+)?(?:\d+|two|three|four|five|six)?\s*(?:main|primary|major|basic|common|key)?\s*(?:types|classes|categories|forms|groups|kinds)\s+of\s+([A-Za-z0-9\s'-]{3,48}?)\s+(?:include|are|consist of)\s+(.{8,170}?)[.?!]?$/i,
+        /^(?:the\s+)?(?:\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|basic|common|key)?\s*(?:types|classes|categories|forms|groups|kinds|subtypes|variants)\s+of\s+([A-Za-z0-9\s'-]{3,48}?)\s+(?:include|are|consist of|comprise|encompass)\s+(.{8,190}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
-    // "Problem solving is classified/divided/grouped into two types: A and B" or "... into A and B"
+    // "Problem solving is classified/divided/grouped/falls into two types: A and B" or "... into A and B"
     {
       regex:
-        /^([A-Z][A-Za-z0-9\s'-]{3,48}?)\s+(?:is|are|can be)\s+(?:broadly\s+)?(?:classified|divided|grouped|categorized|split)\s+into\s+(?:(?:\d+|two|three|four|five|six)\s+(?:main\s+)?(?:types|classes|categories|forms|groups)\s*:\s*)?(.{8,170}?)[.?!]?$/i,
+        /^([A-Z][A-Za-z0-9\s'-]{3,48}?)\s+(?:(?:is|are|can be)\s+(?:broadly\s+)?(?:classified|divided|grouped|categorized|split|partitioned|organized)|falls?)\s+into\s+(?:(?:\d+|two|three|four|five|six|seven)\s+(?:main\s+|primary\s+)?(?:types|classes|categories|forms|groups|branches|tiers)\s*(?::|—|,?\s+namely)\s*)?(.{8,190}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
@@ -2018,7 +2195,7 @@ function buildDetailedClassifications(
   const classifications: ExtractedClassification[] = [];
   const seenCategories = new Set<string>();
 
-  // 1. Seed from explicit classification intro sentences
+  // 1. Seed from explicit inline classification intro sentences
   const unitClassSeeds: Array<{ cls: ExtractedClassification; seedOrder: number }> = [];
   for (const u of units) {
     const cls = extractClassificationFromUnit(u);
@@ -2027,6 +2204,68 @@ function buildDetailedClassifications(
     if (seenCategories.has(key)) continue;
     seenCategories.add(key);
     unitClassSeeds.push({ cls, seedOrder: u.orderIndex });
+  }
+
+  // 1b. Detect intro sentences ending in ":" followed by separate bullet / colon-labeled child member items
+  for (let i = 0; i < units.length; i++) {
+    const intro = units[i];
+    const introClean = stripBoilerplatePrefix(intro.formattedText);
+    const colonLeadMatch = introClean.match(
+      /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|common|key)?\s*(?:types|kinds|categories|classes|forms|groups|subtypes|variants)\s+of\s+([A-Za-z0-9\s'-]{3,48})|([A-Z][A-Za-z0-9\s'-]{3,48})\s+(?:consists? of|comprises?|divides? into|(?:is|are)\s+(?:classified|divided|grouped|categorized)\s+into)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main\s+)?(?:types|kinds|categories|classes|forms|groups))\s*:\s*$/i
+    );
+    if (!colonLeadMatch) continue;
+    const catName = (colonLeadMatch[1] || colonLeadMatch[2] || '').trim();
+    if (!catName || seenCategories.has(catName.toLowerCase())) continue;
+
+    const memberNames: string[] = [];
+    const seenM = new Set<string>();
+    const childFps: string[] = [intro.fingerprint];
+
+    for (let j = i + 1; j < Math.min(units.length, i + 10); j++) {
+      const child = units[j];
+      if (intro.sectionHeading && child.sectionHeading && child.sectionHeading !== intro.sectionHeading) {
+        break;
+      }
+      if (!child.isBullet && !/^[A-Z][A-Za-z0-9\s'()-]{2,48}\s*(?::|—|–)\s+\S/.test(child.formattedText)) {
+        if (memberNames.length >= 2) break;
+        continue;
+      }
+      const itemLead = child.formattedText.match(
+        /^([A-Z][A-Za-z0-9\s'()-]{2,48}?)(?:\s*:\s*|\s+[—–]\s+)(.{10,})$/
+      );
+      if (itemLead && itemLead[1].split(/\s+/).length <= 6) {
+        const mName = itemLead[1].trim();
+        if (!seenM.has(mName.toLowerCase())) {
+          seenM.add(mName.toLowerCase());
+          memberNames.push(mName);
+        }
+      } else if (child.isBullet) {
+        const shortLead = child.formattedText.split(/[,.;—:]/)[0].trim();
+        if (shortLead.length >= 3 && shortLead.length <= 42 && !seenM.has(shortLead.toLowerCase())) {
+          seenM.add(shortLead.toLowerCase());
+          memberNames.push(shortLead);
+        }
+      }
+    }
+
+    if (memberNames.length >= 2) {
+      seenCategories.add(catName.toLowerCase());
+      const statement = `${introClean} ${memberNames.join(', ')}.`;
+      unitClassSeeds.push({
+        cls: {
+          category: catName,
+          members: memberNames,
+          statement,
+          overviewStatement: attachPageCitation(statement, intro.pageNumber),
+          types: [],
+          sourceFingerprints: childFps,
+          sectionHeading: intro.sectionHeading,
+          pageNumber: intro.pageNumber,
+          salience: intro.score,
+        },
+        seedOrder: intro.orderIndex,
+      });
+    }
   }
 
   // 2. Detect heading-based classifications ("Types of X" / "Categories of Y") with numbered/headed child items
@@ -2041,7 +2280,7 @@ function buildDetailedClassifications(
 
   for (const [heading, secUnits] of headingGroups.entries()) {
     const typeHeadingMatch = heading.match(
-      /^(?:types|categories|classes|forms|kinds)\s+of\s+(.{3,48})$/i
+      /^(?:types|categories|classes|forms|kinds|subtypes|classification)\s+of\s+(.{3,48})$/i
     );
     if (!typeHeadingMatch) continue;
     const catName = typeHeadingMatch[1].trim();
@@ -2055,7 +2294,7 @@ function buildDetailedClassifications(
         seenM.add(su.subheading.toLowerCase());
         memberNames.push(su.subheading);
       } else {
-        const itemLead = su.formattedText.match(/^([A-Z][A-Za-z0-9\s'-]{2,42})(?::|\s+—)\s+.{15,}$/);
+        const itemLead = su.formattedText.match(/^([A-Z][A-Za-z0-9\s'()-]{2,46})(?::|\s+—)\s+.{15,}$/);
         if (
           itemLead &&
           !/^(?:note|example|formula|characteristic|summary)$/i.test(itemLead[1].trim()) &&
@@ -2096,15 +2335,18 @@ function buildDetailedClassifications(
     const scopeUnits = units.filter((u) => {
       if (u.orderIndex <= seedOrder) return false;
       if (cls.sectionHeading && u.sectionHeading === cls.sectionHeading) return true;
-      // Also inspect near subsequent units (within 24 units) if they share type/subheading names
-      return u.orderIndex - seedOrder <= 24;
+      // Also inspect subsequent units (within 32 units) if they share type/subheading names
+      return u.orderIndex - seedOrder <= 32;
     });
 
     const types: ExtractedClassificationType[] = [];
 
     for (const member of cls.members) {
       const memberLower = member.toLowerCase();
-      const memberNorm = memberLower.replace(/^(?:the|a|an)\s+/i, '').trim();
+      const parenAcronymMatch = member.match(/\(([A-Za-z0-9-]{2,12})\)/);
+      const parenAcronym = parenAcronymMatch ? parenAcronymMatch[1].toLowerCase() : null;
+      const memberNoParen = memberLower.replace(/\([^)]*\)/g, '').trim();
+      const memberNorm = (memberNoParen || memberLower).replace(/^(?:the|a|an)\s+/i, '').trim();
       const memberCoreWords = memberNorm
         .split(/\s+/)
         .filter((w) => w.length >= 4 && !ACADEMIC_STOP_WORDS.has(w));
@@ -2113,7 +2355,14 @@ function buildDetailedClassifications(
 
       const normalizedOtherMembers = cls.members
         .filter((other) => other !== member)
-        .map((other) => other.toLowerCase().replace(/^(?:the|a|an)\s+/i, '').trim());
+        .map((other) =>
+          other
+            .toLowerCase()
+            .replace(/\([^)]*\)/g, '')
+            .replace(/^(?:the|a|an)\s+/i, '')
+            .trim()
+        )
+        .filter(Boolean);
 
       const matchesMember = (u: AnalyzedUnit): boolean => {
         // Never treat multi-type comparison/contrast sentences as a single type's explanation
@@ -2128,7 +2377,7 @@ function buildDetailedClassifications(
         const subLower = (u.subheading || '').toLowerCase();
         if (subLower) {
           const subRegex = new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i');
-          if (subRegex.test(subLower)) {
+          if (subRegex.test(subLower) || (parenAcronym && new RegExp(`\\b${escapeRegExp(parenAcronym)}\\b`, 'i').test(subLower))) {
             return true;
           }
           if (
@@ -2139,19 +2388,19 @@ function buildDetailedClassifications(
         }
 
         const txtLower = u.formattedText.toLowerCase();
-        const memberWordRegex = new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i');
-        if (memberWordRegex.test(txtLower)) {
-          // Avoid stealing a sentence whose subject clearly belongs to another type
-          const startsWithOther = normalizedOtherMembers.some((om) =>
-            new RegExp(`^(?:the\\s+)?${escapeRegExp(om)}\\b`, 'i').test(txtLower)
-          );
-          if (!startsWithOther) return true;
+        const startsWithOther = normalizedOtherMembers.some((om) =>
+          new RegExp(`^(?:the\\s+)?${escapeRegExp(om)}\\b`, 'i').test(txtLower)
+        );
+        if (startsWithOther) return false;
+
+        if (memberNorm.length >= 2 && new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i').test(txtLower)) {
+          return true;
+        }
+        if (parenAcronym && new RegExp(`\\b${escapeRegExp(parenAcronym)}\\b`, 'i').test(txtLower)) {
+          return true;
         }
         if (shortAlias.length >= 5 && new RegExp(`\\b${escapeRegExp(shortAlias)}\\b`, 'i').test(txtLower)) {
-          const startsWithOther = normalizedOtherMembers.some((om) =>
-            new RegExp(`^(?:the\\s+)?${escapeRegExp(om)}\\b`, 'i').test(txtLower)
-          );
-          if (!startsWithOther) return true;
+          return true;
         }
         if (memberCoreWords.length >= 2) {
           return memberCoreWords.every((w) => new RegExp(`\\b${escapeRegExp(w)}\\b`, 'i').test(txtLower));
@@ -2159,9 +2408,15 @@ function buildDetailedClassifications(
         return false;
       };
 
-      const matchingUnits = scopeUnits.filter(
-        (u) => !cls.sourceFingerprints.includes(u.fingerprint) && matchesMember(u)
-      );
+      const colonPattern = new RegExp(`^${escapeRegExp(member)}\\s*(?::|—|–)\\s*(.{12,})$`, 'i');
+      const matchingUnits = scopeUnits
+        .filter((u) => !cls.sourceFingerprints.includes(u.fingerprint) && matchesMember(u))
+        .sort((a, b) => {
+          const aDirect = colonPattern.test(a.formattedText) ? 0 : cls.sectionHeading && a.sectionHeading === cls.sectionHeading ? 1 : 2;
+          const bDirect = colonPattern.test(b.formattedText) ? 0 : cls.sectionHeading && b.sectionHeading === cls.sectionHeading ? 1 : 2;
+          if (aDirect !== bDirect) return aDirect - bDirect;
+          return a.orderIndex - b.orderIndex;
+        });
 
       // Separate characteristics & examples vs primary explanation sentences
       const explSentences: string[] = [];
@@ -2172,16 +2427,20 @@ function buildDetailedClassifications(
       for (const mu of matchingUnits) {
         if (typePage === null && mu.pageNumber !== null) typePage = mu.pageNumber;
         cls.sourceFingerprints.push(mu.fingerprint);
-        const cleanSent = attachPageCitation(stripBoilerplatePrefix(mu.formattedText), mu.pageNumber);
+        const colonBodyMatch = mu.formattedText.match(colonPattern);
+        const bodyText = colonBodyMatch ? colonBodyMatch[1].trim() : stripBoilerplatePrefix(mu.formattedText);
+        const cleanSent = attachPageCitation(bodyText, mu.pageNumber);
 
-        if (/\b(for example|for instance|e\.g\.|such as|illustrated by)\b/i.test(mu.formattedText)) {
+        if (colonBodyMatch) {
+          if (explSentences.length < 4) explSentences.push(cleanSent);
+        } else if (/\b(for example|for instance|e\.g\.|such as|illustrated by|to illustrate)\b/i.test(mu.formattedText)) {
           if (exList.length < 2) exList.push(cleanSent);
-          else if (explSentences.length < 3) explSentences.push(cleanSent);
+          else if (explSentences.length < 4) explSentences.push(cleanSent);
         } else if (isCharacteristicUnit(mu)) {
           if (charList.length < 3) charList.push(cleanSent);
         } else {
-          if (explSentences.length < 3) explSentences.push(cleanSent);
-          else if (charList.length < 2) charList.push(cleanSent);
+          if (explSentences.length < 4) explSentences.push(cleanSent);
+          else if (charList.length < 3) charList.push(cleanSent);
         }
       }
 
@@ -2206,7 +2465,7 @@ function buildDetailedClassifications(
     for (const dist of distinctions) {
       const distLower = dist.comparison.toLowerCase();
       const matchedCount = cls.members.filter((m) =>
-        distLower.includes(m.toLowerCase().replace(/^(?:the|a|an)\s+/i, ''))
+        distLower.includes(m.toLowerCase().replace(/\([^)]*\)/g, '').replace(/^(?:the|a|an)\s+/i, '').trim())
       ).length;
       if (matchedCount >= 2 || (cls.sectionHeading && dist.sectionHeading === cls.sectionHeading)) {
         comparisonNote = dist.comparison;
@@ -2228,19 +2487,19 @@ function buildDetailedClassifications(
 function extractStructureFunctionFromUnit(
   unit: AnalyzedUnit
 ): ExtractedStructureFunction | null {
-  const text = stripBoilerplatePrefix(unit.formattedText);
-  if (text.length < 25 || text.length > 260) return null;
+  const text = stripBoilerplatePrefix(resolveTextWithAntecedent(unit));
+  if (text.length < 25 || text.length > 290) return null;
   if (/^[→⇌]|=\s*\S/.test(text)) return null;
 
   const m = text.match(
-    /^(?:In\s+[^,]{3,38},\s+)?(?:the\s+)?([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4})\s+(produces?|synthesizes?|catalyzes?|converts?|breaks?\s+down|translates?|captures?|absorbs?|stores?|regulates?|transports?|pumps?|lowers?|degrades?|modif(?:ies|y)|acts?\s+as|releases?|generates?|carr(?:ies|y)|protects?|oxidizes?|reduces?|phosphorylates?|splits?|attaches?)\s+(.{10,170}?)[.?!]?$/i
+    /^(?:In\s+[^,]{3,38},\s+)?(?:the\s+)?([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4})\s+(produces?|synthesizes?|catalyzes?|converts?|breaks?\s+down|translates?|captures?|absorbs?|stores?|regulates?|transports?|pumps?|lowers?|degrades?|modif(?:ies|y)|acts?\s+as|releases?|generates?|carr(?:ies|y)|protects?|oxidizes?|reduces?|phosphorylates?|splits?|attaches?|enforces?|maintains?|coordinates?)\s+(.{10,185}?)[.?!]?$/i
   );
   if (!m) return null;
 
   const rawEntity = m[1].trim().replace(/^(?:the|an?)\s+/i, '');
   if (
     rawEntity.length < 2 ||
-    rawEntity.length > 44 ||
+    rawEntity.length > 48 ||
     /^(?:it|this|that|they|these|those|which|what|first|next|then|finally|however|unlike)$/i.test(
       rawEntity
     )
@@ -2264,18 +2523,18 @@ function extractStructureFunctionFromUnit(
 }
 
 function extractExampleFromUnit(unit: AnalyzedUnit): ExtractedExample | null {
-  const text = unit.formattedText;
+  const text = resolveTextWithAntecedent(unit);
   if (text.length < 25) return null;
 
   const hasExampleCue =
-    /\b(for example|for instance|e\.g\.|such as|applied in|application of|used in|real-world example|demonstrated by)\b/i.test(
+    /\b(for example|for instance|e\.g\.|such as|applied in|application of|used in|real-world example|demonstrated by|exemplified by|to illustrate|an illustration of|in practice,?|clinically,?|a classic case)\b/i.test(
       text
-    );
+    ) || /^Consider\s+[A-Za-z0-9]/i.test(text);
   if (!hasExampleCue) return null;
 
   let title = unit.sectionHeading || 'Application & Example';
   const subjectMatch = text.match(
-    /^([A-Z][A-Za-z0-9\s'-]{2,36}?)\s+(?:such as|are used in|is used in|is applied in|demonstrates)/i
+    /^([A-Z][A-Za-z0-9\s'-]{2,36}?)\s+(?:such as|are used in|is used in|is applied in|demonstrates|illustrates)/i
   );
   if (subjectMatch && subjectMatch[1].split(/\s+/).length <= 5) {
     title = subjectMatch[1].trim();
@@ -2329,7 +2588,7 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
         const cleanToks = currentPhrase.map((t) => t.replace(/^'+|'+$/g, ''));
         const lowerKey = cleanToks.map((t) => t.toLowerCase()).join(' ');
         const hasVerbClauseNoise =
-          /\b(?:allow|allows|achieve|achieves|occur|occurs|occurred|reconcile|reconciles|guarantees|guarantee|waiting|wait|rely|relies|serve|serves|become|becomes|prevent|prevents|enable|enables|require|requires|contains|contain|increase|increases|decrease|decreases|step|designed|manages|approves|validate|trigger|recover|request|divides|converge|persists|coexisting|prioritizes|acknowledging|apply|divided|consumes|unpredictably|automatically|passively|directly|widely|predominantly)\b/i.test(
+          /\b(?:allow|allows|achieve|achieves|occur|occurs|occurred|reconcile|reconciles|guarantees|guarantee|waiting|wait|rely|relies|serve|serves|become|becomes|prevent|prevents|enable|enables|require|requires|contains|contain|increase|increases|decrease|decreases|step|designed|manages|approves|validate|trigger|recover|request|divides|converge|persists|coexisting|prioritizes|acknowledging|apply|divided|consumes|unpredictably|automatically|passively|directly|widely|predominantly|obey|binds|bind|signals|inhibits|inhibiting|stimulates|stimulating|pumps|absorbs|excite|split|fix|assemble|form|preserve|proceeds|saturate|resembles|accelerate|altering|reducing|generating|releasing|loading|oxidize|synthesizes|synthesized|buffer|links|linking|helps|assists|drives|secreting|activate|promotes|suppressing|regulates|transporting|triggers|triggering|counteracts|states|establishes|establish|weigh|cannot|simultaneously|govern|governing|mirrors|mirror|diverges)\b/i.test(
             lowerKey
           );
         if (lowerKey.length >= 5 && !/^\d[\d\s]*$/.test(lowerKey) && !hasVerbClauseNoise) {
@@ -2387,7 +2646,10 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
       .map((w) =>
         /^(atp|adp|dna|rna|mrna|trna|nadh|nadph|ph|pka|co2|h2o|o2|gdp|api|http)$/i.test(w)
           ? formatScientificText(w.toUpperCase())
-          : w.charAt(0).toUpperCase() + w.slice(1)
+          : w
+              .split('-')
+              .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+              .join('-')
       )
       .join(' ');
     selected.push(formatted);
@@ -2400,7 +2662,7 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
  * (O(N * avgTokens) so even multi-hundred-page textbooks complete in milliseconds).
  */
 function applyTextRankScoring(units: AnalyzedUnit[]): void {
-  const n = Math.min(units.length, 450); // Graph top 450 units for bounded O(N) runtime
+  const n = Math.min(units.length, 2500); // Sparse O(N) inverted index safely scales across full textbooks
   if (n < 3) return;
 
   const sampleUnits = units.slice(0, n);
@@ -2428,7 +2690,7 @@ function applyTextRankScoring(units: AnalyzedUnit[]): void {
     const uToks = sampleUnits[i].tokens;
     for (const tok of uToks) {
       const postings = inverted.get(tok);
-      if (!postings || postings.length > Math.max(40, n * 0.6)) continue; // skip ultra-common words
+      if (!postings || postings.length > Math.max(45, n * 0.55)) continue; // skip ultra-common words
       const idf = Math.log(1 + n / (df.get(tok) || 1));
       for (const j of postings) {
         if (j === i) continue;
@@ -2458,7 +2720,7 @@ function applyTextRankScoring(units: AnalyzedUnit[]): void {
   const nextRanks = new Float64Array(n);
   const damping = 0.85;
 
-  for (let iter = 0; iter < 15; iter++) {
+  for (let iter = 0; iter < 14; iter++) {
     nextRanks.fill((1 - damping) / n);
     for (let i = 0; i < n; i++) {
       if (outSum[i] <= 0) continue;
@@ -2477,7 +2739,7 @@ function applyTextRankScoring(units: AnalyzedUnit[]): void {
   if (maxRank <= 0) return;
 
   for (let i = 0; i < n; i++) {
-    const centralityFactor = 0.78 + 0.52 * (ranks[i] / maxRank);
+    const centralityFactor = 0.8 + 0.5 * (ranks[i] / maxRank);
     sampleUnits[i].score = Number((sampleUnits[i].score * centralityFactor).toFixed(4));
   }
 }
@@ -2490,7 +2752,14 @@ export function buildStudentFriendlyClarification(
   text: string,
   definitions: ExtractedDefinition[]
 ): string {
-  const clean = stripBoilerplatePrefix(text).trim();
+  const clean = stripBoilerplatePrefix(text)
+    .replace(
+      /^(?:it is (?:widely|generally|broadly|commonly|universally) (?:acknowledged|recognized|accepted|understood|observed|known)(?:\s+(?:in|across|within|among)\s+[^,]{3,48})?\s+that|it (?:should|must) be (?:noted|emphasized|remembered|highlighted|understood) that)\s*/gi,
+      ''
+    )
+    .replace(/\((?:see\s|fig\.?|figure\s|table\s|sec\.?|as (?:shown|discussed|noted|earlier)\b)[^()]{0,80}\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   if (!clean) return '';
 
   // Clarify overly dense formal connectors and academic phrasing into student-friendly prose
@@ -2575,7 +2844,7 @@ function detectSectionRelationships(
     }
     const top = Array.from(freq.entries())
       .sort((a, b) => b[1].count - a[1].count)
-      .slice(0, 24);
+      .slice(0, 26);
     return new Map(top.map(([canon, info]) => [canon, info.display]));
   });
 
@@ -2607,11 +2876,28 @@ function detectSectionRelationships(
         if (shared.length >= 2 || totalWeight >= 1.05) {
           const topShared = shared.slice(0, 3).map((s) => s.term);
           const isNonAdjacent = j - i >= 2;
+          const secBHasProcessOrApp = sections[j].units.some(
+            (u) =>
+              u.isStep ||
+              /\b(?:for example|applied|application|regulat|recover|homeostasis|balance|equilibrium)\b/i.test(
+                u.formattedText
+              )
+          );
+          const secAHasFoundation = sections[i].units.some((u) =>
+            /\b(?:is defined as|refers to|consists of|law|principle|equation|mechanism)\b/i.test(
+              u.formattedText
+            )
+          );
+          const connectionNote =
+            secAHasFoundation && secBHasProcessOrApp
+              ? `${sections[i].heading} → ${sections[j].heading}: ${topShared.join(', ')} foundations drive applied mechanisms.`
+              : `${sections[i].heading} ↔ ${sections[j].heading}: connected via ${topShared.join(', ')}.`;
+
           candidates.push({
             fromSection: sections[i].heading,
             toSection: sections[j].heading,
             sharedConcepts: topShared,
-            connectionNote: `Both ${sections[i].heading} and ${sections[j].heading} connect through ${topShared.join(', ')}.`,
+            connectionNote,
             weight: isNonAdjacent ? (totalWeight + 0.8) * 1.65 : totalWeight,
           });
         }
@@ -2623,7 +2909,7 @@ function detectSectionRelationships(
   const picked: ExtractedSectionRelationship[] = [];
   const usedPairs = new Set<string>();
   for (const c of candidates) {
-    if (picked.length >= 6) break;
+    if (picked.length >= 8) break;
     const key = `${c.fromSection}|${c.toSection}`;
     if (usedPairs.has(key)) continue;
     usedPairs.add(key);
@@ -2917,12 +3203,31 @@ export function analyzeDocumentIntelligence(
     return Number(score.toFixed(4));
   };
 
-  // Maintain heading context & incomplete-sentence carry-over across PDF page breaks
+  // Maintain heading context, anaphora antecedents, & incomplete-sentence carry-over across PDF page breaks
   let currentHeading: string | null = null;
   let currentSubheading: string | null = null;
   let baseMdDepth: number | null = null;
   let paragraphBuf: string[] = [];
   let paragraphPageNumber: number | null = null;
+  let lastSectionSubject: string | null = null;
+
+  const extractLeadingSubjectEntity = (sent: string): string | null => {
+    const clean = stripBoilerplatePrefix(sent).trim();
+    const m = clean.match(
+      /^(?:The\s+)?([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,3})\s+(?:is|are|was|were|has|have|converts?|produces?|synthesizes?|catalyzes?|reduces?|increases?|causes?|drives?|occurs?|uses?|requires?|operates?|regulates?|measures?|represents?|contains?|stores?|transfers?|carries?|absorbs?|lowers?|breaks?\s+down|consists?|enforces?|maintains?|divides?)\b/
+    );
+    if (!m) return null;
+    const candidate = m[1].trim();
+    if (
+      candidate.length < 3 ||
+      /^(?:It|This|That|These|Those|They|There|Here|Such|First|Next|Then|Finally|However|Unlike|Step)$/i.test(
+        candidate
+      )
+    ) {
+      return null;
+    }
+    return candidate;
+  };
 
   const flushParagraph = (activePageNumber: number | null) => {
     if (paragraphBuf.length === 0) return;
@@ -2934,6 +3239,7 @@ export function analyzeDocumentIntelligence(
 
     const splitSentences = smartSentenceSplit(paraText);
     const candidates = splitSentences.length > 0 ? splitSentences : [paraText];
+    let paraSubject: string | null = lastSectionSubject;
 
     for (const rawSent of candidates) {
       const cleaned = rawSent.replace(/\s+/g, ' ').trim();
@@ -2950,6 +3256,20 @@ export function analyzeDocumentIntelligence(
       const tokens = contentTokens(formattedText);
       if (tokens.size < 2 && !isFormulaLine && !/[=→⇌]/.test(formattedText)) continue;
 
+      const startsWithPronoun =
+        !isDummyExpletiveIt(formattedText) &&
+        /^(?:It|They|This(?:\s+(?:process|mechanism|pathway|method|system|principle|reaction|effect|technique|phenomenon|structure|approach|concept|stage|phase))?|These)\b/i.test(
+          formattedText
+        );
+      const antecedentSubject = startsWithPronoun ? paraSubject : null;
+
+      const detectedSubject = extractLeadingSubjectEntity(formattedText);
+      if (detectedSubject) {
+        paraSubject = detectedSubject;
+        lastSectionSubject = detectedSubject;
+      }
+
+      // Reset paragraph subject at clean explicit section heading transitions only when starting a fresh section without pronoun link
       const score = scoreSentenceTfIdf(formattedText, tokens, orderCounter, currentHeading);
 
       units.push({
@@ -2958,6 +3278,7 @@ export function analyzeDocumentIntelligence(
         pageNumber: attrPage,
         sectionHeading: currentHeading,
         subheading: currentSubheading,
+        antecedentSubject,
         orderIndex: orderCounter++,
         isBullet: false,
         isStep: /^step\s*\d+/i.test(cleaned),
@@ -3079,26 +3400,46 @@ export function analyzeDocumentIntelligence(
 
   flushParagraph(rawPages[rawPages.length - 1]?.pageNumber ?? null);
 
-  // Fast sliding-window + token-indexed deduplication (O(N) even on 300-page PDFs)
+  // Fast sliding-window + token-indexed deduplication + repeating meta-template boilerplate filtering
+  const templateSkeletonCounts = new Map<string, number>();
+  const unitTemplateSkeletons = units.map((u) => {
+    const words = u.formattedText.toLowerCase().replace(/[^a-z\s]/g, ' ').trim().split(/\s+/);
+    if (words.length < 12) return '';
+    // Mask topic nouns right after "in/of/on" and hash a 6-word tail+lead signature to catch cross-chapter boilerplate padding
+    const isMetaFraming =
+      /\b(?:experimental studies|studies (?:show|emphasize|indicate|demonstrate|suggest)|researchers (?:note|observe|emphasize)|remain(?:s)? essential for|crucial for understanding|in modern (?:study|research))\b/i.test(
+        u.formattedText
+      );
+    if (!isMetaFraming) return '';
+    const sig = `${words.slice(0, 4).join('_')}|${words.slice(-6).join('_')}`;
+    templateSkeletonCounts.set(sig, (templateSkeletonCounts.get(sig) || 0) + 1);
+    return sig;
+  });
+
   const dedupedUnits: AnalyzedUnit[] = [];
   const earlyPool: Array<{ fp: string; tokens: Set<string> }> = [];
-  for (const unit of units) {
+  for (let ui = 0; ui < units.length; ui++) {
+    const unit = units[ui];
+    const skel = unitTemplateSkeletons[ui];
+    if (skel && (templateSkeletonCounts.get(skel) || 0) >= 3) {
+      continue; // Skip templated boilerplate filler repeated across chapters
+    }
     const windowPool = earlyPool.length > 160 ? earlyPool.slice(-160) : earlyPool;
-    if (isRedundantAgainstPool(unit.formattedText, unit.tokens, windowPool, 0.72, 0.85)) {
+    if (isRedundantAgainstPool(unit.formattedText, unit.tokens, windowPool, 0.74, 0.88)) {
       continue;
     }
     dedupedUnits.push(unit);
     earlyPool.push({ fp: unit.fingerprint, tokens: unit.tokens });
   }
 
-  // Apply graph-based TextRank centrality refinement across document units
+  // Apply graph-based TextRank centrality refinement across document units (up to 2,500 units)
   applyTextRankScoring(dedupedUnits);
 
   // Extract typed structured knowledge artifacts
   const formulas: ExtractedFormula[] = [];
   const seenFormulaExpr = new Set<string>();
-  for (const unit of dedupedUnits) {
-    const f = extractFormulaFromUnit(unit);
+  for (let fi = 0; fi < dedupedUnits.length; fi++) {
+    const f = extractFormulaFromUnit(dedupedUnits[fi], dedupedUnits[fi + 1]);
     if (!f) continue;
     const exprKey = f.expressionOrStructure.toLowerCase().replace(/\s+/g, '');
     if (seenFormulaExpr.has(exprKey)) continue;
@@ -3134,12 +3475,14 @@ export function analyzeDocumentIntelligence(
       groupedByHeading.set(h, list);
     }
     for (const [heading, group] of groupedByHeading.entries()) {
-      if (group.length >= 2 || group[0]?.isStep) {
+      const explicitSteps = group.filter((u) => u.isStep);
+      const chosenGroup = explicitSteps.length >= 2 ? explicitSteps : group;
+      if (chosenGroup.length >= 2 || chosenGroup[0]?.isStep) {
         processes.push({
           heading,
-          sectionHeading: group[0]?.sectionHeading || null,
-          steps: group.map((u, idx) => {
-            const raw = cleanStepText(stripBoilerplatePrefix(u.formattedText));
+          sectionHeading: chosenGroup[0]?.sectionHeading || null,
+          steps: chosenGroup.map((u, idx) => {
+            const raw = cleanStepText(stripBoilerplatePrefix(resolveTextWithAntecedent(u)));
             return {
               stepNumber: idx + 1,
               text: attachPageCitation(raw, u.pageNumber),
@@ -3165,7 +3508,10 @@ export function analyzeDocumentIntelligence(
     if (isCharacteristicUnit(unit)) {
       characteristics.push({
         topic: unit.subheading || unit.sectionHeading || 'Key Characteristics',
-        statement: attachPageCitation(stripBoilerplatePrefix(unit.formattedText), unit.pageNumber),
+        statement: attachPageCitation(
+          stripBoilerplatePrefix(resolveTextWithAntecedent(unit)),
+          unit.pageNumber
+        ),
         sectionHeading: unit.sectionHeading,
         pageNumber: unit.pageNumber,
         salience: unit.score,
@@ -3191,34 +3537,95 @@ export function analyzeDocumentIntelligence(
     if (ex) examples.push(ex);
   }
 
-  // Group units into document sections in original document order
-  const sectionsMap = new Map<string, AnalyzedUnit[]>();
-  for (const u of dedupedUnits) {
-    const key =
-      u.sectionHeading ||
-      (u.pageNumber !== null ? `Page ${u.pageNumber}` : 'Core Content');
-    const list = sectionsMap.get(key) || [];
-    list.push(u);
-    sectionsMap.set(key, list);
-  }
+  // Group units into coherent document sections (using lexical-cohesion TextTiling segmentation for unheaded docs)
+  let sections: DocumentSectionCluster[] = [];
+  if (detectedHeadingCount > 0) {
+    const sectionsMap = new Map<string, AnalyzedUnit[]>();
+    for (const u of dedupedUnits) {
+      const key =
+        u.sectionHeading ||
+        (u.pageNumber !== null ? `Page ${u.pageNumber}` : 'Core Content');
+      const list = sectionsMap.get(key) || [];
+      list.push(u);
+      sectionsMap.set(key, list);
+    }
 
-  const sections: DocumentSectionCluster[] = Array.from(sectionsMap.entries()).map(
-    ([heading, secUnits]) => ({
-      heading: heading === 'Core Content' && secUnits.length > 0 ? buildClusterHeading(secUnits, 0) : heading,
+    sections = Array.from(sectionsMap.entries()).map(([heading, secUnits]) => ({
+      heading:
+        heading === 'Core Content' && secUnits.length > 0
+          ? buildClusterHeading(secUnits, 0)
+          : heading,
       pageNumbers: Array.from(
         new Set(secUnits.map((u) => u.pageNumber).filter((p): p is number => p !== null))
       ).sort((a, b) => a - b),
       units: secUnits,
       salience: secUnits.reduce((acc, u) => acc + u.score, 0) / Math.max(1, secUnits.length),
-    })
-  );
+    }));
+  } else if (dedupedUnits.length > 0) {
+    // Unheaded document: lexical-cohesion boundary segmentation (TextTiling-inspired)
+    const segments: AnalyzedUnit[][] = [];
+    let currentSeg: AnalyzedUnit[] = [dedupedUnits[0]];
+    const windowSize = 2;
+
+    const unionTokens = (arr: AnalyzedUnit[]) => {
+      const s = new Set<string>();
+      for (const item of arr) {
+        for (const tok of item.tokens) s.add(tok);
+      }
+      return s;
+    };
+
+    for (let idx = 1; idx < dedupedUnits.length; idx++) {
+      const prevWin = dedupedUnits.slice(Math.max(0, idx - windowSize), idx);
+      const nextWin = dedupedUnits.slice(idx, Math.min(dedupedUnits.length, idx + windowSize));
+      const sim = tokenSimilarity(unionTokens(prevWin), unionTokens(nextWin));
+      const newDefIntro =
+        /^[A-Z][A-Za-z0-9\s'-]{2,40}\s+(?:is defined as|refers to|is the process|are classified into)\b/i.test(
+          dedupedUnits[idx].formattedText
+        );
+      const shouldSplit =
+        (currentSeg.length >= 3 && sim.jaccard < 0.08) ||
+        (currentSeg.length >= 4 && newDefIntro && sim.jaccard < 0.16) ||
+        currentSeg.length >= 9;
+
+      if (shouldSplit && dedupedUnits.length - idx >= 2) {
+        segments.push(currentSeg);
+        currentSeg = [dedupedUnits[idx]];
+      } else {
+        currentSeg.push(dedupedUnits[idx]);
+      }
+    }
+    if (currentSeg.length > 0) {
+      segments.push(currentSeg);
+    }
+
+    const usedHeadings = new Set<string>();
+    sections = segments.map((secUnits, idx) => {
+      let heading = buildClusterHeading(secUnits, idx);
+      if (usedHeadings.has(heading.toLowerCase())) {
+        heading = `${heading} (${idx + 1})`;
+      }
+      usedHeadings.add(heading.toLowerCase());
+      for (const u of secUnits) {
+        if (!u.sectionHeading) u.sectionHeading = heading;
+      }
+      return {
+        heading,
+        pageNumbers: Array.from(
+          new Set(secUnits.map((u) => u.pageNumber).filter((p): p is number => p !== null))
+        ).sort((a, b) => a - b),
+        units: secUnits,
+        salience: secUnits.reduce((acc, u) => acc + u.score, 0) / Math.max(1, secUnits.length),
+      };
+    });
+  }
 
   const sectionRelationships = detectSectionRelationships(sections, globalTermFreq);
   const difficultConcepts = extractDifficultConcepts(dedupedUnits, definitions, formulas);
 
   // Key terminology & phrases computed strictly from non-code prose units
   const cleanProseForTerms = dedupedUnits.map((u) => u.formattedText).join(' ');
-  const extractedKeyPhrases = extractKeyPhrases(cleanProseForTerms || normalized, 14);
+  const extractedKeyPhrases = extractKeyPhrases(cleanProseForTerms || normalized, 16);
   const conceptClusters = buildCrossSectionConceptClusters(
     dedupedUnits,
     definitions,

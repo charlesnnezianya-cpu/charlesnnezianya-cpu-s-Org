@@ -515,7 +515,274 @@ For example, banking ledgers apply write-ahead logging together with Raft consen
     `Test 13 [1,000+ Word Textbook Condensation]: PASS (src=${longSrcWords}w -> Simple=${longSimple.wordCount}w, Detailed=${longDetailed.wordCount}w, Comprehensive=${longComp.wordCount}w)`
   );
 
+  // 14. Complex Medical Physiology / Endocrinology Lecture (Multi-line Classification, Anaphora, Differential Formula Variables & Cascade)
+  const endocrinologyLecture = `[Page 1]
+## Endocrine Signaling & Hormone Classes
+Endocrine glands regulate systemic metabolism, growth, and fluid balance by secreting chemical messengers directly into the bloodstream.
+There are three main classes of hormones:
+- Peptide hormones: Water-soluble amino acid chains synthesized in the rough endoplasmic reticulum that bind cell-surface receptors and activate second-messenger cascades such as cyclic AMP (cAMP).
+- Steroid hormones: Lipid-soluble derivatives synthesized from cholesterol inside mitochondria and smooth endoplasmic reticulum that diffuse across plasma membranes to bind intracellular nuclear receptors.
+- Amino-acid-derived hormones: Small signaling molecules modified from tyrosine or tryptophan residues, including catecholamines such as epinephrine and thyroid hormones such as thyroxine.
+
+[Page 2]
+## Pancreatic Glucose Regulation
+Insulin is a pancreatic peptide hormone secreted by beta cells of the islets of Langerhans when postprandial blood glucose rises above 5.5 mmol/L.
+It also promotes glycogen synthesis in skeletal muscle and hepatocytes while suppressing hepatic gluconeogenesis.
+Glucagon, secreted by pancreatic alpha cells during fasting states, counteracts insulin by triggering glycogenolysis to raise blood glucose.
+Compared with glucagon, insulin lowers circulating blood glucose by stimulating GLUT4 glucose transporter translocation to cell membranes.
+In contrast to peptide hormones like insulin, steroid hormones alter gene transcription directly inside the nucleus and act over longer timescales.
+
+[Page 3]
+## Transmembrane Flux & Feedback Loops
+Fick's Law of Diffusion: J = -D(dC/dx)
+Here J is net diffusion flux across the capillary wall, D is the diffusion coefficient, and dC/dx is the concentration gradient.
+HPA Axis Stress Response proceeds through a tightly regulated neuroendocrine sequence:
+Step 1: Hypothalamic neurons release corticotropin-releasing hormone (CRH) into the hypophyseal portal circulation during physiological stress.
+Step 2: Anterior pituitary corticotrophs bind CRH and secrete adrenocorticotropic hormone (ACTH) into systemic blood.
+Step 3: Adrenal cortex cells respond to ACTH by synthesizing and releasing cortisol, which inhibits further CRH and ACTH release via negative feedback.
+For example, chronic administration of exogenous glucocorticoids suppresses endogenous ACTH secretion and can cause adrenal cortex atrophy.`;
+
+  const endoSummary = generateExtractiveSummary(
+    'Endocrinology_Physiology.pdf',
+    'General Studies',
+    endocrinologyLecture,
+    'comprehensive'
+  );
+  const endoDump = JSON.stringify(endoSummary);
+  assert.ok(endoSummary.classificationsAndTypes && endoSummary.classificationsAndTypes.length >= 1, 'Must detect multi-line hormone classification');
+  const hormoneCls = endoSummary.classificationsAndTypes![0];
+  assert.equal(hormoneCls.types.length, 3, 'Must capture all 3 hormone classes');
+  assert.ok(
+    hormoneCls.types.every((t) => !t.explanation.includes('without a separate detailed explanation')),
+    'All 3 bullet-defined hormone classes must receive substantive explanations'
+  );
+  assert.ok(
+    endoDump.includes('Insulin also promotes glycogen synthesis'),
+    'Adverbial anaphora ("It also promotes...") must resolve cleanly to Insulin'
+  );
+  const fickFormula = endoSummary.formulasOrFrameworks.find((f) => f.expressionOrStructure.includes('J = -D'));
+  assert.ok(fickFormula, "Must capture Fick's Law of Diffusion");
+  assert.ok(
+    fickFormula?.variables?.some((v) => v.symbol === 'dC/dx'),
+    'Must preserve differential variable dC/dx without uppercasing to DC/dx'
+  );
+  assert.ok(
+    (endoSummary.processesAndMechanisms?.[0]?.steps.length ?? 0) === 3,
+    'Must capture all 3 HPA Axis cascade steps'
+  );
+  assert.ok(
+    endoSummary.importantDistinctions?.some((d) => /Insulin vs\. Glucagon/i.test(d.pairTitle)),
+    'Must identify Insulin vs. Glucagon distinction title accurately'
+  );
+  assert.ok(!/\bPage\s+\d+\b/i.test(endoDump) && !endoDump.includes('.pdf'), 'Zero page/PDF leaks in Endocrinology summary');
+  console.log('Test 14 [Endocrinology Multi-Line Classifications, Anaphora & Differential Variables]: PASS');
+
+  // 15. Unheaded Long Macroeconomics Academic Essay (TextTiling Segmentation, Qualitative Principles, Zero 'Core Content' Bucket)
+  const unheadedMacroEssay = `Central banks manage macroeconomic stability through monetary policy tools that govern the cost and availability of credit across financial markets. Open market operations adjust commercial bank reserves by buying or selling short-term government securities to steer the overnight interbank interest rate. Lower policy interest rates reduce borrowing costs for households and firms, stimulating aggregate demand during recessionary contractions. Quantitative easing expands the monetary base by purchasing longer-duration treasury and mortgage assets when short-term policy rates approach the zero lower bound.
+
+Okun's Law states that cyclical increases in unemployment above the natural rate produce disproportionately larger declines in real gross domestic product relative to potential output. Conversely, tight labor markets generate wage pressures that businesses pass along into consumer prices through cost-push inflation dynamics. Policymakers monitor the Phillips Curve relationship to weigh short-run trade-offs between cyclical unemployment and core inflation expectations. Central bank credibility anchors long-run inflation expectations so temporary supply shocks do not trigger destabilizing wage-price spirals.
+
+Fiscal policy operates alongside central bank interventions through government taxation and public infrastructure spending controlled by legislative budgets. When sovereign governments borrow heavily during full employment, higher treasury yields can trigger crowding out by displacing private capital investment. Automatic stabilizers such as progressive income taxes and unemployment insurance dampen economic swings without requiring new statutory legislation.
+
+International capital flows further constrain domestic policy autonomy under open-economy exchange regimes. The Mundell-Fleming Trilemma establishes that an economy cannot simultaneously maintain fixed exchange rates, unrestricted cross-border capital mobility, and independent domestic monetary policy. For example, economies committed to strict currency pegs must mirror foreign interest rate adjustments even when domestic inflation diverges sharply.`;
+
+  const macroSummary = generateExtractiveSummary(
+    'Macroeconomic_Policy_Essay.txt',
+    'General Studies',
+    unheadedMacroEssay,
+    'comprehensive'
+  );
+  assert.equal(macroSummary.subjectArea, 'Economics', 'Should classify unheaded essay as Economics');
+  assert.ok(
+    macroSummary.mainConcepts.length >= 3,
+    `TextTiling must segment unheaded essay into >= 3 coherent topical sections (got ${macroSummary.mainConcepts.length})`
+  );
+  assert.ok(
+    macroSummary.mainConcepts.every((c) => !/^Core Content$/i.test(c.heading) && !/^Page \d+$/i.test(c.heading)),
+    'Unheaded essay must generate real topical headings instead of Core Content or Page N'
+  );
+  assert.ok(
+    macroSummary.formulasOrFrameworks.some((f) => /Okun's Law/i.test(f.name)) &&
+      macroSummary.formulasOrFrameworks.some((f) => /Mundell-Fleming Trilemma/i.test(f.name)),
+    "Must extract named qualitative economic laws/principles (Okun's Law & Mundell-Fleming Trilemma)"
+  );
+  assert.ok(
+    macroSummary.validationReport?.isComplete === true && macroSummary.validationReport.missingTopics.length === 0,
+    'Comprehensive summary must pass completeness audit with zero missing topics'
+  );
+  console.log('Test 15 [Unheaded Economics Essay TextTiling & Named Principles]: PASS');
+
+  // 16. Computer Science & Jurisprudence: Multi-Row Comparison Table, Principle Coverage & Clarification Integrity
+  const algoComparisonDoc = `[Page 1]
+## Data Structure Access & Guarantees
+A Hash Table is defined as an associative data structure that maps keys to bucket indices via a hash function for expected constant-time lookup.
+Hash Table provides O(1) average lookup speed, whereas Balanced Binary Search Tree guarantees O(log n) worst-case lookup even under adversarial input keys.
+Hash Table does not preserve sorted key order, whereas Balanced Binary Search Tree maintains keys in sorted order for efficient range queries.
+Step 1: Compute the hash code of the search key using a deterministic mixing function.
+Step 2: Reduce the hash code modulo the bucket array capacity to locate the slot.
+Step 3: Resolve collisions via separate chaining or open addressing until the target key matches.
+
+[Page 2]
+## Asymptotic Recurrence & Master Theorem
+The Master Theorem establishes that divide-and-conquer recurrences of the form T(n) = aT(n/b) + f(n) fall into three asymptotic complexity regimes based on leaf work versus root combination cost.
+For example, Merge Sort divides an array into two subproblems of half size with linear merge work, yielding O(n log n) total runtime across all inputs.
+Unlike Balanced Binary Search Tree nodes that allocate pointer overhead per element, contiguous dynamic arrays exploit CPU cache locality during linear scans.`;
+
+  const algoSummary = generateExtractiveSummary('Algorithms_Data_Structures.pdf', 'General Studies', algoComparisonDoc, 'comprehensive');
+  assert.equal(algoSummary.subjectArea, 'Computer Science');
+  assert.ok(
+    algoSummary.comparisonTables &&
+      algoSummary.comparisonTables.some((t) => /Hash Table/i.test(t.title) && /Balanced Binary Search Tree/i.test(t.title) && t.rows.length >= 2),
+    'Must synthesize a multi-row pairwise comparison table comparing Hash Table vs. Balanced Binary Search Tree across multiple criteria'
+  );
+  assert.ok(
+    algoSummary.difficultConceptExplanations.every((dc) => !dc.sourceContext.endsWith('...')),
+    'Concept clarification sourceContext must never truncate mid-sentence with ellipsis'
+  );
+  assert.ok(
+    algoSummary.formulasOrFrameworks.some((f) => /Master Theorem/i.test(f.name) || f.expressionOrStructure.includes('T(n)')),
+    'Must capture asymptotic recurrence / Master Theorem'
+  );
+  console.log('Test 16 [Multi-Row Pairwise Comparison Tables & Clarification Integrity]: PASS');
+
+  // 17. Visual Learning Engine: History & Governance Chronological Timeline + Zero STEM Contamination
+  const constitutionalHistoryDoc = `[Page 1]
+## Origins of Modern Constitutional Republics
+In July 1776, the Continental Congress adopted the Declaration of Independence, asserting popular sovereignty and natural rights.
+In September 1787, delegates at the Philadelphia Convention drafted the United States Constitution establishing federalism and separated institutions.
+In July 1789, French reformers stormed the Bastille and issued the Declaration of the Rights of Man and of the Citizen.
+In December 1791, the states ratified the first ten constitutional amendments known as the Bill of Rights to protect civil liberties.
+In 1803, Marbury v. Madison established the doctrine of judicial review empowering courts to invalidate unconstitutional statutes.`;
+
+  const histTimelineSummary = generateExtractiveSummary(
+    'Constitutional_Revolutions_Timeline.pdf',
+    'History & Governance',
+    constitutionalHistoryDoc,
+    'detailed'
+  );
+  const timelineAid = (histTimelineSummary.visualAids || []).find(
+    (v) => v.diagramSpec?.type === 'timeline'
+  );
+  assert.ok(timelineAid, 'Historical multi-year document must automatically select a chronological timeline visual');
+  const events = timelineAid?.diagramSpec?.timelineEvents || [];
+  assert.ok(events.length >= 3, `Expected >= 3 chronological milestones, got ${events.length}`);
+  for (let i = 1; i < events.length; i++) {
+    assert.ok(
+      events[i].sortKey >= events[i - 1].sortKey,
+      `Timeline milestones must be strictly chronologically sorted (${events[i - 1].dateLabel} <= ${events[i].dateLabel})`
+    );
+  }
+  assert.ok(
+    !(histTimelineSummary.visualAids || []).some((v) => v.modality === 'photography' && /med-|bio-|chem-|phys-/i.test(v.imageDataUrl)),
+    'History summary must never attach irrelevant STEM photography plates'
+  );
+  console.log('Test 17 [History Chronological Timeline & Domain Safety]: PASS');
+
+  // 18. Visual Learning Engine: Economics Quantitative Trend & Proportional Breakdown Charts
+  const econQuantitativeDoc = `[Page 1]
+## Sectoral Composition and Inflation Dynamics
+In this modern economy, Agriculture accounts for 4% of national output; Manufacturing represents 18% of output; and Services generate 78% of gross domestic product.
+Consumer price inflation accelerated sharply from 2.1% in 2021 to 8.3% in 2022 before tightening monetary policy moderated inflation to 3.4% in 2023.
+
+## Monetary Policy Transmission
+Higher central bank policy rates raise commercial borrowing costs, whereas lower policy rates expand credit liquidity and aggregate demand.
+Central banks deploy open market operations, reserve requirements, and discount windows to stabilize price expectations across business cycles.`;
+
+  const econSummary = generateExtractiveSummary(
+    'Monetary_Policy_and_Output_Stats.pdf',
+    'Economics',
+    econQuantitativeDoc,
+    'detailed'
+  );
+  assert.equal(econSummary.subjectArea, 'Economics');
+  const chartAid = (econSummary.visualAids || []).find((v) => v.diagramSpec?.type === 'data_chart');
+  assert.ok(chartAid, 'Quantitative Economics document must generate a grounded data_chart visual');
+  assert.ok(
+    (chartAid?.diagramSpec?.chartSpec?.items?.length ?? 0) >= 3,
+    'Generated data_chart must plot >= 3 real quantitative measurements extracted from source text'
+  );
+  console.log('Test 18 [Economics Quantitative Data Charts]: PASS');
+
+  // 19. Visual Learning Engine: Law & Legal Studies Infographic & Taxonomy Without STEM Images
+  const lawDoctrinesDoc = `[Page 1]
+## Standards of Judicial Review in Constitutional Law
+Courts apply tiered constitutional scrutiny depending on whether legislation burdens fundamental rights or economic regulations.
+Strict Scrutiny requires the government to prove a compelling state interest achieved through the least restrictive means possible.
+Intermediate Scrutiny requires laws affecting quasi-suspect classifications to be substantially related to an important government objective.
+Rational Basis Review upholds economic and social legislation whenever the statute is rationally related to any legitimate government interest.
+
+## Procedural Due Process Framework
+Procedural fairness requires adequate notice to affected parties, an impartial adjudicator before deprivation occurs, and a meaningful opportunity to be heard.
+For example, terminating vested public employment triggers a pre-termination hearing under administrative due process doctrine.`;
+
+  const lawSummary = generateExtractiveSummary(
+    'Constitutional_Scrutiny_and_Due_Process.pdf',
+    'Law & Legal Studies',
+    lawDoctrinesDoc,
+    'comprehensive'
+  );
+  assert.equal(lawSummary.subjectArea, 'Law & Legal Studies');
+  assert.ok(
+    (lawSummary.visualAids?.length ?? 0) >= 1,
+    'Non-STEM Law summary must select appropriate structural visuals (concept map / infographic / matrix)'
+  );
+  assert.ok(
+    (lawSummary.visualAids || []).every((v) => v.modality === 'diagram'),
+    'Pure Legal Studies summary should use tailored structural diagrams rather than unrelated photo plates'
+  );
+  console.log('Test 19 [Constitutional Law Multi-Format Visuals]: PASS');
+
+  // 20. Visual Learning Engine: Cyclic Feedback Loops & ATP Yield Bar Chart in Biology
+  const homeostasisAndAtpDoc = `[Page 1]
+## Cellular Respiration Yield Breakdown
+Step 1: Glycolysis splits glucose inside the cytosol and yields 2 ATP directly.
+Step 2: Krebs Cycle oxidizes acetyl-CoA in the mitochondrial matrix and generates 2 ATP plus electron carriers.
+Step 3: Oxidative Phosphorylation across cristae synthesizes 32 ATP using the proton motive force.
+
+## Thermoregulation Negative Feedback Loop
+Step 1: Thermoreceptors detect an elevation in core body temperature above 37°C.
+Step 2: The hypothalamus integrating center signals cutaneous vasodilation and sweat glands.
+Step 3: Evaporative cooling lowers blood temperature back to the homeostatic set point, completing the negative feedback cycle.`;
+
+  const bioMultiSummary = generateExtractiveSummary(
+    'Metabolism_and_Homeostasis_Feedback.pdf',
+    'Biology',
+    homeostasisAndAtpDoc,
+    'comprehensive'
+  );
+  const processCycleAid = (bioMultiSummary.visualAids || []).find(
+    (v) => v.diagramSpec?.type === 'process_flow' && v.diagramSpec.flowMode === 'cycle'
+  );
+  assert.ok(processCycleAid, 'Negative feedback homeostasis loop must detect flowMode === "cycle"');
+  assert.ok(
+    processCycleAid?.diagramSpec?.edges?.some((e) => e.label === 'Cycle repeats'),
+    'Cyclic process flow must include a closing loop-back edge'
+  );
+  // Ensure no duplicate (targetSection, targetIndex) slots across visualAids
+  const slotKeys = (bioMultiSummary.visualAids || []).map((v) => `${v.targetSection}:${v.targetIndex ?? 0}`);
+  assert.equal(
+    new Set(slotKeys).size,
+    slotKeys.length,
+    'Each (targetSection, targetIndex) visual placement slot must host at most 1 non-overlapping visual'
+  );
+  console.log('Test 20 [Cyclic Feedback Loop & Non-Overlapping Slot Allocation]: PASS');
+
+  // 21. Visual Learning Engine: Brief Single-Sentence Restraint (Zero Decorative Bloat) & Deduplication
+  assert.equal(
+    briefSummary.visualAids?.length ?? 0,
+    0,
+    'Single-sentence brief note must NOT receive unnecessary decorative visuals'
+  );
+  assert.ok(
+    (algoSummary.visualAids || []).every(
+      (v) => v.diagramSpec?.type !== 'comparison_matrix' || !/Hash Table/i.test(v.conceptTitle)
+    ),
+    'Should suppress redundant comparison_matrix visual when comparisonTables already tabulates Hash Table vs Balanced Binary Search Tree'
+  );
+  console.log('Test 21 [Zero Decorative Bloat & Redundant Matrix Suppression]: PASS');
+
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 
 runSummaryEngineTests();
+
