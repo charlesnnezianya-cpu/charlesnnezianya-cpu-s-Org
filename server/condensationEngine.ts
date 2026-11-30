@@ -1092,77 +1092,153 @@ function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[]
 export function reconstructKnowledgeHierarchy(
   profile: DocumentIntelligenceProfile
 ): KnowledgeHierarchy {
-  const topics: KnowledgeTopicNode[] = [];
   const rawSections = profile.sections.filter((s) => s.units.length > 0);
+  const topics: KnowledgeTopicNode[] = [];
+
+  let currentParent: {
+    heading: string;
+    pageNumbers: number[];
+    units: AnalyzedUnit[];
+    subtopics: KnowledgeSubtopicNode[];
+    salience: number;
+  } | null = null;
 
   for (const sec of rawSections) {
-    const secHeadingLower = sec.heading.toLowerCase();
-    const secHeadingTokens = contentTokens(sec.heading);
-    const secUnitFingerprints = new Set(sec.units.map((u) => u.fingerprint));
-    const secTokenUnion = new Set<string>(secHeadingTokens);
-    for (const u of sec.units) {
-      for (const tok of u.tokens) secTokenUnion.add(tok);
-    }
+    const heading = sec.heading.trim();
+    const isNumberedSub = /^(\d+\.\d+|[A-Z]\.\d+|\([a-z0-9]+\))\s+/i.test(heading);
+    const isSubheadingCandidate = currentParent && (
+      isNumberedSub ||
+      (currentParent.units.length < 3 && heading.toLowerCase().includes(currentParent.heading.toLowerCase().slice(0, 10))) ||
+      (tokenSimilarity(contentTokens(currentParent.heading), contentTokens(heading)).containment >= 0.55 && currentParent.units.length < 15)
+    );
 
-    const matchesSection = (heading: string | null | undefined, sourceText?: string): boolean => {
-      if (heading && heading.toLowerCase() === secHeadingLower) return true;
-      if (sourceText) {
-        const fp = normalizedFingerprint(sourceText);
-        if (secUnitFingerprints.has(fp)) return true;
-        if (secHeadingTokens.size > 0) {
-          const overlap = tokenSimilarity(secHeadingTokens, contentTokens(sourceText));
-          if (overlap.containment >= 0.65) return true;
-        }
+    if (isSubheadingCandidate && currentParent) {
+      currentParent.units.push(...sec.units);
+      currentParent.pageNumbers = Array.from(new Set([...currentParent.pageNumbers, ...sec.pageNumbers]));
+      currentParent.salience = Math.max(currentParent.salience, sec.salience);
+      currentParent.subtopics.push({
+        heading,
+        units: sec.units,
+        isExplicit: true,
+      });
+    } else {
+      if (currentParent) {
+        topics.push(buildTopicNode(currentParent, profile));
       }
-      return false;
-    };
-
-    const centroid = computeTopicCentroid(sec.units);
-    const distantRelatedUnits: AnalyzedUnit[] = [];
-    if (centroid.length > 0) {
-      for (const u of profile.units) {
-        if (secUnitFingerprints.has(u.fingerprint)) continue;
-        if (u.sectionHeading && u.sectionHeading.toLowerCase() === secHeadingLower) continue;
-        if (u.isStep || /^(?:for example|for instance|e\.g\.|such as)\b/i.test(u.formattedText)) continue;
-        if (!u.topicVector || u.topicVector.length === 0) continue;
-        const cosSim = cosineVectorSimilarity(centroid, u.topicVector);
-        if (cosSim >= 0.76) {
-          let sharedCount = 0;
-          for (const tok of u.tokens) {
-            if (secTokenUnion.has(tok)) sharedCount++;
-          }
-          if (sharedCount >= 2 || (sharedCount >= 1 && cosSim >= 0.86)) {
-            distantRelatedUnits.push(u);
-          }
-        }
-      }
-      distantRelatedUnits.sort((a, b) => b.score - a.score);
+      currentParent = {
+        heading,
+        pageNumbers: [...sec.pageNumbers],
+        units: [...sec.units],
+        subtopics: deriveInternalSubtopics(sec.units),
+        salience: sec.salience,
+      };
     }
+  }
+  if (currentParent) {
+    topics.push(buildTopicNode(currentParent, profile));
+  }
 
+  if (topics.length === 0 && profile.units.length > 0) {
     topics.push({
-      heading: sec.heading,
-      pageNumbers: sec.pageNumbers,
-      units: sec.units,
-      subtopics: deriveInternalSubtopics(sec.units),
-      distantRelatedUnits: distantRelatedUnits.slice(0, 4),
-      definitions: profile.definitions.filter((d) => matchesSection(d.sectionHeading, d.sourceText)),
-      classifications: profile.classifications.filter((c) => matchesSection(c.sectionHeading, c.statement)),
-      processes: profile.processes.filter((p) => matchesSection(p.sectionHeading || p.heading)),
-      formulas: profile.formulas.filter((f) => matchesSection(f.sectionHeading, f.sourceText)),
-      characteristics: profile.characteristics.filter((ch) => matchesSection(ch.sectionHeading, ch.sourceText)),
-      distinctions: profile.distinctions.filter((dt) => matchesSection(dt.sectionHeading, dt.sourceText)),
-      causeEffects: profile.causeEffects.filter((ce) => matchesSection(ce.sectionHeading, ce.relationshipText)),
-      examples: profile.examples.filter((ex) => matchesSection(ex.sectionHeading, ex.example)),
-      tables: profile.tables.filter((tb) => matchesSection(tb.sectionHeading)),
-      salience: sec.salience,
+      heading: profile.title || 'Core Material',
+      pageNumbers: [],
+      units: profile.units,
+      subtopics: deriveInternalSubtopics(profile.units),
+      distantRelatedUnits: [],
+      definitions: profile.definitions,
+      classifications: profile.classifications,
+      processes: profile.processes,
+      formulas: profile.formulas,
+      characteristics: profile.characteristics,
+      distinctions: profile.distinctions,
+      causeEffects: profile.causeEffects,
+      examples: profile.examples,
+      tables: profile.tables,
+      salience: 1.0,
     });
   }
+
+  console.log(`[HierarchyEngine] Reconstructed knowledge hierarchy: ${topics.length} main topics identified.`);
+  topics.forEach((top, idx) => {
+    console.log(`[HierarchyEngine] Topic ${idx + 1}: "${top.heading}" (Depth 1) | Subtopics: ${top.subtopics.length}, Units: ${top.units.length}, Definitions: ${top.definitions.length}, Formulas: ${top.formulas.length}`);
+    top.subtopics.forEach((sub, sIdx) => {
+      if (sub.heading) {
+        console.log(`[HierarchyEngine]   └── Subtopic ${sIdx + 1}: "${sub.heading}" (Depth 2) | Units: ${sub.units.length}`);
+      }
+    });
+  });
 
   return {
     topics,
     causalChains: stitchCausalChains(profile.causeEffects),
     allCategoryCount: profile.classifications.reduce((sum, c) => sum + c.types.length, 0),
     allTopicHeadings: topics.map((t) => t.heading),
+  };
+}
+
+function buildTopicNode(
+  sec: { heading: string; pageNumbers: number[]; units: AnalyzedUnit[]; subtopics: KnowledgeSubtopicNode[]; salience: number },
+  profile: DocumentIntelligenceProfile
+): KnowledgeTopicNode {
+  const secHeadingLower = sec.heading.toLowerCase();
+  const secHeadingTokens = contentTokens(sec.heading);
+  const secUnitFingerprints = new Set(sec.units.map((u) => u.fingerprint));
+  const secTokenUnion = new Set<string>(secHeadingTokens);
+  for (const u of sec.units) {
+    for (const tok of u.tokens) secTokenUnion.add(tok);
+  }
+
+  const matchesSection = (heading: string | null | undefined, sourceText?: string): boolean => {
+    if (heading && heading.toLowerCase() === secHeadingLower) return true;
+    if (sourceText) {
+      const fp = normalizedFingerprint(sourceText);
+      if (secUnitFingerprints.has(fp)) return true;
+      if (secHeadingTokens.size > 0) {
+        const overlap = tokenSimilarity(secHeadingTokens, contentTokens(sourceText));
+        if (overlap.containment >= 0.65) return true;
+      }
+    }
+    return false;
+  };
+
+  const centroid = computeTopicCentroid(sec.units);
+  const distantRelatedUnits: AnalyzedUnit[] = [];
+  if (centroid.length > 0) {
+    for (const u of profile.units) {
+      if (secUnitFingerprints.has(u.fingerprint)) continue;
+      if (u.sectionHeading && u.sectionHeading.toLowerCase() === secHeadingLower) continue;
+      if (u.isStep || /^(?:for example|for instance|e\.g\.|such as)\b/i.test(u.formattedText)) continue;
+      if (!u.topicVector || u.topicVector.length === 0) continue;
+      const cosSim = cosineVectorSimilarity(centroid, u.topicVector);
+      if (cosSim >= 0.76) {
+        let sharedCount = 0;
+        for (const tok of u.tokens) {
+          if (secTokenUnion.has(tok)) sharedCount++;
+        }
+        if (sharedCount >= 2 || (sharedCount >= 1 && cosSim >= 0.86)) {
+          distantRelatedUnits.push(u);
+        }
+      }
+    }
+    distantRelatedUnits.sort((a, b) => b.score - a.score);
+  }
+
+  return {
+    heading: sec.heading,
+    pageNumbers: sec.pageNumbers,
+    units: sec.units,
+    subtopics: sec.subtopics.length > 0 ? sec.subtopics : deriveInternalSubtopics(sec.units),
+    distantRelatedUnits: distantRelatedUnits.slice(0, 4),
+    definitions: profile.definitions.filter((d) => matchesSection(d.sectionHeading, d.sourceText)),
+    classifications: profile.classifications.filter((c) => matchesSection(c.sectionHeading, c.statement)),
+    processes: profile.processes.filter((p) => matchesSection(p.sectionHeading || p.heading)),
+    formulas: profile.formulas.filter((f) => matchesSection(f.sectionHeading, f.sourceText)),
+    characteristics: profile.characteristics.filter((ch) => matchesSection(ch.sectionHeading, ch.sourceText)),
+    distinctions: profile.distinctions.filter((dt) => matchesSection(dt.sectionHeading, dt.sourceText)),
+    causeEffects: profile.causeEffects.filter((ce) => matchesSection(ce.sectionHeading, ce.relationshipText)),
+    examples: profile.examples.filter((ex) => matchesSection(ex.sectionHeading, ex.example)),
+    tables: profile.tables.filter((tb) => matchesSection(tb.sectionHeading)),
+    salience: sec.salience,
   };
 }
 
