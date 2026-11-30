@@ -1,5 +1,13 @@
 import crypto from 'crypto';
 import { formatScientificText } from '../src/lib/scientificFormatter.ts';
+import {
+  buildLatentTopicModel,
+  cosineVectorSimilarity,
+  extractStructuredTablesAndCleanText,
+  extractYakeKeyphrases,
+  segmentUnitsByTopicDepth,
+  type ExtractedSourceTable,
+} from './cognitiveNlp.ts';
 import type { ExtractedDocumentSection, FormulaVariableNote } from '../src/types/brainstine.ts';
 
 export interface DocumentChunk {
@@ -40,6 +48,7 @@ export interface AnalyzedUnit {
   tokens: Set<string>;
   quantitiesUnits: string[];
   fingerprint: string;
+  topicVector?: number[];
 }
 
 export interface ExtractedDefinition {
@@ -213,6 +222,8 @@ export interface DocumentIntelligenceProfile {
   examples: ExtractedExample[];
   keyTerminology: string[];
   keyPhrases: string[];
+  tables: ExtractedSourceTable[];
+  topicThemes: string[][];
   quality: ExtractionQualityMetrics;
   globalTermFreq: Map<string, number>;
 }
@@ -1803,8 +1814,9 @@ function resolveTextWithAntecedent(unit: AnalyzedUnit): string {
 }
 
 function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | null {
-  const text = resolveTextWithAntecedent(unit);
-  if (text.length < 22 || text.length > 440) return null;
+  const rawResolved = resolveTextWithAntecedent(unit);
+  const text = rawResolved.replace(/\*\*([^*]{2,64})\*\*/g, '$1').trim();
+  if (text.length < 22 || text.length > 620) return null;
 
   const colonMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'()-]{2,52}):\s+(.{18,})$/);
   if (colonMatch) {
@@ -1947,6 +1959,26 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
     }
   }
 
+  // Doctrinal / conceptual humanities & legal pattern: "The doctrine/theory/concept of X holds/establishes/means ..."
+  const doctrineDefMatch = text.match(
+    /^(?:The\s+)?(?:doctrine|principle|theory|concept|rule|law|model)\s+of\s+([A-Za-z0-9\s'-]{2,48}?)\s+(?:holds|establishes|states|means|requires|signifies|asserts|provides)\s+(?:that\s+)?(.{16,})$/i
+  );
+  if (doctrineDefMatch) {
+    const rawTerm = doctrineDefMatch[1].trim();
+    const rawDef = doctrineDefMatch[2].trim();
+    const cleanDef = rawDef.charAt(0).toUpperCase() + rawDef.slice(1);
+    return {
+      term: rawTerm,
+      definition: attachPageCitation(cleanDef, unit.pageNumber),
+      rawDefinition: cleanDef,
+      origin: 'source',
+      sectionHeading: unit.sectionHeading,
+      pageNumber: unit.pageNumber,
+      salience: unit.score * 0.94,
+      sourceText: text,
+    };
+  }
+
   return null;
 }
 
@@ -2032,7 +2064,7 @@ function isProcessOrMechanismUnit(unit: AnalyzedUnit): boolean {
 
   if (
     unit.isStep ||
-    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|translation|workflow|procedure|protocol|signaling|feedback\s+loop|election)\b/i.test(
+    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|(?:protein|rna|mrna|ribosom\w+|genetic)\s+translation|workflow|procedure|protocol|signaling|feedback\s+loop|election)\b/i.test(
       heading
     )
   ) {
@@ -2096,6 +2128,25 @@ function extractCauseEffectFromUnit(unit: AnalyzedUnit): ExtractedCauseEffect | 
     };
   }
 
+  const whenIfMatch = text.match(
+    /^(?:When|Whenever|If)\s+([^,]{12,135}),\s+(.{14,175}?)[.?!]?$/i
+  );
+  if (
+    whenIfMatch &&
+    /\b(?:increases?|decreases?|rises?|falls?|drops?|triggers?|causes?|leads?\s+to|produces?|reduces?|inhibits?|stimulates?|activates?|accelerates?|suppresses?|prevents?|results?\s+in)\b/i.test(
+      text
+    )
+  ) {
+    return {
+      cause: whenIfMatch[1].trim(),
+      effect: whenIfMatch[2].trim(),
+      relationshipText: text,
+      sectionHeading: unit.sectionHeading,
+      pageNumber: unit.pageNumber,
+      salience: unit.score,
+    };
+  }
+
   return null;
 }
 
@@ -2132,21 +2183,42 @@ function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassificat
     // "There are two main types of problems: well-defined problems and ill-defined problems."
     {
       regex:
-        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|basic|common|key|distinct)?\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants)\s+of\s+)([A-Za-z0-9\s'-]{3,48}?)(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,190}?)[.?!]?$/i,
+        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)?\s*(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|causes|principles|stages)\s+of\s+)([A-Za-z0-9\s'-]{3,54}?)(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,260}?)[.?!]?$/i,
+      categoryIdx: 1,
+      membersIdx: 2,
+    },
+    // "There are three cloud deployment models: public cloud, private cloud, and hybrid cloud."
+    {
+      regex:
+        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\s*)([A-Za-z0-9\s'-]{3,54}?\s+(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|principles|stages|architectures|structures|frameworks|layers|patterns|styles|strategies))(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,260}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "The two primary categories of memory are short-term memory and long-term memory."
     {
       regex:
-        /^(?:the\s+)?(?:\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|basic|common|key)?\s*(?:types|classes|categories|forms|groups|kinds|subtypes|variants)\s+of\s+([A-Za-z0-9\s'-]{3,48}?)\s+(?:include|are|consist of|comprise|encompass)\s+(.{8,190}?)[.?!]?$/i,
+        /^(?:the\s+)?(?:\d+|two|three|four|five|six|seven|eight)?\s*(?:main|primary|major|basic|common|key|fundamental|core)?\s*(?:types|classes|categories|forms|groups|kinds|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|principles)\s+of\s+([A-Za-z0-9\s'-]{3,54}?)\s+(?:include|are|consist of|comprise|encompass|involve)\s+(.{8,260}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "Problem solving is classified/divided/grouped/falls into two types: A and B" or "... into A and B"
     {
       regex:
-        /^([A-Z][A-Za-z0-9\s'-]{3,48}?)\s+(?:(?:is|are|can be)\s+(?:broadly\s+)?(?:classified|divided|grouped|categorized|split|partitioned|organized)|falls?)\s+into\s+(?:(?:\d+|two|three|four|five|six|seven)\s+(?:main\s+|primary\s+)?(?:types|classes|categories|forms|groups|branches|tiers)\s*(?::|—|,?\s+namely)\s*)?(.{8,190}?)[.?!]?$/i,
+        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:(?:is|are|can be)\s+(?:broadly\s+|commonly\s+)?(?:classified|divided|grouped|categorized|split|partitioned|organized|structured)|falls?)\s+into\s+(?:(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main\s+|primary\s+|major\s+|distinct\s+)?(?:types|classes|categories|forms|groups|branches|tiers|elements|levels)\s*(?::|—|–|,?\s+namely)\s*)?(.{8,260}?)[.?!]?$/i,
+      categoryIdx: 1,
+      membersIdx: 2,
+    },
+    // "Monetary policy operates through / relies on / comprises three primary instruments: A, B, and C"
+    {
+      regex:
+        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:operates?\s+(?:through|via)|relies?\s+on|employs?|uses?|deploys?|comprises?|consists?\s+of|rests?\s+on|requires?)\s+(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|key|core|fundamental|distinct)?\s*(?:types|classes|categories|elements|pillars|mechanisms|instruments|tools|factors|principles|methods|approaches|branches|components)\s*(?::|—|–|,?\s+namely)\s*(.{8,260}?)[.?!]?$/i,
+      categoryIdx: 1,
+      membersIdx: 2,
+    },
+    // "Modern democratic governance divides sovereign state power into three primary branches: A, B, and C."
+    {
+      regex:
+        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:divides?|splits?|partitions?|separates?|classifies?|groups?|categorizes?|breaks?\s+down)\s+(?:[A-Za-z0-9\s'-]{2,44}?\s+)?into\s+(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|key|core|fundamental|distinct)?\s*(?:types|classes|categories|forms|groups|branches|tiers|elements|levels|pillars|phases|stages|components|mechanisms)\s*(?::|—|–|,?\s+namely)\s*(.{8,260}?)[.?!]?$/i,
       categoryIdx: 1,
       membersIdx: 2,
     },
@@ -2330,14 +2402,9 @@ function buildDetailedClassifications(
     }
   }
 
-  // 3. Attach separate explanations, characteristics, examples, and comparisons per type
+  // 3. Attach separate explanations, characteristics, examples, and comparisons per type across the FULL document
   for (const { cls, seedOrder } of unitClassSeeds) {
-    const scopeUnits = units.filter((u) => {
-      if (u.orderIndex <= seedOrder) return false;
-      if (cls.sectionHeading && u.sectionHeading === cls.sectionHeading) return true;
-      // Also inspect subsequent units (within 32 units) if they share type/subheading names
-      return u.orderIndex - seedOrder <= 32;
-    });
+    const scopeUnits = units.filter((u) => u.orderIndex !== seedOrder);
 
     const types: ExtractedClassificationType[] = [];
 
@@ -2365,12 +2432,19 @@ function buildDetailedClassifications(
         .filter(Boolean);
 
       const matchesMember = (u: AnalyzedUnit): boolean => {
-        // Never treat multi-type comparison/contrast sentences as a single type's explanation
-        if (
-          /\b(whereas|in contrast|unlike|differs from|difference between|compared (?:to|with)|on the other hand|versus|\bvs\.?\b)\b/i.test(
+        const txtLower = u.formattedText.toLowerCase();
+        const startsWithOther = normalizedOtherMembers.some((om) =>
+          new RegExp(`^(?:the\\s+)?${escapeRegExp(om)}\\b`, 'i').test(txtLower)
+        );
+        if (startsWithOther) return false;
+
+        // Only treat multi-type comparison sentence as non-primary unless this member is explicitly its opening subject
+        const isPureMultiContrast =
+          /\b(whereas|differs from|difference between|compared (?:to|with)|versus|\bvs\.?\b)\b/i.test(
             u.formattedText
-          )
-        ) {
+          ) &&
+          !(memberNorm.length >= 2 && new RegExp(`^(?:the\\s+)?${escapeRegExp(memberNorm)}\\b`, 'i').test(txtLower));
+        if (isPureMultiContrast) {
           return false;
         }
 
@@ -2386,12 +2460,6 @@ function buildDetailedClassifications(
             return false;
           }
         }
-
-        const txtLower = u.formattedText.toLowerCase();
-        const startsWithOther = normalizedOtherMembers.some((om) =>
-          new RegExp(`^(?:the\\s+)?${escapeRegExp(om)}\\b`, 'i').test(txtLower)
-        );
-        if (startsWithOther) return false;
 
         if (memberNorm.length >= 2 && new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i').test(txtLower)) {
           return true;
@@ -2409,16 +2477,24 @@ function buildDetailedClassifications(
       };
 
       const colonPattern = new RegExp(`^${escapeRegExp(member)}\\s*(?::|—|–)\\s*(.{12,})$`, 'i');
+      const subjectLeadPattern = new RegExp(`^(?:the\\s+|an?\\s+)?${escapeRegExp(memberNorm)}\\b`, 'i');
       const matchingUnits = scopeUnits
         .filter((u) => !cls.sourceFingerprints.includes(u.fingerprint) && matchesMember(u))
         .sort((a, b) => {
-          const aDirect = colonPattern.test(a.formattedText) ? 0 : cls.sectionHeading && a.sectionHeading === cls.sectionHeading ? 1 : 2;
-          const bDirect = colonPattern.test(b.formattedText) ? 0 : cls.sectionHeading && b.sectionHeading === cls.sectionHeading ? 1 : 2;
-          if (aDirect !== bDirect) return aDirect - bDirect;
+          const rank = (u: AnalyzedUnit) => {
+            if (colonPattern.test(u.formattedText)) return 0;
+            if (u.subheading && new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i').test(u.subheading)) return 1;
+            if (subjectLeadPattern.test(u.formattedText)) return 2;
+            if (cls.sectionHeading && u.sectionHeading === cls.sectionHeading) return 3;
+            return 4;
+          };
+          const ra = rank(a);
+          const rb = rank(b);
+          if (ra !== rb) return ra - rb;
           return a.orderIndex - b.orderIndex;
         });
 
-      // Separate characteristics & examples vs primary explanation sentences
+      // Separate characteristics & examples vs primary explanation sentences (keep full rich details)
       const explSentences: string[] = [];
       const charList: string[] = [];
       const exList: string[] = [];
@@ -2432,15 +2508,15 @@ function buildDetailedClassifications(
         const cleanSent = attachPageCitation(bodyText, mu.pageNumber);
 
         if (colonBodyMatch) {
-          if (explSentences.length < 4) explSentences.push(cleanSent);
+          if (explSentences.length < 6) explSentences.push(cleanSent);
         } else if (/\b(for example|for instance|e\.g\.|such as|illustrated by|to illustrate)\b/i.test(mu.formattedText)) {
-          if (exList.length < 2) exList.push(cleanSent);
-          else if (explSentences.length < 4) explSentences.push(cleanSent);
+          if (exList.length < 3) exList.push(cleanSent);
+          else if (explSentences.length < 6) explSentences.push(cleanSent);
         } else if (isCharacteristicUnit(mu)) {
-          if (charList.length < 3) charList.push(cleanSent);
+          if (charList.length < 4) charList.push(cleanSent);
         } else {
-          if (explSentences.length < 4) explSentences.push(cleanSent);
-          else if (charList.length < 3) charList.push(cleanSent);
+          if (explSentences.length < 6) explSentences.push(cleanSent);
+          else if (charList.length < 4) charList.push(cleanSent);
         }
       }
 
@@ -2556,10 +2632,17 @@ function cleanStepText(text: string): string {
 
 function buildClusterHeading(units: AnalyzedUnit[], fallbackIdx: number): string {
   const combined = units.map((u) => u.formattedText).join(' ');
+  const yakeTop = extractYakeKeyphrases(combined, 4);
+  if (yakeTop.length >= 2 && yakeTop[0].length <= 32 && yakeTop[1].length <= 32) {
+    return `${yakeTop[0]} & ${yakeTop[1]}`;
+  }
+  if (yakeTop.length >= 1 && yakeTop[0].length <= 44) {
+    return yakeTop[0];
+  }
   const kws = extractKeywords(combined, 4).filter((k) => !ACADEMIC_STOP_WORDS.has(k));
   if (kws.length >= 2) {
     const fmt = (w: string) =>
-      w.length <= 4 && /^(atp|dna|rna|nadh|ph)$/i.test(w)
+      w.length <= 4 && /^(atp|dna|rna|nadh|ph|gdp|api)$/i.test(w)
         ? w.toUpperCase()
         : w.charAt(0).toUpperCase() + w.slice(1);
     return `${fmt(kws[0])} & ${fmt(kws[1])}`;
@@ -2699,12 +2782,31 @@ function applyTextRankScoring(units: AnalyzedUnit[]): void {
     }
 
     const denomI = Math.sqrt(Math.max(1, uToks.size));
+    const vecI = sampleUnits[i].topicVector || [];
+    const candidateNeighborIndices = new Set<number>(overlapCounts.keys());
+
+    // Add semantically topically-close neighbors via NMF topic vector even when exact surface tokens differ
+    if (vecI.length > 0 && n <= 400) {
+      for (let j = 0; j < n; j++) {
+        if (j === i || candidateNeighborIndices.has(j)) continue;
+        const vecJ = sampleUnits[j].topicVector || [];
+        if (vecJ.length > 0 && cosineVectorSimilarity(vecI, vecJ) >= 0.72) {
+          candidateNeighborIndices.add(j);
+        }
+      }
+    }
+
     const entries: Array<{ j: number; weight: number }> = [];
-    for (const [j, rawOverlap] of overlapCounts.entries()) {
+    for (const j of candidateNeighborIndices) {
+      const rawOverlap = overlapCounts.get(j) || 0;
       const denomJ = Math.sqrt(Math.max(1, sampleUnits[j].tokens.size));
-      const w = rawOverlap / (denomI * denomJ);
-      if (w > 0.12) {
-        entries.push({ j, weight: w });
+      const lexWeight = rawOverlap / (denomI * denomJ);
+      const vecJ = sampleUnits[j].topicVector || [];
+      const topicWeight =
+        vecI.length > 0 && vecJ.length > 0 ? cosineVectorSimilarity(vecI, vecJ) : lexWeight;
+      const blended = 0.65 * lexWeight + 0.35 * topicWeight;
+      if (blended > 0.14) {
+        entries.push({ j, weight: blended });
       }
     }
     // Keep top 16 neighbors per node for crisp centrality convergence
@@ -2995,7 +3097,7 @@ function buildCrossSectionConceptClusters(
     });
   }
 
-  return clusters.sort((a, b) => b.salience - a.salience).slice(0, 8);
+  return clusters.sort((a, b) => b.salience - a.salience).slice(0, 18);
 }
 
 function inferCentralThesis(
@@ -3135,11 +3237,18 @@ export function analyzeDocumentIntelligence(
   const words = normalized ? normalized.split(/\s+/).filter(Boolean) : [];
   const wordCount = words.length;
   const resolvedSubject = inferSubjectArea(title, normalized, requestedSubject);
+
+  // Extract structured pipe/TSV tables cleanly before sentence parsing
+  const { tables: extractedTables, proseSafeText } = extractStructuredTablesAndCleanText(
+    normalized,
+    detectHeadingLine
+  );
+
   const chunks = normalized
     ? chunkDocumentText(`doc-${contentHash.slice(0, 8)}`, 'intel-engine', normalized, 1200, 200)
     : [];
 
-  const rawPages = stripRepeatingPageChrome(splitPagesPreservingMarkers(normalized));
+  const rawPages = stripRepeatingPageChrome(splitPagesPreservingMarkers(proseSafeText));
   const globalTermFreq = new Map<string, number>();
 
   for (const w of normalized.toLowerCase().match(/\b[a-z0-9][a-z0-9'-]{2,}\b/g) || []) {
@@ -3432,7 +3541,13 @@ export function analyzeDocumentIntelligence(
     earlyPool.push({ fp: unit.fingerprint, tokens: unit.tokens });
   }
 
-  // Apply graph-based TextRank centrality refinement across document units (up to 2,500 units)
+  // Build deterministic NMF Latent Topic Model across units, attach topic vectors, and run hybrid TextRank
+  const topicModel = buildLatentTopicModel(dedupedUnits);
+  for (let ti = 0; ti < dedupedUnits.length; ti++) {
+    if (topicModel.unitVectors[ti]) {
+      dedupedUnits[ti].topicVector = topicModel.unitVectors[ti];
+    }
+  }
   applyTextRankScoring(dedupedUnits);
 
   // Extract typed structured knowledge artifacts
@@ -3476,7 +3591,15 @@ export function analyzeDocumentIntelligence(
     }
     for (const [heading, group] of groupedByHeading.entries()) {
       const explicitSteps = group.filter((u) => u.isStep);
-      const chosenGroup = explicitSteps.length >= 2 ? explicitSteps : group;
+      const ordinalSteps = group.filter((u) =>
+        /^(?:first|initially|second|third|fourth|next|then|subsequently|finally)\b/i.test(u.formattedText)
+      );
+      const chosenGroup =
+        explicitSteps.length >= 2
+          ? explicitSteps
+          : ordinalSteps.length >= 3
+            ? ordinalSteps
+            : group;
       if (chosenGroup.length >= 2 || chosenGroup[0]?.isStep) {
         processes.push({
           heading,
@@ -3562,42 +3685,8 @@ export function analyzeDocumentIntelligence(
       salience: secUnits.reduce((acc, u) => acc + u.score, 0) / Math.max(1, secUnits.length),
     }));
   } else if (dedupedUnits.length > 0) {
-    // Unheaded document: lexical-cohesion boundary segmentation (TextTiling-inspired)
-    const segments: AnalyzedUnit[][] = [];
-    let currentSeg: AnalyzedUnit[] = [dedupedUnits[0]];
-    const windowSize = 2;
-
-    const unionTokens = (arr: AnalyzedUnit[]) => {
-      const s = new Set<string>();
-      for (const item of arr) {
-        for (const tok of item.tokens) s.add(tok);
-      }
-      return s;
-    };
-
-    for (let idx = 1; idx < dedupedUnits.length; idx++) {
-      const prevWin = dedupedUnits.slice(Math.max(0, idx - windowSize), idx);
-      const nextWin = dedupedUnits.slice(idx, Math.min(dedupedUnits.length, idx + windowSize));
-      const sim = tokenSimilarity(unionTokens(prevWin), unionTokens(nextWin));
-      const newDefIntro =
-        /^[A-Z][A-Za-z0-9\s'-]{2,40}\s+(?:is defined as|refers to|is the process|are classified into)\b/i.test(
-          dedupedUnits[idx].formattedText
-        );
-      const shouldSplit =
-        (currentSeg.length >= 3 && sim.jaccard < 0.08) ||
-        (currentSeg.length >= 4 && newDefIntro && sim.jaccard < 0.16) ||
-        currentSeg.length >= 9;
-
-      if (shouldSplit && dedupedUnits.length - idx >= 2) {
-        segments.push(currentSeg);
-        currentSeg = [dedupedUnits[idx]];
-      } else {
-        currentSeg.push(dedupedUnits[idx]);
-      }
-    }
-    if (currentSeg.length > 0) {
-      segments.push(currentSeg);
-    }
+    // Unheaded document: NMF + lexical-cohesion TextTiling depth-score segmentation
+    const segments = segmentUnitsByTopicDepth(dedupedUnits, topicModel);
 
     const usedHeadings = new Set<string>();
     sections = segments.map((secUnits, idx) => {
@@ -3623,9 +3712,15 @@ export function analyzeDocumentIntelligence(
   const sectionRelationships = detectSectionRelationships(sections, globalTermFreq);
   const difficultConcepts = extractDifficultConcepts(dedupedUnits, definitions, formulas);
 
-  // Key terminology & phrases computed strictly from non-code prose units
+  // Key terminology & phrases computed strictly from non-code prose units (YAKE + RAKE fusion)
   const cleanProseForTerms = dedupedUnits.map((u) => u.formattedText).join(' ');
-  const extractedKeyPhrases = extractKeyPhrases(cleanProseForTerms || normalized, 16);
+  const yakePhrases = extractYakeKeyphrases(cleanProseForTerms || proseSafeText, 16);
+  const rakePhrases = extractKeyPhrases(cleanProseForTerms || proseSafeText, 12);
+  const extractedKeyPhrases = Array.from(
+    new Map(
+      [...yakePhrases, ...rakePhrases].map((p) => [p.toLowerCase(), p])
+    ).values()
+  ).slice(0, 18);
   const conceptClusters = buildCrossSectionConceptClusters(
     dedupedUnits,
     definitions,
@@ -3703,8 +3798,10 @@ export function analyzeDocumentIntelligence(
     characteristics,
     structureFunctions,
     examples,
-    keyTerminology: Array.from(termCandidates).slice(0, 20),
+    keyTerminology: Array.from(termCandidates).slice(0, 28),
     keyPhrases: extractedKeyPhrases,
+    tables: extractedTables,
+    topicThemes: topicModel.topicTerms,
     quality: {
       wordCount,
       alphaWordCount,

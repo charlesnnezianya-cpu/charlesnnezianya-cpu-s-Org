@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { createCanvas } from '@napi-rs/canvas';
 import { generateExtractiveSummary } from './summaryEngine.ts';
-import { buildExtractedDocumentSections } from './documentEngine.ts';
+import { buildExtractedDocumentSections, analyzeDocumentIntelligence } from './documentEngine.ts';
+import { reconstructKnowledgeHierarchy, stitchCausalChains } from './condensationEngine.ts';
+import { extractTextFromImageLocal } from './localOcrService.ts';
 import { formatScientificText } from '../src/lib/scientificFormatter.ts';
 import { isVisualAidRelevantToSummary } from '../src/lib/visualLearningEngine.ts';
 
-function runSummaryEngineTests() {
+async function runSummaryEngineTests() {
   console.log('[SummaryEngine Test Suite] Starting comprehensive document-only tests...');
 
   // 0. Scientific & Chemical Formatter Edge-Case Tests
@@ -781,8 +784,224 @@ Step 3: Evaporative cooling lowers blood temperature back to the homeostatic set
   );
   console.log('Test 21 [Zero Decorative Bloat & Redundant Matrix Suppression]: PASS');
 
+  // 22. Local Offline Image OCR + Summarization Pipeline (Zero External LLM / Gemini)
+  {
+    const canvas = createCanvas(1100, 380);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, 1100, 380);
+    ctx.fillStyle = '#111111';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText('NEUROBIOLOGY OF SYNAPTIC TRANSMISSION', 48, 65);
+    ctx.font = '24px sans-serif';
+    const ocrLines = [
+      'A synapse is a specialized junction that permits neurons to pass electrical',
+      'or chemical signals across a synaptic cleft.',
+      'Step 1: An action potential depolarizes the presynaptic terminal membrane.',
+      'Step 2: Voltage-gated calcium channels open and trigger neurotransmitter',
+      'exocytosis into the cleft toward postsynaptic receptors.',
+    ];
+    ocrLines.forEach((line, idx) => {
+      ctx.fillText(line, 48, 125 + idx * 44);
+    });
+    const pngBuffer = canvas.toBuffer('image/png');
+    const ocrResult = await extractTextFromImageLocal(pngBuffer);
+    assert.ok(
+      /synap/i.test(ocrResult.text) && /neurotransmitter|calcium|action potential/i.test(ocrResult.text),
+      `Local offline Tesseract OCR must extract biological text cleanly (got: ${ocrResult.text.slice(0, 140)})`
+    );
+    const ocrSummary = generateExtractiveSummary('Synapse_Diagram_Slide.png', 'General Studies', ocrResult.text, 'detailed');
+    assert.ok(
+      ocrSummary.wordCount >= 18 && JSON.stringify(ocrSummary).toLowerCase().includes('synap'),
+      'Offline OCR extracted text must produce structured Brainstine study notes'
+    );
+    console.log('Test 22 [Offline Local Image OCR -> Summarizer Pipeline]: PASS');
+  }
+
+  // 23. Structured Markdown & Columnar Source Tables Conversion
+  {
+    const tableRichDoc = `[Page 1]
+## Chemical Bond Classifications
+Chemical bonding determines molecular geometry, polarity, and macroscopic physical properties.
+
+Table 1: Primary Chemical Bond Comparison
+| Bond Type | Electron Mechanism | Typical Melting Point |
+| --- | --- | --- |
+| Ionic Bond | Electrostatic transfer between cations and anions | High crystalline lattice |
+| Covalent Bond | Shared valence electron pairs between nonmetals | Moderate to network-high |
+| Metallic Bond | Delocalized sea of mobile valence electrons | Variable to very high |
+
+## Intermolecular Forces
+Unlike intramolecular covalent bonds, hydrogen bonding attracts partially positive hydrogen atoms to electronegative nitrogen, oxygen, or fluorine atoms.`;
+
+    const tableSummary = generateExtractiveSummary(
+      'Chemical_Bonding_Tables.pdf',
+      'Chemistry',
+      tableRichDoc,
+      'detailed'
+    );
+    assert.ok(
+      (tableSummary.comparisonTables?.length ?? 0) >= 1,
+      'Must convert source Markdown pipe table into structured comparisonTables'
+    );
+    const bondTable = tableSummary.comparisonTables!.find((t) =>
+      t.rows.some((r) => /Ionic Bond/i.test(r.criterion))
+    );
+    assert.ok(bondTable, 'Bond Comparison source table must appear intact in summary.comparisonTables');
+    assert.equal(bondTable!.rows.length, 3, 'All 3 bond rows must be preserved without truncation');
+    assert.ok(
+      bondTable!.headers.some((h) => /Electron Mechanism/i.test(h)) &&
+        bondTable!.headers.some((h) => /Typical Melting Point/i.test(h)),
+      'Table column headers must be preserved faithfully'
+    );
+    console.log('Test 23 [Structured Source Table Preservation]: PASS');
+  }
+
+  // 24. Multi-Page Scattered Humanities/Legal Classification + Auto-Repair Explanation Recovery
+  {
+    const scatteredGovernanceDoc = `[Page 1]
+## Constitutional Separation of Powers
+Modern democratic governance divides sovereign state power into three primary branches: the legislative branch, the executive branch, and the judicial branch.
+
+[Page 2]
+## Electoral Accountability & Federalism
+Federalism allocates constitutional authority between national parliaments and regional subnational legislatures so local communities retain policy autonomy.
+Increased civic transparency causes stronger public institutional trust across democratic elections.
+Stronger public institutional trust leads to higher voluntary tax compliance and peaceful executive transitions.
+
+[Page 3]
+## Functional Mandate of Each Authority
+The legislative branch enacts statutory laws, approves public budgets, and oversees ministerial accountability through committee hearings.
+The executive branch implements enacted statutes, directs public administration agencies, and conducts foreign diplomacy.
+
+[Page 4]
+## Adjudication & Constitutional Review
+The judicial branch is defined as the independent court system that interprets statutory text, resolves legal disputes, and strikes down unconstitutional statutes.`;
+
+    const govProfile = analyzeDocumentIntelligence(scatteredGovernanceDoc, {
+      title: 'Constitutional Governance',
+    });
+    const govHierarchy = reconstructKnowledgeHierarchy(govProfile);
+    assert.ok(
+      govHierarchy.causalChains.length >= 1,
+      'Hierarchical Knowledge Reconstruction must stitch multi-step causal chain A -> B -> C'
+    );
+
+    const govSummary = generateExtractiveSummary(
+      'Constitutional_Governance.pdf',
+      'Law & Legal Studies',
+      scatteredGovernanceDoc,
+      'comprehensive'
+    );
+    assert.equal(govSummary.subjectArea, 'Law & Legal Studies');
+    const branchCls = (govSummary.classificationsAndTypes || []).find((c) =>
+      c.types.some((t) => /legislative branch/i.test(t.name))
+    );
+    assert.ok(branchCls, 'Must detect Constitutional Separation of Powers branch classification');
+    assert.equal(branchCls!.types.length, 3, 'Must preserve ALL 3 enumerated branches');
+    assert.ok(
+      branchCls!.types.every((t) => !t.explanation.includes('without a separate detailed explanation')),
+      'All 3 branches scattered across Pages 1, 3, and 4 must receive grounded explanations'
+    );
+    assert.ok(
+      govSummary.revisionNotes.some((n) => n.startsWith('Causal Chain:')),
+      'Comprehensive summary must synthesize multi-step causal chains'
+    );
+    assert.equal(govSummary.validationReport?.isComplete, true, 'All topics and categories must pass validation cleanly');
+    console.log('Test 24 [Scattered Classifications, Causal Chains & Auto-Repair Validation]: PASS');
+  }
+
+  // 25. Very Lengthy 9-Chapter Multi-Discipline Document (>2,100 words, zero silent chapter truncation)
+  {
+    const nineChapters = [
+      'Prehistoric Agrarian Transitions',
+      'Bronze Age Urban Trade Networks',
+      'Classical Athenian Polis & Jurisprudence',
+      'Silk Road Commercial Exchange',
+      'Abbasid Scientific Translation Movement',
+      'Renaissance Banking & Double-Entry Accounting',
+      'Industrial Steam Power & Factory Production',
+      'Bretton Woods Monetary Architecture',
+      'Postwar Decolonization & Global Governance',
+    ];
+    const lengthyDocParts: string[] = [];
+    nineChapters.forEach((heading, idx) => {
+      lengthyDocParts.push(`[Page ${idx + 1}]`);
+      lengthyDocParts.push(`## ${heading}`);
+      lengthyDocParts.push(
+        `${heading} reshaped institutional organization across societies through coordinated economic, legal, and technological transformations during era ${idx + 1}.`
+      );
+      lengthyDocParts.push(
+        `Historical evidence from ${heading} demonstrates how archival records, administrative taxation ledgers, and infrastructural specialization stabilized regional governance.`
+      );
+      lengthyDocParts.push(
+        `Long-distance resource specialization in ${heading} required enforceable contractual customs, standardized weights or currency measures, and reliable transport corridors.`
+      );
+      lengthyDocParts.push(
+        `Moreover, demographic growth during ${heading} accelerated urban occupational differentiation while creating persistent distributional tensions between agrarian producers and mercantile elites.`
+      );
+      lengthyDocParts.push(
+        `By examining comparative archival chronicles across adjacent centuries, historians identify how institutional resilience during ${heading} influenced later fiscal reforms, civic charters, treaty systems, and transnational knowledge exchange networks across Eurasia and the Mediterranean basin.`
+      );
+      lengthyDocParts.push(
+        `Regional guilds, municipal courts, and diplomatic envoys established standardized dispute arbitration procedures during ${heading} to sustain cross-border investment stability.`
+      );
+    });
+    const lengthyText = lengthyDocParts.join('\n');
+    const srcLenWords = lengthyText.split(/\s+/).length;
+    assert.ok(srcLenWords >= 1200, `Expected lengthy multi-chapter document, got ${srcLenWords}w`);
+
+    const detailed9 = generateExtractiveSummary('World_Economic_History.pdf', 'History', lengthyText, 'detailed');
+    const comp9 = generateExtractiveSummary('World_Economic_History.pdf', 'History', lengthyText, 'comprehensive');
+
+    assert.ok(
+      detailed9.mainConcepts.length >= 9,
+      `Detailed mode must NOT drop trailing chapters in 9-chapter document (got ${detailed9.mainConcepts.length})`
+    );
+    assert.ok(
+      comp9.mainConcepts.length >= 9,
+      `Comprehensive mode must cover ALL 9 chapters (got ${comp9.mainConcepts.length})`
+    );
+    assert.ok(
+      detailed9.mainConcepts.some((c) => /Postwar Decolonization/i.test(c.heading)),
+      'Final Chapter 9 must appear intact in Detailed summary'
+    );
+    assert.equal(comp9.validationReport?.isComplete, true, 'All 9 chapters must validate as complete');
+    console.log(
+      `Test 25 [9-Chapter Lengthy Document Zero Truncation]: PASS (chapters covered: Detailed=${detailed9.mainConcepts.length}, Comp=${comp9.mainConcepts.length})`
+    );
+  }
+
+  // 26. Auto-Repair Verification for Sparse Enumerated Category Recaptured From Late Section
+  {
+    const repairDoc = `[Page 1]
+## Architectural Paradigms
+There are three cloud deployment models: public cloud, private cloud, and hybrid cloud.
+Public cloud offers elastic multi-tenant infrastructure operated over internet links.
+Private cloud isolates dedicated compute resources within an organization perimeter.
+
+[Page 2]
+## Enterprise Integration Strategy
+Hybrid cloud integrates on-premises private clusters with burst capacity in public cloud providers for regulated workloads.`;
+
+    const repaired = generateExtractiveSummary('Cloud_Deployment_Models.pdf', 'Computer Science', repairDoc, 'detailed');
+    const cloudCls = (repaired.classificationsAndTypes || []).find((c) =>
+      c.types.some((t) => /hybrid cloud/i.test(t.name))
+    );
+    assert.ok(cloudCls && cloudCls.types.length === 3, 'Must capture all 3 cloud deployment models');
+    assert.ok(
+      cloudCls!.types.every((t) => !t.explanation.includes('without a separate detailed explanation')),
+      'Hybrid cloud explained in Page 2 section must be rescued cleanly by engine/Pass 0'
+    );
+    console.log('Test 26 [Distant Category Repair & Completeness]: PASS');
+  }
+
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 
-runSummaryEngineTests();
+runSummaryEngineTests().catch((err) => {
+  console.error('[SummaryEngine Test Suite] FAILED:', err);
+  process.exit(1);
+});
+
 

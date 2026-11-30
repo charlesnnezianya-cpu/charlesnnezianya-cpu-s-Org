@@ -68,9 +68,9 @@ export function DocumentFlashcardsModal({
           list.push({
             id: `formula-${counter++}`,
             category: 'Formula & Law',
-            front: f.name,
-            back: backContent,
-            context: varText,
+            front: stripSummarySourceAndPageRefs(f.name),
+            back: stripSummarySourceAndPageRefs(backContent),
+            context: varText ? stripSummarySourceAndPageRefs(varText) : undefined,
           });
         }
       }
@@ -92,9 +92,9 @@ export function DocumentFlashcardsModal({
               list.push({
                 id: `cls-${counter++}`,
                 category: 'Core Concept',
-                front: `${cls.topic}: ${t.name}`,
-                back: t.explanation,
-                context: contextParts.length > 0 ? contextParts.join(' · ') : undefined,
+                front: stripSummarySourceAndPageRefs(`${cls.topic}: ${t.name}`),
+                back: stripSummarySourceAndPageRefs(t.explanation),
+                context: contextParts.length > 0 ? stripSummarySourceAndPageRefs(contextParts.join(' · ')) : undefined,
               });
             }
           }
@@ -117,9 +117,9 @@ export function DocumentFlashcardsModal({
           list.push({
             id: `concept-${counter++}`,
             category: 'Core Concept',
-            front: c.heading,
-            back: backText,
-            context: contextPoints,
+            front: stripSummarySourceAndPageRefs(c.heading),
+            back: stripSummarySourceAndPageRefs(backText),
+            context: contextPoints ? stripSummarySourceAndPageRefs(contextPoints) : undefined,
           });
         }
       }
@@ -132,8 +132,8 @@ export function DocumentFlashcardsModal({
           list.push({
             id: `char-${counter++}`,
             category: 'Deep Dive',
-            front: `Characteristics of ${grp.topic}`,
-            back: grp.points.join('\n\n'),
+            front: stripSummarySourceAndPageRefs(`Characteristics of ${grp.topic}`),
+            back: stripSummarySourceAndPageRefs(grp.points.join('\n\n')),
           });
         }
       }
@@ -146,8 +146,8 @@ export function DocumentFlashcardsModal({
           list.push({
             id: `dist-${counter++}`,
             category: 'Key Distinction',
-            front: d.pairTitle,
-            back: d.comparison,
+            front: stripSummarySourceAndPageRefs(d.pairTitle),
+            back: stripSummarySourceAndPageRefs(d.comparison),
           });
         }
       }
@@ -160,15 +160,15 @@ export function DocumentFlashcardsModal({
           list.push({
             id: `diff-${counter++}`,
             category: 'Deep Dive',
-            front: dc.concept,
-            back: dc.plainExplanation,
-            context: dc.sourceContext,
+            front: stripSummarySourceAndPageRefs(dc.concept),
+            back: stripSummarySourceAndPageRefs(dc.plainExplanation),
+            context: dc.sourceContext ? stripSummarySourceAndPageRefs(dc.sourceContext) : undefined,
           });
         }
       }
     }
 
-    // 6. Quick Revision Notes
+    // 8. Quick Revision Notes
     if (Array.isArray(summary.revisionNotes)) {
       summary.revisionNotes.forEach((note: string, idx: number) => {
         if (note && note.trim().length > 10) {
@@ -176,7 +176,7 @@ export function DocumentFlashcardsModal({
             id: `rev-${counter++}`,
             category: 'Quick Review',
             front: `Key Insight #${idx + 1}`,
-            back: note.trim(),
+            back: stripSummarySourceAndPageRefs(note.trim()),
           });
         }
       });
@@ -190,7 +190,7 @@ export function DocumentFlashcardsModal({
             id: `kt-${counter++}`,
             category: 'Quick Review',
             front: `Core Principle #${idx + 1}`,
-            back: takeaway.trim(),
+            back: stripSummarySourceAndPageRefs(takeaway.trim()),
           });
         }
       });

@@ -8,6 +8,12 @@ import {
   retrieveRelevantPassages,
   segmentParagraphs,
 } from './documentEngine.ts';
+import {
+  buildLatentTopicModel,
+  extractStructuredTablesAndCleanText,
+  extractYakeKeyphrases,
+  segmentUnitsByTopicDepth,
+} from './cognitiveNlp.ts';
 
 function runDocumentEngineTests() {
   console.log('[DocumentEngine Test Suite] Starting validation tests...');
@@ -148,9 +154,64 @@ Unlike static friction, kinetic friction opposes the ongoing relative motion of 
   );
   console.log('Test 8 [Unified Intelligence Profile, Caching & RAG Highlights]: PASS');
 
+  // 9. Structured Table Extraction (Markdown Pipe & TSV)
+  const tableDoc = `## Economic Policy Instruments
+Table 1: Macroeconomic Policy Comparison
+| Instrument | Authority | Primary Mechanism |
+| --- | --- | --- |
+| Monetary Policy | Central Bank | Open market operations and policy rate |
+| Fiscal Policy | Legislature | Public spending and taxation rates |`;
+  const { tables, proseSafeText } = extractStructuredTablesAndCleanText(tableDoc, (line) =>
+    line.startsWith('## ') ? line.replace(/^##\s+/, '') : null
+  );
+  assert.equal(tables.length, 1, 'Should extract Markdown table cleanly');
+  assert.equal(tables[0].headers.length, 3);
+  assert.equal(tables[0].rows.length, 2);
+  assert.ok(!proseSafeText.includes('| --- |'), 'Separator pipes should not pollute proseSafeText');
+  assert.ok(proseSafeText.includes('Central Bank'), 'Prose conversion must retain table facts');
+  console.log('Test 9 [Structured Markdown & Tabular Extraction]: PASS');
+
+  // 10. YAKE Statistical Keyphrase Extraction
+  const yakeText = `Quantum entanglement links particle states instantaneously across arbitrary spatial separations.
+When observers measure entangled photons, spin correlations violate Bell inequalities predictably.
+Quantum computing leverages quantum entanglement and quantum superposition for exponential parallelism.`;
+  const yakePhrases = extractYakeKeyphrases(yakeText, 6);
+  assert.ok(
+    yakePhrases.some((p) => /quantum entanglement/i.test(p)),
+    `YAKE must extract multi-word domain phrase (got: ${yakePhrases.join(', ')})`
+  );
+  console.log('Test 10 [Statistical YAKE Keyphrase Extraction]: PASS');
+
+  // 11. Deterministic NMF Topic Modeling & TextTiling Depth Segmentation
+  const topicUnits = [
+    'Microeconomics analyzes individual consumer utility and household demand curves across competitive markets.',
+    'Price elasticity of demand measures how quantity demanded responds to relative changes in market price.',
+    'Marginal utility diminishes as consumers consume additional units of identical economic goods.',
+    'Organic chemistry examines covalent carbon bonding, functional groups, and stereochemical isomerism.',
+    'Nucleophilic substitution reactions replace leaving groups on saturated tetrahedral carbon atoms cleanly.',
+    'Aromatic benzene rings stabilize delocalized pi electrons across conjugated planar orbitals.',
+    'Constitutional jurisprudence interprets fundamental civil liberties and judicial review doctrines.',
+    'Separation of powers divides legislative, executive, and judicial authority across public institutions.',
+    'Procedural due process requires impartial adjudication and fair notice before rights deprivation.',
+  ].map((text) => ({
+    text,
+    formattedText: text,
+    tokens: new Set(text.toLowerCase().match(/[a-z]{3,}/g) || []),
+  }));
+  const nmf = buildLatentTopicModel(topicUnits, 3);
+  assert.equal(nmf.numTopics, 3, 'NMF should build K=3 deterministic latent topics');
+  assert.equal(nmf.unitVectors.length, topicUnits.length);
+  const segments = segmentUnitsByTopicDepth(topicUnits, nmf);
+  assert.ok(
+    segments.length >= 2,
+    `TextTiling + NMF should detect topic shifts cleanly (segments: ${segments.length})`
+  );
+  console.log('Test 11 [Deterministic NMF Topic Model & TextTiling Segmentation]: PASS');
+
   console.log('[DocumentEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
   return true;
 }
 
 runDocumentEngineTests();
+
 

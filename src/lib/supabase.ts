@@ -681,6 +681,18 @@ export async function saveQuizRecord(input: {
   questions: QuizQuestion[];
 }): Promise<QuizRecord> {
   const client = requireSupabase();
+  const sanitizedQuestions = input.questions.map((q, idx) => ({
+    id: q.id || `q-${idx + 1}`,
+    number: q.number || idx + 1,
+    type: q.type,
+    question: q.question,
+    ...(Array.isArray(q.options) ? { options: [...q.options] } : {}),
+    maxMarks: q.maxMarks || 1,
+    ...(q.topicTag ? { topicTag: q.topicTag } : {}),
+    ...(q.cognitiveBand ? { cognitiveBand: q.cognitiveBand } : {}),
+    ...(q.questionCategory ? { questionCategory: q.questionCategory } : {}),
+    ...(q.visualAid ? { visualAid: q.visualAid } : {}),
+  }));
   const { data, error } = await client
     .from('quizzes')
     .insert({
@@ -694,7 +706,7 @@ export async function saveQuizRecord(input: {
       difficulty: input.difficulty,
       question_count: input.questionCount,
       time_limit_minutes: input.timeLimitMinutes,
-      questions: input.questions,
+      questions: sanitizedQuestions,
     })
     .select()
     .single();

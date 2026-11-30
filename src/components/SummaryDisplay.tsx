@@ -232,15 +232,18 @@ export function SummaryDisplay({
         (index === undefined || (v.targetIndex === undefined ? index === 0 : v.targetIndex === index))
     );
 
-  // Ensure any visual targeting an omitted section still renders beside Overview or Main Concepts
+  // Ensure any visual targeting an omitted or out-of-bounds section still renders cleanly
+  const isOutOfBounds = (targetIndex: number | undefined, length: number) =>
+    length === 0 || (targetIndex !== undefined && (targetIndex < 0 || targetIndex >= length));
+
   const orphanedVisuals = visualAids.filter((v) => {
-    if (v.targetSection === 'overview' && !summary.topicOverview) return true;
-    if (v.targetSection === 'concepts' && summary.mainConcepts.length === 0) return true;
-    if (v.targetSection === 'classifications' && classifications.length === 0) return true;
-    if (v.targetSection === 'processes' && processes.length === 0) return true;
-    if (v.targetSection === 'formulas' && summary.formulasOrFrameworks.length === 0) return true;
-    if (v.targetSection === 'distinctions' && distinctions.length === 0) return true;
-    if (v.targetSection === 'facts' && summary.importantFacts.length === 0) return true;
+    if (v.targetSection === 'overview') return !summary.topicOverview;
+    if (v.targetSection === 'concepts') return isOutOfBounds(v.targetIndex, summary.mainConcepts.length);
+    if (v.targetSection === 'classifications') return isOutOfBounds(v.targetIndex, classifications.length);
+    if (v.targetSection === 'processes') return isOutOfBounds(v.targetIndex, processes.length);
+    if (v.targetSection === 'formulas') return isOutOfBounds(v.targetIndex, summary.formulasOrFrameworks.length);
+    if (v.targetSection === 'distinctions') return isOutOfBounds(v.targetIndex, distinctions.length);
+    if (v.targetSection === 'facts') return summary.importantFacts.length === 0;
     return false;
   });
 
@@ -388,6 +391,14 @@ export function SummaryDisplay({
             </section>
           );
         })()}
+
+        {!summary.topicOverview && summary.mainConcepts.length === 0 && orphanedVisuals.length > 0 && (
+          <section className="py-5 space-y-4">
+            {orphanedVisuals.map((vis) => (
+              <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+            ))}
+          </section>
+        )}
 
         {/* B. Main Concepts */}
         {summary.mainConcepts.length > 0 && (

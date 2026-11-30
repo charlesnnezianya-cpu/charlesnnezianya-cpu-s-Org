@@ -2135,7 +2135,7 @@ export function evaluateVisualLearningNeeds(
     visualDiagrams.push(cand.spec);
 
     visualAids.push({
-      id: `diagram-aid-${cand.spec.id || `${finalSection}-${finalIndex}`}`,
+      id: `diagram-aid-${cand.spec.id || 'visual'}-${finalSection}-${finalIndex}-${visualAids.length}`,
       targetSection: finalSection,
       targetIndex: finalIndex,
       conceptTitle: cand.spec.title,

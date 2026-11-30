@@ -4,7 +4,11 @@ import type { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
 import { ThinkingLevel, Type } from '@google/genai';
-import { extractText as extractPdfText } from 'unpdf';
+import {
+  extractPdfContentLocal,
+  extractTextFromImageLocal,
+  isReadableAcademicText,
+} from './localOcrService.ts';
 import type {
   ExtractionResult,
   GeneratedQuizPayload,
@@ -1474,24 +1478,12 @@ export function createApiApp() {
             : baseTitle;
 
         const fileHash = crypto.createHash('sha256').update(file.buffer).digest('hex');
-        const fileCacheKey = `v2:file:${materialType}:${fileHash}:${requestedTitle}:${file.originalname}`;
+        const fileCacheKey = `v3:file:${materialType}:${fileHash}:${requestedTitle}:${file.originalname}`;
         const cachedFileResult = extractionCache.get(fileCacheKey);
         if (cachedFileResult && cachedFileResult.expiresAt > Date.now()) {
           res.setHeader('Cache-Control', 'no-store');
           return res.json(cachedFileResult.result);
         }
-
-        const isReadableExtractedText = (txt: string): boolean => {
-          const clean = (txt || '').replace(/\[Page\s+\d+\]/gi, ' ').trim();
-          if (clean.length < 40) return false;
-          const totalTokens = clean.split(/\s+/).filter(Boolean);
-          if (totalTokens.length < 6) return false;
-          const alphaWords = clean.match(/\b[a-zA-Z]{2,}\b/g) || [];
-          const alphaRatio = alphaWords.length / totalTokens.length;
-          if (alphaWords.length < 6 || alphaRatio < 0.28) return false;
-          if (/(?:%PDF-|endobj|endstream|flatedecode)/i.test(clean.slice(0, 400))) return false;
-          return true;
-        };
 
         let extractedText = '';
         let pageCount: number | null = null;
@@ -1505,134 +1497,39 @@ export function createApiApp() {
           }
         } else if (materialType === 'pdf') {
           try {
-            const pdfRes = await extractPdfText(new Uint8Array(file.buffer), {
-              mergePages: false,
-            });
-            pageCount = pdfRes.totalPages;
-            const pdfPages = Array.isArray(pdfRes.text)
-              ? pdfRes.text
-              : [String(pdfRes.text || '')];
-            const candidateText = pdfPages
-              .map((pageText, i) => {
-                const cleaned = pageText.replace(/[ \t]+/g, ' ').trim();
-                return cleaned ? `[Page ${i + 1}]\n${cleaned}` : '';
-              })
-              .filter(Boolean)
-              .join('\n\n')
-              .trim();
-            if (isReadableExtractedText(candidateText)) {
-              extractedText = candidateText;
-              extractionMethod = 'pdf-text';
+            const pdfResult = await extractPdfContentLocal(file.buffer);
+            pageCount = pdfResult.pageCount;
+            if (pdfResult.text && isReadableAcademicText(pdfResult.text)) {
+              extractedText = pdfResult.text;
+              extractionMethod = pdfResult.extractionMethod;
             }
           } catch (pdfErr) {
-            logServerWarn('materials.extract.pdf_text', 'Primary PDF text extraction failed', pdfErr);
-          }
-
-          let ocrFallbackError: unknown = null;
-          if (!extractedText || extractedText.length < 60) {
-            if (file.buffer.byteLength <= 20 * 1024 * 1024 && isGeminiConfigured()) {
-              try {
-                const ai = getGeminiClient();
-                const base64Pdf = file.buffer.toString('base64');
-                const { result: ocrResponse } = await runWithGeminiModel(
-                  (model, signal) =>
-                    ai.models.generateContent({
-                      model,
-                      contents: [
-                        {
-                          inlineData: {
-                            mimeType: 'application/pdf',
-                            data: base64Pdf,
-                          },
-                        },
-                        {
-                          text: 'Extract all readable academic text, headings, formulas, equations, diagram labels, and bullet points from this document in exact reading order. Preserve section headers. Output only the extracted study text without commentary.',
-                        },
-                      ],
-                      config: {
-                        ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                        abortSignal: signal,
-                      },
-                    }),
-                  { maxRetries: 1, timeoutMs: 45000 }
-                );
-                const ocrText = (ocrResponse.text ?? '').trim();
-                if (ocrText && ocrText.length >= 20) {
-                  extractedText = ocrText;
-                  extractionMethod = 'pdf-ocr';
-                }
-              } catch (ocrErr) {
-                ocrFallbackError = ocrErr;
-                const errStatus = (ocrErr as { status?: number })?.status;
-                if (errStatus !== 503 && errStatus !== 429 && errStatus !== 504) {
-                  logServerWarn('materials.extract.pdf_ocr', 'AI OCR fallback failed for scanned PDF', ocrErr);
-                }
-              }
-            }
+            logServerWarn('materials.extract.pdf_local', 'Local PDF extraction/OCR failed', pdfErr);
           }
 
           if (!extractedText) {
-            if (ocrFallbackError) {
-              const safeOcrErr = buildSafeApiError('materials.extract', ocrFallbackError, { skipLog: true });
-              if (safeOcrErr.status === 503 || safeOcrErr.status === 429 || safeOcrErr.status === 504) {
-                return res.status(safeOcrErr.status).json({
-                  error: safeOcrErr.message,
-                  referenceId: safeOcrErr.referenceId,
-                });
-              }
-            }
             return res.status(422).json({
               error:
-                'Could not extract text from this PDF. The file may contain no selectable text or is unreadable. Please upload a clear text-selectable PDF or images of the pages.',
+                'Could not extract readable text from this PDF using local text parsing or offline OCR. Please ensure pages are legible and unencrypted.',
             });
           }
         } else if (materialType === 'image') {
-          if (!isGeminiConfigured()) {
-            return res.status(422).json({
-              error:
-                'Image text extraction (OCR) is unavailable because no AI vision service key is configured. Please upload a text-selectable PDF or .txt/.md file, or paste your study text directly.',
-            });
+          try {
+            const localOcr = await extractTextFromImageLocal(file.buffer);
+            extractedText = localOcr.text;
+            extractionMethod = 'image-ocr';
+          } catch (imgErr) {
+            logServerWarn('materials.extract.image_ocr', 'Local image OCR failed', imgErr);
           }
-          const ai = getGeminiClient();
-          const base64Image = file.buffer.toString('base64');
-          const { result: ocrResponse } = await runWithGeminiModel(
-            (model, signal) =>
-              ai.models.generateContent({
-                model,
-                contents: {
-                  parts: [
-                    {
-                      inlineData: {
-                        mimeType: normalizedMime,
-                        data: base64Image,
-                      },
-                    },
-                    {
-                      text: 'Perform high-accuracy academic OCR on this image of notes or textbook pages. Transcribe all printed or handwritten text, bullet lists, definitions, tables, and mathematical equations in exact top-to-bottom, left-to-right reading order. If a diagram has labels or callouts, include them cleanly under a [Diagram Labels] subheading. If the image contains no legible text (e.g., blank image, solid color, or illegible blur), output strictly: [NO_TEXT_DETECTED]. Output ONLY the extracted text or [NO_TEXT_DETECTED], with no thinking notes or commentary.',
-                    },
-                  ],
-                },
-                config: {
-                  ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                  abortSignal: signal,
-                },
-              }),
-            { maxRetries: 2, timeoutMs: 55000 }
-          );
-          extractedText = (ocrResponse.text ?? '')
-            .replace(/^Thinking Process:[\s\S]*?(?:\n\n|$)/i, '')
-            .trim();
-          extractionMethod = 'image-ocr';
 
           if (
             !extractedText ||
-            /\[NO_TEXT_DETECTED\]/i.test(extractedText) ||
-            /^Thinking Process:/i.test(extractedText) ||
+            !isReadableAcademicText(extractedText) ||
             extractedText.length < 10
           ) {
             return res.status(422).json({
               error:
-                'No legible text could be detected in this image. Please upload a clearer, well-lit photo or scan.',
+                'No legible academic text could be detected in this image via local OCR. Please upload a clearer, higher-contrast photo or scan.',
             });
           }
         } else if (materialType === 'audio') {

@@ -6,8 +6,20 @@ import {
   tokenSimilarity,
   type AnalyzedUnit,
   type DocumentIntelligenceProfile,
+  type ExtractedCauseEffect,
+  type ExtractedCharacteristic,
+  type ExtractedClassification,
   type ExtractedDefinition,
+  type ExtractedDistinction,
+  type ExtractedExample,
+  type ExtractedFormula,
+  type ExtractedProcess,
 } from './documentEngine.ts';
+import {
+  cosineVectorSimilarity,
+  extractYakeKeyphrases,
+  type ExtractedSourceTable,
+} from './cognitiveNlp.ts';
 import type { StructuredSummary, SummaryLevel } from '../src/types/brainstine.ts';
 
 const DANGLING_END_WORDS = new Set([
@@ -398,7 +410,7 @@ export function fuseRelatedUnits(
 
   const usedIndices = new Set<number>();
   const fusedOutputs: string[] = [];
-  const maxMergedWords = level === 'short' ? 22 : level === 'detailed' ? 46 : 64;
+  const maxMergedWords = level === 'short' ? 22 : level === 'detailed' ? 54 : 76;
 
   for (let i = 0; i < condensedItems.length; i++) {
     if (fusedOutputs.length >= maxItems) break;
@@ -407,8 +419,9 @@ export function fuseRelatedUnits(
 
     const primary = condensedItems[i];
     let mergedText = primary.condensed;
+    let didMerge = false;
 
-    // Look ahead for complementary units sharing the same core subject (across paragraphs or pages)
+    // 1. Merge complementary units sharing the same core subject (across paragraphs or pages)
     if (primary.parsed) {
       for (let j = i + 1; j < condensedItems.length; j++) {
         if (usedIndices.has(j)) continue;
@@ -445,7 +458,58 @@ export function fuseRelatedUnits(
         if (candidateMerge && mergeWords <= maxMergedWords) {
           mergedText = finalizeSentencePunctuation(candidateMerge);
           usedIndices.add(j);
+          didMerge = true;
           break;
+        }
+      }
+    }
+
+    // 2. Discourse-cohesive adjacent elaboration fusion (definition/premise + causal/mechanism follow-up)
+    if (
+      !didMerge &&
+      level !== 'short' &&
+      !/[=→⇌]/.test(mergedText) &&
+      i + 1 < condensedItems.length &&
+      !usedIndices.has(i + 1)
+    ) {
+      const next = condensedItems[i + 1];
+      const orderGap = Math.abs(next.unit.orderIndex - primary.unit.orderIndex);
+      const hasFormula2 = /[=→⇌]/.test(next.condensed);
+      if (orderGap <= 2 && !hasFormula2 && !next.unit.isStep) {
+        const sim = tokenSimilarity(primary.tokens, next.tokens);
+        let sharedCount = 0;
+        for (const tok of primary.tokens) {
+          if (next.tokens.has(tok)) sharedCount++;
+        }
+        const topicCos =
+          primary.unit.topicVector && next.unit.topicVector
+            ? cosineVectorSimilarity(primary.unit.topicVector, next.unit.topicVector)
+            : 0;
+        const isSameConceptFlow = sharedCount >= 1 && (topicCos >= 0.7 || sim.jaccard >= 0.16);
+
+        if (sim.containment >= 0.8 && sim.jaccard >= 0.64) {
+          usedIndices.add(i + 1);
+        } else if (isSameConceptFlow) {
+          const isExplicitFollowUp =
+            /^(?:As a result|Consequently|Therefore|Thus|In turn|This\s+(?:causes|enables|allows|leads|produces|triggers|reduces|increases|prevents))\b/i.test(
+              next.condensed
+            ) ||
+            /\b(?:because|which\s+(?:causes|enables|produces|triggers)|thereby|resulting in)\b/i.test(
+              next.condensed
+            );
+          const combinedWords =
+            mergedText.split(/\s+/).length + next.condensed.split(/\s+/).length;
+          if (isExplicitFollowUp && combinedWords <= maxMergedWords) {
+            const headNoDot = mergedText.replace(/[.!?]+$/, '');
+            const tailClean = next.condensed.replace(/^(?:As a result|Consequently|Therefore|Thus),?\s*/i, (m) =>
+              m.toLowerCase()
+            );
+            const joined = /^(?:as a result|consequently|therefore|thus)/i.test(tailClean)
+              ? `${headNoDot}; ${tailClean}`
+              : `${headNoDot}; ${tailClean.charAt(0).toLowerCase() + tailClean.slice(1)}`;
+            mergedText = finalizeSentencePunctuation(joined);
+            usedIndices.add(i + 1);
+          }
         }
       }
     }
@@ -817,3 +881,288 @@ export function countSubstantiveWords(text: string): number {
     (w) => !ACADEMIC_STOP_WORDS.has(w)
   ).length;
 }
+
+export interface CausalChain {
+  stages: string[];
+  formattedChain: string;
+  sectionHeadings: string[];
+}
+
+export interface KnowledgeSubtopicNode {
+  heading: string;
+  units: AnalyzedUnit[];
+  isExplicit: boolean;
+}
+
+export interface KnowledgeTopicNode {
+  heading: string;
+  pageNumbers: number[];
+  units: AnalyzedUnit[];
+  subtopics: KnowledgeSubtopicNode[];
+  distantRelatedUnits: AnalyzedUnit[];
+  definitions: ExtractedDefinition[];
+  classifications: ExtractedClassification[];
+  processes: ExtractedProcess[];
+  formulas: ExtractedFormula[];
+  characteristics: ExtractedCharacteristic[];
+  distinctions: ExtractedDistinction[];
+  causeEffects: ExtractedCauseEffect[];
+  examples: ExtractedExample[];
+  tables: ExtractedSourceTable[];
+  salience: number;
+}
+
+export interface KnowledgeHierarchy {
+  topics: KnowledgeTopicNode[];
+  causalChains: CausalChain[];
+  allCategoryCount: number;
+  allTopicHeadings: string[];
+}
+
+function stripLeadingCausalVerb(text: string): string {
+  return text
+    .replace(
+      /^(?:causes?|leads?\s+to|results?\s+in|triggers?|produces?|enables?|drives?|creates?|induces?|fosters?|generates?)\s+/i,
+      ''
+    )
+    .replace(/[.!?]+$/, '')
+    .trim();
+}
+
+/**
+ * Stitches multi-step cause -> effect -> effect chains across paragraphs and sections
+ * when an intermediate effect matches a downstream cause semantically.
+ */
+export function stitchCausalChains(causeEffects: ExtractedCauseEffect[]): CausalChain[] {
+  if (causeEffects.length < 2) return [];
+  const chains: CausalChain[] = [];
+  const usedPairs = new Set<string>();
+
+  for (let i = 0; i < causeEffects.length; i++) {
+    const first = causeEffects[i];
+    const cleanMid = stripLeadingCausalVerb(first.effect);
+    const effectTokens = contentTokens(cleanMid);
+    if (effectTokens.size === 0) continue;
+
+    for (let j = 0; j < causeEffects.length; j++) {
+      if (i === j) continue;
+      const second = causeEffects[j];
+      const cause2Tokens = contentTokens(second.cause);
+      if (cause2Tokens.size === 0) continue;
+      let sharedCount = 0;
+      for (const tok of effectTokens) {
+        if (cause2Tokens.has(tok)) sharedCount++;
+      }
+      const { containment } = tokenSimilarity(effectTokens, cause2Tokens);
+      if (sharedCount >= 2 && containment >= 0.45) {
+        const pairKey = `${i}->${j}`;
+        if (usedPairs.has(pairKey)) continue;
+        usedPairs.add(pairKey);
+
+        const c1 = first.cause.replace(/[.!?]+$/, '').trim();
+        const mid = cleanMid;
+        const c3 = stripLeadingCausalVerb(second.effect);
+        if (
+          !c1 ||
+          !mid ||
+          !c3 ||
+          normalizedFingerprint(c1) === normalizedFingerprint(c3) ||
+          normalizedFingerprint(mid) === normalizedFingerprint(c3)
+        ) {
+          continue;
+        }
+        const headings = Array.from(
+          new Set([first.sectionHeading, second.sectionHeading].filter((h): h is string => Boolean(h)))
+        );
+        chains.push({
+          stages: [c1, mid, c3],
+          formattedChain: `${c1} → ${mid} → ${c3}.`,
+          sectionHeadings: headings,
+        });
+        break;
+      }
+    }
+    if (chains.length >= 6) break;
+  }
+
+  return chains;
+}
+
+function computeTopicCentroid(units: AnalyzedUnit[]): number[] {
+  const firstWithVec = units.find((u) => u.topicVector && u.topicVector.length > 0);
+  if (!firstWithVec || !firstWithVec.topicVector) return [];
+  const dim = firstWithVec.topicVector.length;
+  const sum = new Array<number>(dim).fill(0);
+  for (const u of units) {
+    if (!u.topicVector) continue;
+    for (let d = 0; d < dim; d++) sum[d] += u.topicVector[d] || 0;
+  }
+  const norm = Math.sqrt(sum.reduce((acc, v) => acc + v * v, 0));
+  return norm > 0 ? sum.map((v) => v / norm) : [];
+}
+
+function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[] {
+  const ordered = [...units].sort((a, b) => a.orderIndex - b.orderIndex);
+  const explicitSubMap = new Map<string, AnalyzedUnit[]>();
+  const topUnits: AnalyzedUnit[] = [];
+
+  for (const u of ordered) {
+    if (u.subheading) {
+      const list = explicitSubMap.get(u.subheading) || [];
+      list.push(u);
+      explicitSubMap.set(u.subheading, list);
+    } else {
+      topUnits.push(u);
+    }
+  }
+
+  if (explicitSubMap.size > 0) {
+    const subs: KnowledgeSubtopicNode[] = [];
+    if (topUnits.length > 0) {
+      subs.push({
+        heading: '',
+        units: topUnits,
+        isExplicit: true,
+      });
+    }
+    for (const [heading, subUnits] of explicitSubMap.entries()) {
+      subs.push({
+        heading,
+        units: subUnits,
+        isExplicit: true,
+      });
+    }
+    return subs;
+  }
+
+  // Sub-segment sprawling un-subheaded sections (>= 10 units) using NMF topic drift
+  if (ordered.length >= 10) {
+    const targetSubSize = ordered.length >= 18 ? 5 : 4;
+    const groups: AnalyzedUnit[][] = [];
+    let current: AnalyzedUnit[] = [];
+    for (let idx = 0; idx < ordered.length; idx++) {
+      current.push(ordered[idx]);
+      const prev = ordered[idx];
+      const next = ordered[idx + 1];
+      let topicDrop = false;
+      if (next && prev.topicVector && next.topicVector && current.length >= 3) {
+        const sim = cosineVectorSimilarity(prev.topicVector, next.topicVector);
+        if (sim < 0.52) topicDrop = true;
+      }
+      if (!next || current.length >= targetSubSize + 2 || (topicDrop && ordered.length - (idx + 1) >= 3)) {
+        groups.push(current);
+        current = [];
+      }
+    }
+    if (current.length > 0) {
+      if (groups.length > 0 && current.length < 2) {
+        groups[groups.length - 1].push(...current);
+      } else {
+        groups.push(current);
+      }
+    }
+    if (groups.length >= 2) {
+      return groups.map((grp, idx) => {
+        const joined = grp.map((u) => u.formattedText).join(' ');
+        const phrases = extractYakeKeyphrases(joined, 2);
+        const heading = phrases[0] || `Part ${idx + 1}`;
+        return {
+          heading,
+          units: grp,
+          isExplicit: false,
+        };
+      });
+    }
+  }
+
+  return [
+    {
+      heading: '',
+      units: ordered,
+      isExplicit: true,
+    },
+  ];
+}
+
+/**
+ * Reconstructs the document into a conceptual hierarchy before summary prose synthesis:
+ * topics -> subtopics -> linked definitions, classifications, formulas, processes, tables,
+ * causal links, examples, and semantically related distant cross-section elaborations.
+ */
+export function reconstructKnowledgeHierarchy(
+  profile: DocumentIntelligenceProfile
+): KnowledgeHierarchy {
+  const topics: KnowledgeTopicNode[] = [];
+  const rawSections = profile.sections.filter((s) => s.units.length > 0);
+
+  for (const sec of rawSections) {
+    const secHeadingLower = sec.heading.toLowerCase();
+    const secHeadingTokens = contentTokens(sec.heading);
+    const secUnitFingerprints = new Set(sec.units.map((u) => u.fingerprint));
+    const secTokenUnion = new Set<string>(secHeadingTokens);
+    for (const u of sec.units) {
+      for (const tok of u.tokens) secTokenUnion.add(tok);
+    }
+
+    const matchesSection = (heading: string | null | undefined, sourceText?: string): boolean => {
+      if (heading && heading.toLowerCase() === secHeadingLower) return true;
+      if (sourceText) {
+        const fp = normalizedFingerprint(sourceText);
+        if (secUnitFingerprints.has(fp)) return true;
+        if (secHeadingTokens.size > 0) {
+          const overlap = tokenSimilarity(secHeadingTokens, contentTokens(sourceText));
+          if (overlap.containment >= 0.65) return true;
+        }
+      }
+      return false;
+    };
+
+    const centroid = computeTopicCentroid(sec.units);
+    const distantRelatedUnits: AnalyzedUnit[] = [];
+    if (centroid.length > 0) {
+      for (const u of profile.units) {
+        if (secUnitFingerprints.has(u.fingerprint)) continue;
+        if (u.sectionHeading && u.sectionHeading.toLowerCase() === secHeadingLower) continue;
+        if (u.isStep || /^(?:for example|for instance|e\.g\.|such as)\b/i.test(u.formattedText)) continue;
+        if (!u.topicVector || u.topicVector.length === 0) continue;
+        const cosSim = cosineVectorSimilarity(centroid, u.topicVector);
+        if (cosSim >= 0.76) {
+          let sharedCount = 0;
+          for (const tok of u.tokens) {
+            if (secTokenUnion.has(tok)) sharedCount++;
+          }
+          if (sharedCount >= 2 || (sharedCount >= 1 && cosSim >= 0.86)) {
+            distantRelatedUnits.push(u);
+          }
+        }
+      }
+      distantRelatedUnits.sort((a, b) => b.score - a.score);
+    }
+
+    topics.push({
+      heading: sec.heading,
+      pageNumbers: sec.pageNumbers,
+      units: sec.units,
+      subtopics: deriveInternalSubtopics(sec.units),
+      distantRelatedUnits: distantRelatedUnits.slice(0, 4),
+      definitions: profile.definitions.filter((d) => matchesSection(d.sectionHeading, d.sourceText)),
+      classifications: profile.classifications.filter((c) => matchesSection(c.sectionHeading, c.statement)),
+      processes: profile.processes.filter((p) => matchesSection(p.sectionHeading || p.heading)),
+      formulas: profile.formulas.filter((f) => matchesSection(f.sectionHeading, f.sourceText)),
+      characteristics: profile.characteristics.filter((ch) => matchesSection(ch.sectionHeading, ch.sourceText)),
+      distinctions: profile.distinctions.filter((dt) => matchesSection(dt.sectionHeading, dt.sourceText)),
+      causeEffects: profile.causeEffects.filter((ce) => matchesSection(ce.sectionHeading, ce.relationshipText)),
+      examples: profile.examples.filter((ex) => matchesSection(ex.sectionHeading, ex.example)),
+      tables: profile.tables.filter((tb) => matchesSection(tb.sectionHeading)),
+      salience: sec.salience,
+    });
+  }
+
+  return {
+    topics,
+    causalChains: stitchCausalChains(profile.causeEffects),
+    allCategoryCount: profile.classifications.reduce((sum, c) => sum + c.types.length, 0),
+    allTopicHeadings: topics.map((t) => t.heading),
+  };
+}
+

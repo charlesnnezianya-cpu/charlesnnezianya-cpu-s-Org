@@ -9,7 +9,9 @@ import {
 
 export type ServerOperation =
   | 'materials.extract'
+  | 'materials.sections'
   | 'summaries.generate'
+  | 'summaries.document'
   | 'summaries.followup'
   | 'quizzes.generate'
   | 'quizzes.grade'

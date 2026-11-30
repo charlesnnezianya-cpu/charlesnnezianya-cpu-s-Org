@@ -981,12 +981,12 @@ export function QuizExamSystem({
 
       const rawText = resolvedSource.text;
       const boundedSourceText =
-        rawText.length <= 750_000
+        rawText.length <= 1_200_000
           ? rawText
           : [
-              rawText.slice(0, 260_000),
-              rawText.slice(Math.floor(rawText.length * 0.4), Math.floor(rawText.length * 0.4) + 240_000),
-              rawText.slice(rawText.length - 250_000),
+              rawText.slice(0, 420_000),
+              rawText.slice(Math.floor(rawText.length * 0.4), Math.floor(rawText.length * 0.4) + 380_000),
+              rawText.slice(rawText.length - 400_000),
             ].join('\n\n');
 
       const res = await fetch(resolveApiUrl('/api/quizzes/generate'), {
@@ -3487,7 +3487,7 @@ export function QuizExamSystem({
                             <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
                               <span className="inline-flex items-center gap-1.5">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-cyan-400" aria-hidden="true" />
-                                {uploading ? 'Uploading and extracting study text...' : 'Processing with AI...'}
+                                {uploading ? 'Uploading and extracting study text...' : 'Extracting study text and structure...'}
                               </span>
                               <span className="font-mono tabular-nums">{uploadProgress}%</span>
                             </div>

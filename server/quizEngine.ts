@@ -10,6 +10,7 @@ import {
   tokenSimilarity,
   type DocumentIntelligenceProfile,
 } from './documentEngine.ts';
+import { reconstructKnowledgeHierarchy, type KnowledgeHierarchy } from './condensationEngine.ts';
 import {
   stripSourceFilenameFromTitle,
   stripSummarySourceAndPageRefs,
@@ -38,8 +39,27 @@ type OptionSemanticKind =
   | 'comparison_clause'
   | 'formula_expr'
   | 'quantity_value'
+  | 'numeric_calculation'
   | 'proportionality_phrase'
+  | 'table_cell'
   | 'example_clause';
+
+interface MathVerificationMeta {
+  lhsSymbol: string;
+  rhsExpr: string;
+  bindings: Record<string, number>;
+  unitLabel: string;
+  expectedNumeric: number;
+  workedSteps: string;
+}
+
+interface TableVerificationMeta {
+  tableTitle: string;
+  mode: 'lookup' | 'max' | 'min';
+  targetRowLabel?: string;
+  columnIndex: number;
+  expectedValue: string;
+}
 
 interface QuizCandidate {
   idKey: string;
@@ -53,9 +73,16 @@ interface QuizCandidate {
   distractors: string[];
   evidenceText: string;
   whyExplanation: string;
+  contrastHint?: string;
   factTokens: Set<string>;
   salience: number;
   stemLeakGuard?: string;
+  classificationMeta?: {
+    category: string;
+    isExcept: boolean;
+  };
+  mathVerification?: MathVerificationMeta;
+  tableVerification?: TableVerificationMeta;
 }
 
 function deterministicHashInt(input: string): number {
@@ -111,7 +138,7 @@ function ucFirst(text: string): string {
 }
 
 function normalizeOptionSurface(opt: string): string {
-  return cleanAcademicProse(opt, 165)
+  return cleanAcademicProse(opt, 175)
     .replace(/^[-*•]\s+/, '')
     .replace(/[,;:\s]+$/, '')
     .trim();
@@ -149,6 +176,10 @@ function singularizeVerbPhrase(role: string): string {
     phosphorylate: 'phosphorylates',
     split: 'splits',
     attach: 'attaches',
+    inhibit: 'inhibits',
+    activate: 'activates',
+    encode: 'encodes',
+    mediate: 'mediates',
   };
   const verbOut = singularMap[first] || first;
   return `${verbOut}${rest}`;
@@ -159,36 +190,55 @@ function isOptionCompatible(
   correctAnswer: string,
   existingOptions: string[],
   forbiddenEntity = '',
-  docEvidenceLower = ''
+  docEvidenceLower = '',
+  skipEvidenceContainmentCheck = false
 ): boolean {
   const cleanOpt = normalizeOptionSurface(candidateOption);
-  if (cleanOpt.length < 2 || cleanOpt.length > 175) return false;
+  if (cleanOpt.length < 1 || cleanOpt.length > 175) return false;
 
   const optLower = cleanOpt.toLowerCase();
   const ansLower = normalizeOptionSurface(correctAnswer).toLowerCase();
   if (!ansLower || optLower === ansLower) return false;
-  if (optLower.includes(ansLower) || ansLower.includes(optLower)) return false;
-
-  // Enforce strict word-count & grammatical parity so answers aren't given away by length
-  const ansWords = ansLower.split(/\s+/).filter(Boolean).length;
-  const optWords = optLower.split(/\s+/).filter(Boolean).length;
-  if (ansWords <= 3 && optWords > 8) return false;
-  if (ansWords >= 7 && optWords <= 2) return false;
-  if (Math.max(ansWords, optWords) > Math.max(5, Math.min(ansWords, optWords) * 3.2)) {
+  if (
+    (optLower.length >= 4 && ansLower.length >= 4) &&
+    (optLower.includes(ansLower) || ansLower.includes(optLower))
+  ) {
     return false;
   }
 
-  // Grammatical parity: don't mix full verb-starting clauses with bare noun-article definitions
-  const ansStartsWithVerb = /^(?:synthesizes|produces|catalyzes|converts|breaks|pumps|regulates|transports|absorbs|causes|leads|increases|decreases)\b/i.test(
-    ansLower
-  );
+  // Enforce strict word-count & length parity so correct answer isn't visibly longer/shorter
+  const ansWords = ansLower.split(/\s+/).filter(Boolean).length;
+  const optWords = optLower.split(/\s+/).filter(Boolean).length;
+  if (ansWords <= 3 && optWords > 7) return false;
+  if (ansWords >= 7 && optWords <= 2) return false;
+  if (Math.max(ansWords, optWords) > Math.max(4, Math.min(ansWords, optWords) * 2.8)) {
+    return false;
+  }
+  if (
+    Math.min(cleanOpt.length, correctAnswer.length) >= 12 &&
+    Math.max(cleanOpt.length, correctAnswer.length) >
+      Math.min(cleanOpt.length, correctAnswer.length) * 2.8
+  ) {
+    return false;
+  }
+
+  // Grammatical parity: avoid mixing verb phrases with bare noun-article definitions
+  const ansStartsWithVerb =
+    /^(?:synthesizes|produces|catalyzes|converts|breaks|pumps|regulates|transports|absorbs|causes|leads|increases|decreases|enables|inhibits|activates|maintains)\b/i.test(
+      ansLower
+    );
   const optStartsWithNounDef = /^(?:the|a|an)\s+[a-z]+\s+(?:that|which|of)\b/i.test(optLower);
-  if (ansWords >= 6 && ansStartsWithVerb && optStartsWithNounDef) return false;
+  if (ansWords >= 5 && ansStartsWithVerb && optStartsWithNounDef) return false;
 
   for (const prev of existingOptions) {
     const prevLower = normalizeOptionSurface(prev).toLowerCase();
     if (prevLower === optLower) return false;
-    if (prevLower.includes(optLower) || optLower.includes(prevLower)) return false;
+    if (
+      (prevLower.length >= 4 && optLower.length >= 4) &&
+      (prevLower.includes(optLower) || optLower.includes(prevLower))
+    ) {
+      return false;
+    }
   }
 
   if (forbiddenEntity) {
@@ -199,7 +249,7 @@ function isOptionCompatible(
   }
 
   // Reject distractors that actually appear verbatim inside the question's supporting evidence
-  if (docEvidenceLower && cleanOpt.length >= 5) {
+  if (!skipEvidenceContainmentCheck && docEvidenceLower && cleanOpt.length >= 5) {
     const escaped = cleanOpt.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`\\b${escaped}\\b`, 'i').test(docEvidenceLower)) {
       return false;
@@ -210,7 +260,7 @@ function isOptionCompatible(
   const ansTokens = contentTokens(correctAnswer);
   if (optTokens.size > 0 && ansTokens.size > 0) {
     const { jaccard, containment } = tokenSimilarity(optTokens, ansTokens);
-    if (jaccard >= 0.56 || containment >= 0.78) return false;
+    if (jaccard >= 0.54 || containment >= 0.76) return false;
   }
 
   return true;
@@ -221,7 +271,8 @@ function pickDistractorsFromPools(
   pools: string[][],
   count = 3,
   forbiddenEntity = '',
-  excludedEvidenceText = ''
+  excludedEvidenceText = '',
+  skipEvidenceContainmentCheck = false
 ): string[] {
   const chosen: string[] = [];
   const docEvidenceLower = excludedEvidenceText.toLowerCase();
@@ -231,7 +282,14 @@ function pickDistractorsFromPools(
       if (chosen.length >= count) break;
       const cleaned = ucFirst(normalizeOptionSurface(raw));
       if (
-        isOptionCompatible(cleaned, correctAnswer, chosen, forbiddenEntity, docEvidenceLower)
+        isOptionCompatible(
+          cleaned,
+          correctAnswer,
+          chosen,
+          forbiddenEntity,
+          docEvidenceLower,
+          skipEvidenceContainmentCheck
+        )
       ) {
         chosen.push(cleaned);
       }
@@ -240,6 +298,493 @@ function pickDistractorsFromPools(
   }
 
   return chosen;
+}
+
+// ===========================================================================
+// SAFE ZERO-EVAL MATHEMATICAL FORMULA PARSER, EVALUATOR & NUMERIC SYNTHESIZER
+// ===========================================================================
+
+type MathToken =
+  | { type: 'num'; value: number }
+  | { type: 'ident'; value: string }
+  | { type: 'op'; value: '+' | '-' | '*' | '/' | '^' }
+  | { type: 'lparen' }
+  | { type: 'rparen' };
+
+const KNOWN_MATH_FUNCTIONS = new Set(['sqrt', 'abs', 'log10', 'log', 'ln']);
+const KNOWN_MATH_CONSTANTS: Record<string, number> = {
+  pi: Math.PI,
+  π: Math.PI,
+  e: Math.E,
+};
+
+function normalizeFormulaCharacters(raw: string): string {
+  const subMap: Record<string, string> = {
+    '₀': '0',
+    '₁': '1',
+    '₂': '2',
+    '₃': '3',
+    '₄': '4',
+    '₅': '5',
+    '₆': '6',
+    '₇': '7',
+    '₈': '8',
+    '₉': '9',
+  };
+  return raw
+    .replace(/[₀-₉]/g, (c) => subMap[c] || c)
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/[−–—]/g, '-')
+    .replace(/[×·•]/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitCompositeIdentifier(
+  ident: string,
+  knownVars: Set<string>
+): string[] {
+  if (
+    knownVars.has(ident) ||
+    KNOWN_MATH_FUNCTIONS.has(ident.toLowerCase()) ||
+    ident.toLowerCase() in KNOWN_MATH_CONSTANTS ||
+    ident === 'π' ||
+    ident.length <= 1
+  ) {
+    return [ident];
+  }
+
+  // Greedy segmentation using known variable symbols first, then single chars
+  const sortedKnown = Array.from(knownVars).sort((a, b) => b.length - a.length);
+  const parts: string[] = [];
+  let i = 0;
+  while (i < ident.length) {
+    let matched = '';
+    for (const sym of sortedKnown) {
+      if (sym.length > 0 && ident.slice(i).startsWith(sym)) {
+        matched = sym;
+        break;
+      }
+    }
+    if (matched) {
+      parts.push(matched);
+      i += matched.length;
+    } else if (/^[A-Za-zπ]$/.test(ident[i])) {
+      parts.push(ident[i]);
+      i += 1;
+    } else {
+      return [ident];
+    }
+  }
+  return parts.length > 0 ? parts : [ident];
+}
+
+function tokenizeMathExpr(
+  rawExpr: string,
+  knownVarNames: Set<string> = new Set()
+): MathToken[] | null {
+  const norm = normalizeFormulaCharacters(rawExpr);
+  if (!norm || norm.length > 120) return null;
+  const rawTokens: MathToken[] = [];
+  let i = 0;
+
+  while (i < norm.length) {
+    const ch = norm[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/\d/.test(ch) || (ch === '.' && i + 1 < norm.length && /\d/.test(norm[i + 1]))) {
+      let numStr = '';
+      while (i < norm.length && /[\d.]/.test(norm[i])) {
+        numStr += norm[i++];
+      }
+      const parsed = Number(numStr);
+      if (!Number.isFinite(parsed)) return null;
+      rawTokens.push({ type: 'num', value: parsed });
+      continue;
+    }
+    if (/[A-Za-zπΔ_]/.test(ch)) {
+      let ident = '';
+      while (i < norm.length && /[A-Za-z0-9πΔ_]/.test(norm[i])) {
+        ident += norm[i++];
+      }
+      const segments = splitCompositeIdentifier(ident, knownVarNames);
+      for (let k = 0; k < segments.length; k++) {
+        if (k > 0) rawTokens.push({ type: 'op', value: '*' });
+        rawTokens.push({ type: 'ident', value: segments[k] });
+      }
+      continue;
+    }
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '^') {
+      rawTokens.push({ type: 'op', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      rawTokens.push({ type: 'lparen' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      rawTokens.push({ type: 'rparen' });
+      i++;
+      continue;
+    }
+    return null;
+  }
+
+  // Insert explicit '*' for implicit multiplication (e.g., 2*(x), x*(y), (a)(b), 2π)
+  const out: MathToken[] = [];
+  for (let idx = 0; idx < rawTokens.length; idx++) {
+    const tok = rawTokens[idx];
+    if (idx > 0) {
+      const prev = rawTokens[idx - 1];
+      const prevIsValue = prev.type === 'num' || prev.type === 'ident' || prev.type === 'rparen';
+      const curIsStartValue = tok.type === 'num' || tok.type === 'ident' || tok.type === 'lparen';
+      const prevIsFnCall =
+        prev.type === 'ident' &&
+        KNOWN_MATH_FUNCTIONS.has(prev.value.toLowerCase()) &&
+        tok.type === 'lparen';
+      if (prevIsValue && curIsStartValue && !prevIsFnCall) {
+        out.push({ type: 'op', value: '*' });
+      }
+    }
+    out.push(tok);
+  }
+  return out;
+}
+
+export function evaluateMathFormula(
+  rawExpr: string,
+  bindings: Record<string, number>
+): number | null {
+  const knownVarSet = new Set(Object.keys(bindings));
+  const tokens = tokenizeMathExpr(rawExpr, knownVarSet);
+  if (!tokens || tokens.length === 0) return null;
+
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpr = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (peek()?.type === 'op' && (peek() as { type: 'op'; value: string }).value.match(/^[+-]$/)) {
+      const op = (consume() as { type: 'op'; value: '+' | '-' }).value;
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return Number.isFinite(left) ? left : null;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parsePower();
+    if (left === null) return null;
+    while (peek()?.type === 'op' && (peek() as { type: 'op'; value: string }).value.match(/^[*/]$/)) {
+      const op = (consume() as { type: 'op'; value: '*' | '/' }).value;
+      const right = parsePower();
+      if (right === null) return null;
+      if (op === '/') {
+        if (Math.abs(right) < 1e-12) return null;
+        left = left / right;
+      } else {
+        left = left * right;
+      }
+    }
+    return Number.isFinite(left) ? left : null;
+  };
+
+  const parsePower = (): number | null => {
+    const base = parseUnary();
+    if (base === null) return null;
+    if (peek()?.type === 'op' && (peek() as { type: 'op'; value: string }).value === '^') {
+      consume();
+      const exp = parsePower();
+      if (exp === null) return null;
+      const val = Math.pow(base, exp);
+      return Number.isFinite(val) ? val : null;
+    }
+    return base;
+  };
+
+  const parseUnary = (): number | null => {
+    const tok = peek();
+    if (tok?.type === 'op' && (tok.value === '-' || tok.value === '+')) {
+      consume();
+      const val = parseUnary();
+      if (val === null) return null;
+      return tok.value === '-' ? -val : val;
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number | null => {
+    const tok = peek();
+    if (!tok) return null;
+
+    if (tok.type === 'num') {
+      consume();
+      return tok.value;
+    }
+
+    if (tok.type === 'lparen') {
+      consume();
+      const inner = parseExpr();
+      if (inner === null || peek()?.type !== 'rparen') return null;
+      consume();
+      return inner;
+    }
+
+    if (tok.type === 'ident') {
+      consume();
+      const fnName = tok.value.toLowerCase();
+      if (KNOWN_MATH_FUNCTIONS.has(fnName) && peek()?.type === 'lparen') {
+        consume();
+        const arg = parseExpr();
+        if (arg === null || peek()?.type !== 'rparen') return null;
+        consume();
+        if (fnName === 'sqrt') return arg >= 0 ? Math.sqrt(arg) : null;
+        if (fnName === 'abs') return Math.abs(arg);
+        if (fnName === 'log10' || fnName === 'log') return arg > 0 ? Math.log10(arg) : null;
+        if (fnName === 'ln') return arg > 0 ? Math.log(arg) : null;
+      }
+      if (Object.prototype.hasOwnProperty.call(bindings, tok.value)) {
+        return bindings[tok.value];
+      }
+      if (tok.value === 'π' || fnName === 'pi') return Math.PI;
+      if (tok.value === 'e') return Math.E;
+      return null;
+    }
+
+    return null;
+  };
+
+  const result = parseExpr();
+  if (result === null || pos !== tokens.length || !Number.isFinite(result)) {
+    return null;
+  }
+  return result;
+}
+
+function formatComputedNumber(val: number): string {
+  if (Math.abs(val) < 1e-10) return '0';
+  const roundedInt = Math.round(val);
+  if (Math.abs(val - roundedInt) < 1e-6) {
+    return String(roundedInt);
+  }
+  const fixed2 = Number(val.toFixed(2));
+  if (Math.abs(val - fixed2) < 1e-4) {
+    return String(fixed2);
+  }
+  return String(Number(val.toFixed(3)));
+}
+
+function inferUnitFromVarDescription(meaning: string): string {
+  const m = meaning.trim();
+  const explicitMatch = m.match(
+    /\bin\s+(kg|g|mg|m\/s²|m\/s\^2|m\/s|km\/h|m|cm|mm|km|s|ms|min|h|N|J|kJ|W|kW|V|mV|A|mA|Ω|ohm|C|K|°C|mol|L|mL|M|Pa|kPa|Hz)\b/i
+  );
+  if (explicitMatch) {
+    return explicitMatch[1].replace('ohm', 'Ω').replace('^2', '²');
+  }
+  const parenMatch = m.match(/\((kg|g|m\/s²|m\/s|m|s|N|J|W|V|A|Ω|C|K|mol|L|M|Pa|Hz|%)\)/i);
+  return parenMatch ? parenMatch[1] : '';
+}
+
+function inferFormulaResultUnit(
+  formulaName: string,
+  lhsSymbol: string,
+  varUnits: Record<string, string>
+): string {
+  const joinedUnits = Object.values(varUnits).join(' ').toLowerCase();
+  const nameLower = `${formulaName} ${lhsSymbol}`.toLowerCase();
+
+  if (/\b(?:kinetic energy|potential energy|energy|work)\b/.test(nameLower) || /^(?:ke|pe|w)$/i.test(lhsSymbol)) {
+    if (joinedUnits.includes('kg') || joinedUnits.includes('n') || joinedUnits.includes('m/s')) {
+      return 'J';
+    }
+  }
+  if (/\bforce\b/.test(nameLower) || lhsSymbol === 'F') {
+    if (joinedUnits.includes('kg') && joinedUnits.includes('m/s')) return 'N';
+  }
+  if (/\bpower\b/.test(nameLower) || lhsSymbol === 'P') {
+    if ((joinedUnits.includes('v') && joinedUnits.includes('a')) || joinedUnits.includes('j')) return 'W';
+  }
+  if (/\bvoltage\b|\bpotential difference\b/.test(nameLower) || lhsSymbol === 'V') {
+    if (joinedUnits.includes('a') && joinedUnits.includes('Ω'.toLowerCase())) return 'V';
+  }
+  if (/\bmomentum\b/.test(nameLower) || lhsSymbol === 'p') {
+    if (joinedUnits.includes('kg') && joinedUnits.includes('m/s')) return 'kg·m/s';
+  }
+  if (/\bvelocity\b|\bspeed\b/.test(nameLower) || lhsSymbol === 'v') {
+    if (joinedUnits.includes('m') && joinedUnits.includes('s')) return 'm/s';
+  }
+  if (/\bacceleration\b/.test(nameLower) || lhsSymbol === 'a') {
+    if (joinedUnits.includes('m/s') || joinedUnits.includes('kg')) return 'm/s²';
+  }
+  return '';
+}
+
+function parseNumericAndUnit(label: string): { num: number; unit: string } | null {
+  const m = label.trim().match(/^(-?\d+(?:\.\d+)?)\s*(.*)$/);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num)) return null;
+  return { num, unit: m[2].trim() };
+}
+
+function buildFormulaCalculationCandidate(
+  formula: DocumentIntelligenceProfile['formulas'][number],
+  topicTag: string
+): QuizCandidate | null {
+  if (formula.isChemicalReaction) return null;
+  const eqParts = normalizeFormulaCharacters(formula.expressionOrStructure).split('=');
+  if (eqParts.length !== 2) return null;
+
+  const lhs = eqParts[0].trim();
+  const rhs = eqParts[1].trim();
+  if (!lhs || !rhs || lhs.length > 18 || rhs.length > 60) return null;
+  if (/[→⇌<>≤≥∫∑]|d[A-Za-z]\/d[A-Za-z]/.test(rhs)) return null;
+
+  // Collect free variables in RHS
+  const declaredSymbols = new Set(formula.variables.map((v) => v.symbol.trim()).filter(Boolean));
+  const preliminaryTokens = tokenizeMathExpr(rhs, declaredSymbols);
+  if (!preliminaryTokens) return null;
+
+  const rhsVars: string[] = [];
+  for (const tok of preliminaryTokens) {
+    if (tok.type !== 'ident') continue;
+    const lower = tok.value.toLowerCase();
+    if (KNOWN_MATH_FUNCTIONS.has(lower) || lower in KNOWN_MATH_CONSTANTS || tok.value === 'π') {
+      continue;
+    }
+    if (tok.value === lhs) continue; // skip self-referential expressions
+    if (!rhsVars.includes(tok.value)) rhsVars.push(tok.value);
+  }
+
+  if (rhsVars.length < 1 || rhsVars.length > 4) return null;
+
+  // Choose clean deterministic non-degenerate integer inputs (avoid 0, 1, and avoid 2 on squared variables where x^2 == 2x)
+  const valuePool = [3, 4, 5, 6, 8, 10, 12];
+  const bindings: Record<string, number> = {};
+  const varUnits: Record<string, string> = {};
+  const varLabels: Record<string, string> = {};
+
+  rhsVars.forEach((sym, idx) => {
+    const h = deterministicHashInt(`${formula.expressionOrStructure}:${sym}:${idx}`);
+    let picked = valuePool[(h + idx) % valuePool.length];
+    // Prevent repeated identical values across variables so mis-assigned operations are distinguishable
+    while (Object.values(bindings).includes(picked)) {
+      picked += 1;
+    }
+    bindings[sym] = picked;
+    const vMeta = formula.variables.find((v) => v.symbol.trim() === sym);
+    const unit = vMeta ? inferUnitFromVarDescription(vMeta.meaning) : '';
+    varUnits[sym] = unit;
+    varLabels[sym] = vMeta ? cleanAcademicProse(vMeta.meaning.replace(/\bin\s+[\w/²]+$/i, ''), 42) : sym;
+  });
+
+  const exactVal = evaluateMathFormula(rhs, bindings);
+  if (exactVal === null || !Number.isFinite(exactVal) || Math.abs(exactVal) > 1e6) return null;
+
+  const formattedVal = formatComputedNumber(exactVal);
+  const parsedFormatted = Number(formattedVal);
+  if (!Number.isFinite(parsedFormatted) || Math.abs(parsedFormatted - exactVal) > 1e-4) {
+    return null;
+  }
+
+  const outUnit = inferFormulaResultUnit(formula.name, lhs, varUnits);
+  const unitSuffix = outUnit ? ` ${outUnit}` : '';
+  const correctAnswer = `${formattedVal}${unitSuffix}`;
+
+  // Construct plausible mathematical error-mode distractors (forgot exponent, wrong operator, scale mistake)
+  const rawErrorValues: number[] = [];
+  const normRhs = normalizeFormulaCharacters(rhs);
+
+  if (/\^2/.test(normRhs)) {
+    const noExpVal = evaluateMathFormula(normRhs.replace(/\^2/g, ''), bindings);
+    if (noExpVal !== null) rawErrorValues.push(noExpVal);
+    const cubeVal = evaluateMathFormula(normRhs.replace(/\^2/g, '^3'), bindings);
+    if (cubeVal !== null) rawErrorValues.push(cubeVal);
+  }
+  if (/^0\.5\b/.test(normRhs)) {
+    const noHalf = evaluateMathFormula(normRhs.replace(/^0\.5\s*\*?\s*/, ''), bindings);
+    if (noHalf !== null) rawErrorValues.push(noHalf);
+    const doubled = evaluateMathFormula(normRhs.replace(/^0\.5/, '2'), bindings);
+    if (doubled !== null) rawErrorValues.push(doubled);
+  }
+  if (normRhs.includes('/')) {
+    const mulSwap = evaluateMathFormula(normRhs.replace('/', '*'), bindings);
+    if (mulSwap !== null) rawErrorValues.push(mulSwap);
+  } else if (normRhs.includes('*')) {
+    const divSwap = evaluateMathFormula(normRhs.replace('*', '/'), bindings);
+    if (divSwap !== null) rawErrorValues.push(divSwap);
+    const addSwap = evaluateMathFormula(normRhs.replace(/\*/g, '+'), bindings);
+    if (addSwap !== null) rawErrorValues.push(addSwap);
+  }
+
+  // Deterministic proportional fallbacks if fewer than 3 unique error-mode results were generated
+  rawErrorValues.push(exactVal * 2, exactVal / 2, exactVal + (exactVal >= 10 ? 4 : 2), exactVal * 4);
+
+  const distractors: string[] = [];
+  for (const candNum of rawErrorValues) {
+    if (distractors.length >= 3) break;
+    if (!Number.isFinite(candNum)) continue;
+    if (exactVal > 0 && candNum <= 0) continue;
+    if (Math.abs(candNum - exactVal) < 1e-4) continue;
+    const fStr = formatComputedNumber(candNum);
+    if (Number(fStr) === Number(formattedVal)) continue;
+    const label = `${fStr}${unitSuffix}`;
+    if (!distractors.includes(label) && label !== correctAnswer) {
+      distractors.push(label);
+    }
+  }
+  if (distractors.length < 3) return null;
+
+  const givenList = rhsVars.map((sym) => {
+    const u = varUnits[sym] ? ` ${varUnits[sym]}` : '';
+    const desc = varLabels[sym] && varLabels[sym] !== sym ? `${varLabels[sym]} (${sym})` : sym;
+    return `${desc} = ${bindings[sym]}${u}`;
+  });
+
+  const substitutedStr = rhsVars.reduce((exprAcc, sym) => {
+    const esc = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return exprAcc.replace(new RegExp(`\\b${esc}\\b`, 'g'), String(bindings[sym]));
+  }, normRhs);
+
+  const workedSteps = `Using ${formula.expressionOrStructure}, substitute ${rhsVars
+    .map((s) => `${s} = ${bindings[s]}`)
+    .join(' and ')}: ${lhs} = ${substitutedStr} = ${correctAnswer}`;
+
+  return {
+    idKey: `formula-calc:${formula.name.toLowerCase()}:${lhs.toLowerCase()}`,
+    questionCategory: 'problem_solving',
+    cognitiveBand: 'application',
+    optionKind: 'numeric_calculation',
+    topicTag,
+    pageNumber: formula.pageNumber,
+    question: `Using ${formula.name} (${formula.expressionOrStructure}), calculate the value of ${lhs} when ${givenList.join(' and ')}?`,
+    correctAnswer,
+    distractors,
+    evidenceText: formula.sourceText,
+    whyExplanation: workedSteps,
+    contrastHint: 'Alternative values reflect common mistakes such as omitting an exponent, dropping a leading factor, or reversing multiplication/division.',
+    factTokens: contentTokens(`${formula.name} calculate ${lhs} ${rhsVars.join(' ')}`),
+    salience: formula.salience * 1.38,
+    mathVerification: {
+      lhsSymbol: lhs,
+      rhsExpr: rhs,
+      bindings,
+      unitLabel: outUnit,
+      expectedNumeric: exactVal,
+      workedSteps,
+    },
+  };
 }
 
 function generateEquationDistractors(expr: string, allFormulas: string[]): string[] {
@@ -333,7 +878,11 @@ function generateQuantityDistractors(qty: string, otherQuantities: string[]): st
         }
       }
       if (isPercent && results.length < 3) {
-        for (const fallbackPct of [Math.max(1, num - 15), Math.min(99, num + 15), Math.max(1, num - 25)]) {
+        for (const fallbackPct of [
+          Math.max(1, num - 15),
+          Math.min(99, num + 15),
+          Math.max(1, num - 25),
+        ]) {
           const label = `${fmt(fallbackPct)}${suffix}`;
           if (label !== qty && !results.includes(label)) results.push(label);
         }
@@ -344,21 +893,24 @@ function generateQuantityDistractors(qty: string, otherQuantities: string[]): st
   return results.slice(0, 3);
 }
 
-/**
- * Validates that every generated MCQ reads naturally like a university exam question,
- * has zero raw PDF artifacts/page tags, balanced A–D options, and an accurate explanation.
- */
-function validateAndRefineCandidate(cand: QuizCandidate): QuizCandidate | null {
-  const cleanQ = cleanAcademicProse(cand.question, 270);
+// ===========================================================================
+// INDEPENDENT ANSWER SOLVER & MULTI-PASS VERIFICATION GATE
+// ===========================================================================
+
+function independentlyVerifyCandidate(
+  cand: QuizCandidate,
+  profile: DocumentIntelligenceProfile
+): QuizCandidate | null {
+  const cleanQ = cleanAcademicProse(cand.question, 290);
   if (cleanQ.length < 22 || !/[?]$/.test(cleanQ)) return null;
 
-  // Reject dangling fragments or broken punctuation inside stem
+  // Reject dangling fragments, PDF markers, or file references
   if (/(?:\.\.\.|…|__|\[Page|Page \d+|\.(?:pdf|docx?|txt)\b)/i.test(cleanQ)) {
     return null;
   }
 
   const normalizedCorrect = ucFirst(normalizeOptionSurface(cand.correctAnswer));
-  if (normalizedCorrect.length < 2 || normalizedCorrect.length > 175) return null;
+  if (normalizedCorrect.length < 1 || normalizedCorrect.length > 175) return null;
 
   // Stem leak guard: prevent verbatim giving away the exact answer inside question stem
   if (cand.stemLeakGuard && cand.stemLeakGuard.length >= 5) {
@@ -379,21 +931,113 @@ function validateAndRefineCandidate(cand: QuizCandidate): QuizCandidate | null {
   if (cleanDistractors.length < 3) return null;
 
   const allFour = [normalizedCorrect, ...cleanDistractors.slice(0, 3)];
-  // Verify pairwise dissimilarity across all 4 options
+
+  // Pass 1: Pairwise dissimilarity & length-parity gate across all 4 options
+  const wordCounts = allFour.map((o) => o.split(/\s+/).filter(Boolean).length);
+  const minW = Math.min(...wordCounts);
+  const maxW = Math.max(...wordCounts);
+  if (maxW > Math.max(5, minW * 3.1)) return null;
+
+  const isNumericKind =
+    cand.optionKind === 'numeric_calculation' || cand.optionKind === 'quantity_value';
+
   for (let i = 0; i < allFour.length; i++) {
     for (let j = i + 1; j < allFour.length; j++) {
       const a = allFour[i].toLowerCase();
       const b = allFour[j].toLowerCase();
-      if (a === b || a.includes(b) || b.includes(a)) return null;
-      const sim = tokenSimilarity(contentTokens(a), contentTokens(b));
-      if (sim.jaccard >= 0.6 || sim.containment >= 0.82) return null;
+      if (a === b) return null;
+      if (!isNumericKind) {
+        if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return null;
+        const sim = tokenSimilarity(contentTokens(a), contentTokens(b));
+        if (sim.jaccard >= 0.58 || sim.containment >= 0.8) return null;
+      }
     }
   }
 
-  const cleanEvidence = cleanAcademicProse(cand.evidenceText, 220);
+  // Pass 2: Independent Mathematical Re-Solve Verification
+  if (cand.mathVerification) {
+    const mv = cand.mathVerification;
+    const recomputed = evaluateMathFormula(mv.rhsExpr, mv.bindings);
+    if (recomputed === null || !Number.isFinite(recomputed)) return null;
+
+    const parsedAnswer = parseNumericAndUnit(normalizedCorrect);
+    if (!parsedAnswer) return null;
+    if (Math.abs(parsedAnswer.num - recomputed) > 1e-2) return null;
+    if (mv.unitLabel && parsedAnswer.unit.toLowerCase() !== mv.unitLabel.toLowerCase()) {
+      return null;
+    }
+
+    // Confirm all input variable values are explicitly stated inside the question stem
+    for (const [sym, val] of Object.entries(mv.bindings)) {
+      if (!cleanQ.includes(`${sym} = ${val}`) && !cleanQ.includes(`(${sym}) = ${val}`)) {
+        return null;
+      }
+    }
+
+    // Confirm every distractor parses cleanly and NONE equal the true solution
+    for (const dist of cleanDistractors.slice(0, 3)) {
+      const parsedDist = parseNumericAndUnit(dist);
+      if (!parsedDist) return null;
+      if (Math.abs(parsedDist.num - recomputed) <= 1e-4) return null;
+    }
+  }
+
+  // Pass 3: Independent Table / Data Verification
+  if (cand.tableVerification) {
+    const tv = cand.tableVerification;
+    const matchingTable = profile.tables.find((t) => t.title === tv.tableTitle);
+    if (!matchingTable) return null;
+
+    if (tv.mode === 'lookup') {
+      const rowMatch = matchingTable.rows.filter(
+        (r) => r[0]?.toLowerCase() === (tv.targetRowLabel || '').toLowerCase()
+      );
+      if (rowMatch.length !== 1) return null;
+      const actualCell = ucFirst(normalizeOptionSurface(rowMatch[0][tv.columnIndex] || ''));
+      if (actualCell.toLowerCase() !== normalizedCorrect.toLowerCase()) return null;
+    } else {
+      const numericRows: Array<{ label: string; val: number }> = [];
+      for (const r of matchingTable.rows) {
+        const parsed = parseNumericAndUnit(r[tv.columnIndex] || '');
+        if (parsed) numericRows.push({ label: ucFirst(normalizeOptionSurface(r[0] || '')), val: parsed.num });
+      }
+      if (numericRows.length < 4) return null;
+      const sorted = [...numericRows].sort((a, b) => (tv.mode === 'max' ? b.val - a.val : a.val - b.val));
+      if (sorted[0].val === sorted[1].val) return null; // tie = ambiguous
+      if (sorted[0].label.toLowerCase() !== normalizedCorrect.toLowerCase()) return null;
+    }
+  }
+
+  // Pass 4: Independent Classification Mutual-Exclusivity Verification
+  if (cand.classificationMeta) {
+    const meta = cand.classificationMeta;
+    const catLower = meta.category.toLowerCase();
+    const categoryMembers = new Set(
+      profile.classifications
+        .filter((c) => c.category.toLowerCase() === catLower)
+        .flatMap((c) => c.members.map((m) => m.toLowerCase()))
+    );
+    if (categoryMembers.size === 0) return null;
+
+    if (meta.isExcept) {
+      // Correct answer MUST NOT be a member; all 3 distractors MUST be verified members
+      if (categoryMembers.has(normalizedCorrect.toLowerCase())) return null;
+      for (const dist of cleanDistractors.slice(0, 3)) {
+        if (!categoryMembers.has(dist.toLowerCase())) return null;
+      }
+    } else {
+      // Correct answer MUST be a member; NO distractor may be a member
+      if (!categoryMembers.has(normalizedCorrect.toLowerCase())) return null;
+      for (const dist of cleanDistractors.slice(0, 3)) {
+        if (categoryMembers.has(dist.toLowerCase())) return null;
+      }
+    }
+  }
+
+  const cleanEvidence = cleanAcademicProse(cand.evidenceText, 240);
   if (cleanEvidence.length < 18) return null;
 
-  const cleanWhy = cleanAcademicProse(cand.whyExplanation, 230) || cleanEvidence;
+  const cleanWhy = cleanAcademicProse(cand.whyExplanation, 260) || cleanEvidence;
 
   return {
     ...cand,
@@ -420,7 +1064,6 @@ function synthesizePrincipleQuestionFromUnit(
   const clean = cleanAcademicProse(stripBoilerplatePrefix(unitText), 175);
   if (clean.length < 34 || /[=→⇌]/.test(clean)) return null;
 
-  // Match clear Subject + Academic Verb + Object structure -> form conceptual/function MCQ without raw cloze blanks
   const subjVerbMatch = clean.match(
     /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,3})\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores)\s+(.{16,135})$/i
   );
@@ -434,13 +1077,7 @@ function synthesizePrincipleQuestionFromUnit(
       !/^(?:it|this|that|they|these|those|which|there)$/i.test(subj)
     ) {
       const answer = ucFirst(`${verb} ${lcFirstPreserveAcronyms(predicate)}`);
-      const distractors = pickDistractorsFromPools(
-        answer,
-        [allDescriptions],
-        3,
-        subj,
-        clean
-      );
+      const distractors = pickDistractorsFromPools(answer, [allDescriptions], 3, subj, clean);
       if (distractors.length === 3) {
         return {
           idKey: `synth-sv:${fingerprint.slice(0, 32)}`,
@@ -449,7 +1086,7 @@ function synthesizePrincipleQuestionFromUnit(
           optionKind: 'function_clause',
           topicTag,
           pageNumber,
-          question: `Within ${subjectArea}, which statement accurately describes what ${subj} accomplishes?`,
+          question: `Within ${topicTag}, which statement accurately describes what ${subj} accomplishes?`,
           correctAnswer: answer,
           distractors,
           evidenceText: clean,
@@ -462,7 +1099,6 @@ function synthesizePrincipleQuestionFromUnit(
     }
   }
 
-  // Fallback term-concept match -> targeted identification without clumsy literal quotes when possible
   const nouns = clean.match(/\b[A-Za-z][a-zA-Z-]{5,28}\b/g) || [];
   let candidateTerm: string | null = null;
   for (const ent of allEntityNames) {
@@ -517,14 +1153,17 @@ function synthesizePrincipleQuestionFromUnit(
   return null;
 }
 
-function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizCandidate[] {
+function buildCandidatesFromProfile(
+  profile: DocumentIntelligenceProfile,
+  hierarchy: KnowledgeHierarchy
+): QuizCandidate[] {
   const candidates: QuizCandidate[] = [];
   const subjectPeers = getSubjectPeerTerms(profile.subjectArea);
 
   const frequentDocNouns = Array.from(profile.globalTermFreq.entries())
     .filter(([w]) => w.length >= 5 && /^[a-z][a-z-]+$/.test(w))
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 45)
+    .slice(0, 50)
     .map(([w]) => ucFirst(w));
 
   const allEntityNames = Array.from(
@@ -536,7 +1175,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
       ...profile.keyPhrases,
       ...frequentDocNouns,
     ])
-  ).filter((t) => t.length >= 3 && t.length <= 50);
+  ).filter((t) => t.length >= 3 && t.length <= 52);
 
   const allDescriptions = Array.from(
     new Set([
@@ -676,7 +1315,6 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
         salience: sf.salience * 1.24,
       });
 
-      // Advanced Scenario / Disruption Question (Counterfactual Reasoning)
       const impairedTarget = cleanAcademicProse(
         cleanRole.replace(
           /^(?:produces?|synthesizes?|catalyzes?|converts?|breaks?\s+down|regulates?|transports?|pumps?|generates?|captures?|absorbs?|phosphorylates?|oxidizes?|reduces?)\s+/i,
@@ -704,7 +1342,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
             correctAnswer: scenarioAnswer,
             distractors: scenarioDistractors,
             evidenceText: sf.statement,
-            whyExplanation: `Because ${sf.entity} normally ${lcFirstPreserveAcronyms(cleanRole)}, inhibiting it directly disrupts this process.`,
+            whyExplanation: `Because ${sf.entity} normally ${lcFirstPreserveAcronyms(cleanRole)}, inhibiting it directly disrupts this function.`,
             factTokens: contentTokens(`${sf.entity} disruption ${sf.statement}`),
             salience: sf.salience * 1.28,
           });
@@ -746,7 +1384,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
   });
 
   // =========================================================================
-  // 3. FORMULAS, EQUATIONS, VARIABLE INTERPRETATION & PROPORTIONALITY ANALYSIS
+  // 3. FORMULAS, DETERMINISTIC CALCULATIONS, VARIABLES & PROPORTIONALITY
   // =========================================================================
   const allFormulaStrings = profile.formulas.map((f) => f.expressionOrStructure);
   const allVariableMeanings = profile.formulas.flatMap((f) =>
@@ -756,6 +1394,11 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
   for (const formula of profile.formulas) {
     const topicTag = cleanTopicLabel(formula.sectionHeading, profile.subjectArea);
 
+    // 3A. Quantitative calculation with independent verification
+    const calcCand = buildFormulaCalculationCandidate(formula, topicTag);
+    if (calcCand) candidates.push(calcCand);
+
+    // 3B. Formula expression / reaction equation matching
     const formulaDistractors = generateEquationDistractors(
       formula.expressionOrStructure,
       allFormulaStrings
@@ -781,6 +1424,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
       });
     }
 
+    // 3C. Variable interpretation
     for (const v of formula.variables) {
       const cleanMeaning = ucFirst(cleanAcademicProse(v.meaning, 130));
       const varDistractors = pickDistractorsFromPools(
@@ -808,14 +1452,14 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
       }
     }
 
-    // Analytical Proportionality / Sensitivity Question for algebraic product formulas
+    // 3D. Analytical Proportionality (Direct, Quadratic, Inverse, Inverse-Square)
     if (!formula.isChemicalReaction) {
-      const sqMatch = formula.expressionOrStructure.match(
-        /^([A-Za-zΔ_]+)\s*=\s*(?:0\.5\s*)?([A-Za-z])([A-Za-z])²$/
-      );
-      const linMatch = formula.expressionOrStructure.match(
-        /^([A-Za-zΔ_]+)\s*=\s*([A-Za-z])([A-Za-z])$/
-      );
+      const expr = normalizeFormulaCharacters(formula.expressionOrStructure).replace(/\s+/g, '');
+      const sqMatch = expr.match(/^([A-Za-zΔ_]+)=(?:0\.5\*?)?([A-Za-z])\*?([A-Za-z])\^2$/);
+      const linMatch = expr.match(/^([A-Za-zΔ_]+)=([A-Za-z])\*?([A-Za-z])$/);
+      const invSqMatch = expr.match(/^([A-Za-zΔ_]+)=([A-Za-z0-9.]+)\/([A-Za-z])\^2$/);
+      const invMatch = expr.match(/^([A-Za-zΔ_]+)=([A-Za-z0-9.]+)\/([A-Za-z])$/);
+
       if (sqMatch) {
         const [, lhs, linVar, sqVar] = sqMatch;
         const sqVarInfo = formula.variables.find((v) => v.symbol === sqVar);
@@ -827,17 +1471,63 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
           optionKind: 'proportionality_phrase',
           topicTag,
           pageNumber: formula.pageNumber,
-          question: `According to ${formula.name} (${formula.expressionOrStructure}), if ${sqLabel} doubles while ${linVar} remains constant, how does ${lhs} change?`,
+          question: `Based on ${formula.name} (${formula.expressionOrStructure}), if ${sqLabel} doubles while ${linVar} remains constant, how does ${lhs} change?`,
           correctAnswer: 'Increases by a factor of four (quadruples)',
           distractors: [
             'Increases proportionally by a factor of two (doubles)',
-            'Decreases by half',
-            'Remains unchanged',
+            'Decreases by a factor of two (halves)',
+            'Remains constant regardless of change',
           ],
           evidenceText: formula.sourceText,
           whyExplanation: `Because ${lhs} depends on ${sqVar}², doubling ${sqVar} scales ${lhs} by 2² = 4.`,
           factTokens: contentTokens(`${formula.name} proportionality squared ${sqVar}`),
-          salience: formula.salience * 1.32,
+          salience: formula.salience * 1.34,
+        });
+      } else if (invSqMatch) {
+        const [, lhs, numSym, denomVar] = invSqMatch;
+        const denomInfo = formula.variables.find((v) => v.symbol === denomVar);
+        const denomLabel = denomInfo ? `${denomInfo.meaning} (${denomVar})` : denomVar;
+        candidates.push({
+          idKey: `formula-prop-invsq:${formula.name}:${denomVar}`,
+          questionCategory: 'problem_solving',
+          cognitiveBand: 'analysis',
+          optionKind: 'proportionality_phrase',
+          topicTag,
+          pageNumber: formula.pageNumber,
+          question: `In ${formula.name} (${formula.expressionOrStructure}), if ${denomLabel} doubles while ${numSym} remains constant, how does ${lhs} change?`,
+          correctAnswer: 'Decreases to one-fourth of its initial value',
+          distractors: [
+            'Decreases to one-half of its initial value',
+            'Increases by a factor of four',
+            'Remains unchanged regardless of change',
+          ],
+          evidenceText: formula.sourceText,
+          whyExplanation: `Because ${lhs} varies inversely with ${denomVar}², doubling ${denomVar} divides ${lhs} by 2² = 4.`,
+          factTokens: contentTokens(`${formula.name} inverse square ${denomVar}`),
+          salience: formula.salience * 1.34,
+        });
+      } else if (invMatch) {
+        const [, lhs, numSym, denomVar] = invMatch;
+        const denomInfo = formula.variables.find((v) => v.symbol === denomVar);
+        const denomLabel = denomInfo ? `${denomInfo.meaning} (${denomVar})` : denomVar;
+        candidates.push({
+          idKey: `formula-prop-inv:${formula.name}:${denomVar}`,
+          questionCategory: 'problem_solving',
+          cognitiveBand: 'analysis',
+          optionKind: 'proportionality_phrase',
+          topicTag,
+          pageNumber: formula.pageNumber,
+          question: `Based on ${formula.name} (${formula.expressionOrStructure}), if ${denomLabel} doubles while ${numSym} stays constant, what happens to ${lhs}?`,
+          correctAnswer: 'Decreases to one-half of its initial value',
+          distractors: [
+            'Increases proportionally by a factor of two',
+            'Increases by a factor of four',
+            'Remains constant regardless of change',
+          ],
+          evidenceText: formula.sourceText,
+          whyExplanation: `Because ${lhs} is inversely proportional to ${denomVar} in ${formula.expressionOrStructure}, doubling ${denomVar} halves ${lhs}.`,
+          factTokens: contentTokens(`${formula.name} inverse linear ${denomVar}`),
+          salience: formula.salience * 1.31,
         });
       } else if (linMatch) {
         const [, lhs, varA, varB] = linMatch;
@@ -851,11 +1541,11 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
           topicTag,
           pageNumber: formula.pageNumber,
           question: `In ${formula.name} (${formula.expressionOrStructure}), if ${labelA} doubles while ${varB} stays constant, what happens to ${lhs}?`,
-          correctAnswer: 'Doubles proportionally',
+          correctAnswer: 'Increases proportionally by a factor of two (doubles)',
           distractors: [
-            'Quadruples exponentially',
-            'Decreases by half',
-            'Remains constant',
+            'Increases exponentially by a factor of four (quadruples)',
+            'Decreases to one-half of its initial value',
+            'Remains constant regardless of change',
           ],
           evidenceText: formula.sourceText,
           whyExplanation: `Since ${lhs} is directly proportional to ${varA} in ${formula.expressionOrStructure}, doubling ${varA} doubles ${lhs}.`,
@@ -932,7 +1622,6 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
           salience: 1.22,
         });
 
-        // Analytical pathway blockade / dependency question for later stages
         if (i + 1 >= 1) {
           const blockDistractors = pickDistractorsFromPools(
             nextStep,
@@ -957,8 +1646,10 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
               correctAnswer: nextStep,
               distractors: blockDistractors,
               evidenceText: `${proc.steps[i].rawText} -> ${proc.steps[i + 1].rawText}`,
-              whyExplanation: `Because step ${i + 2} (${lcFirstPreserveAcronyms(nextStep)}) depends directly on completion of the preceding step, blocking it halts this stage next.`,
-              factTokens: contentTokens(`blockade ${proc.heading} ${proc.steps[i].rawText} ${proc.steps[i + 1].rawText}`),
+              whyExplanation: `Because stage ${i + 2} (${lcFirstPreserveAcronyms(nextStep)}) depends directly on completion of the preceding stage, blocking it halts this step next.`,
+              factTokens: contentTokens(
+                `blockade ${proc.heading} ${proc.steps[i].rawText} ${proc.steps[i + 1].rawText}`
+              ),
               salience: 1.26,
             });
           }
@@ -1034,7 +1725,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
   }
 
   // =========================================================================
-  // 6. CAUSE <-> EFFECT & DIAGNOSTIC REASONING
+  // 6. CAUSE <-> EFFECT, DIAGNOSTIC REASONING & MULTI-STEP CAUSAL CHAINS
   // =========================================================================
   for (const ce of profile.causeEffects) {
     const cleanCause = cleanAcademicProse(ce.cause, 120);
@@ -1064,13 +1755,12 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
         correctAnswer: cleanEffect,
         distractors: ceDistractors,
         evidenceText: ce.relationshipText,
-        whyExplanation: `${ucFirst(cleanCause)} ${lcFirstPreserveAcronyms(cleanEffect)}.`,
+        whyExplanation: `${ucFirst(cleanCause)} leads directly to: ${lcFirstPreserveAcronyms(cleanEffect)}.`,
         factTokens: contentTokens(ce.relationshipText),
         salience: ce.salience * 1.22,
       });
     }
 
-    // Reverse diagnostic reasoning: observed effect -> underlying cause
     const ucCause = ucFirst(cleanCause);
     const ecDistractors = pickDistractorsFromPools(
       ucCause,
@@ -1090,181 +1780,354 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
         correctAnswer: ucCause,
         distractors: ecDistractors,
         evidenceText: ce.relationshipText,
-        whyExplanation: `${ucCause} is the driving cause that ${lcFirstPreserveAcronyms(cleanEffect)}.`,
+        whyExplanation: `${ucCause} is the driving cause that results in ${lcFirstPreserveAcronyms(cleanEffect)}.`,
         factTokens: contentTokens(ce.relationshipText),
         salience: ce.salience * 1.2,
       });
     }
   }
 
+  // Multi-step Causal Chains stitched across paragraphs/sections
+  for (const chain of hierarchy.causalChains) {
+    if (chain.stages.length < 3) continue;
+    const [stageA, stageB, stageC] = chain.stages.map((s) => ucFirst(cleanAcademicProse(s, 130)));
+    const topicTag = cleanTopicLabel(chain.sectionHeadings[0], profile.subjectArea);
+
+    const endDistractors = pickDistractorsFromPools(
+      stageC,
+      [
+        profile.causeEffects.map((other) => ucFirst(cleanAcademicProse(other.effect, 130))),
+        allDescriptions,
+        allStepActions,
+      ],
+      3,
+      stageA
+    );
+    if (endDistractors.length === 3) {
+      candidates.push({
+        idKey: `chain-end:${normalizedFingerprint(stageA).slice(0, 24)}:${normalizedFingerprint(stageC).slice(0, 24)}`,
+        questionCategory: 'cause_effect',
+        cognitiveBand: 'analysis',
+        optionKind: 'causal_clause',
+        topicTag,
+        pageNumber: null,
+        question: `In the multi-step pathway where ${lcFirstPreserveAcronyms(stageA)} triggers ${lcFirstPreserveAcronyms(stageB)}, which downstream outcome ultimately follows?`,
+        correctAnswer: stageC,
+        distractors: endDistractors,
+        evidenceText: chain.formattedChain,
+        whyExplanation: `The connected causal sequence runs ${stageA} -> ${stageB} -> ${stageC}.`,
+        factTokens: contentTokens(chain.formattedChain),
+        salience: 1.32,
+      });
+    }
+
+    const midDistractors = pickDistractorsFromPools(
+      stageB,
+      [allDescriptions, allStepActions, allCauses],
+      3,
+      stageA
+    );
+    if (midDistractors.length === 3) {
+      candidates.push({
+        idKey: `chain-mid:${normalizedFingerprint(stageB).slice(0, 32)}`,
+        questionCategory: 'analytical',
+        cognitiveBand: 'analysis',
+        optionKind: 'causal_clause',
+        topicTag,
+        pageNumber: null,
+        question: `Which intermediate mechanism links ${lcFirstPreserveAcronyms(stageA)} to ${lcFirstPreserveAcronyms(stageC)}?`,
+        correctAnswer: stageB,
+        distractors: midDistractors,
+        evidenceText: chain.formattedChain,
+        whyExplanation: `${stageB} serves as the intermediate link connecting ${lcFirstPreserveAcronyms(stageA)} to ${lcFirstPreserveAcronyms(stageC)}.`,
+        factTokens: contentTokens(chain.formattedChain),
+        salience: 1.28,
+      });
+    }
+  }
+
   // =========================================================================
-  // 7. CLASSIFICATIONS, SCENARIO ATTRIBUTE MATCHING & EXCEPTION ANALYSIS
+  // 7. CLASSIFICATIONS (FULL CATEGORY COVERAGE + EXCEPTIONS + ATTRIBUTES)
   // =========================================================================
   for (const cls of profile.classifications) {
     if (cls.members.length < 2) continue;
     const topicTag = cleanTopicLabel(cls.sectionHeading, profile.subjectArea);
-    const correctMember = cls.members[0];
-    const memberSet = new Set(cls.members.map((m) => m.toLowerCase()));
-    const nonMembers = allEntityNames.filter((e) => !memberSet.has(e.toLowerCase()));
 
-    const clsDistractors = pickDistractorsFromPools(
-      correctMember,
-      [nonMembers, subjectPeers],
-      3,
-      cls.category,
-      cls.statement
+    const allCategoryMembers = new Set(
+      profile.classifications
+        .filter((c) => c.category.toLowerCase() === cls.category.toLowerCase())
+        .flatMap((c) => c.members.map((m) => m.toLowerCase()))
     );
-    if (clsDistractors.length === 3) {
-      candidates.push({
-        idKey: `cls:${cls.category.toLowerCase()}:${correctMember.toLowerCase()}`,
-        questionCategory: 'classification',
-        cognitiveBand: 'knowledge',
-        optionKind: 'entity_term',
-        topicTag,
-        pageNumber: cls.pageNumber,
-        question: `Which of the following is classified under ${cls.category}?`,
-        correctAnswer: correctMember,
-        distractors: clsDistractors,
-        evidenceText: cls.statement,
-        whyExplanation: `${cls.category} includes ${cls.members.join(', ')}.`,
-        factTokens: contentTokens(cls.statement),
-        salience: cls.salience * 1.18,
-      });
-    }
+    const nonMembers = allEntityNames.filter((e) => !allCategoryMembers.has(e.toLowerCase()));
+    const peerNonMembers = subjectPeers.filter((e) => !allCategoryMembers.has(e.toLowerCase()));
 
-    // Applied feature-matching scenario within a classification's detailed types
-    for (const typeEntry of cls.types || []) {
-      const featureText = cleanAcademicProse(
-        typeEntry.characteristics?.[0] || typeEntry.explanation,
-        145
+    // Cover multiple members across the classification rather than only the first
+    for (const member of cls.members.slice(0, 3)) {
+      const clsDistractors = pickDistractorsFromPools(
+        member,
+        [nonMembers, peerNonMembers],
+        3,
+        cls.category,
+        cls.statement
       );
-      if (
-        featureText.length >= 20 &&
-        !/without a separate detailed explanation/i.test(featureText) &&
-        !featureText.toLowerCase().includes(typeEntry.name.toLowerCase())
-      ) {
-        const siblingPool = cls.members.filter(
-          (m) => m.toLowerCase() !== typeEntry.name.toLowerCase()
-        );
-        const typeDistractors = pickDistractorsFromPools(
-          typeEntry.name,
-          [siblingPool, nonMembers, subjectPeers],
-          3,
-          typeEntry.name
-        );
-        if (typeDistractors.length === 3) {
-          candidates.push({
-            idKey: `cls-match:${cls.category.toLowerCase()}:${typeEntry.name.toLowerCase()}`,
-            questionCategory: 'scenario',
-            cognitiveBand: 'application',
-            optionKind: 'entity_term',
-            topicTag,
-            pageNumber: typeEntry.pageNumber ?? cls.pageNumber,
-            question: `A case within ${cls.category} demonstrates this feature: "${lcFirstPreserveAcronyms(featureText)}." Which category does it match?`,
-            correctAnswer: typeEntry.name,
-            distractors: typeDistractors,
-            evidenceText: `${typeEntry.name}: ${featureText}`,
-            whyExplanation: `${typeEntry.name} is specifically characterized by ${lcFirstPreserveAcronyms(featureText)}.`,
-            factTokens: contentTokens(`${typeEntry.name} ${featureText}`),
-            salience: cls.salience * 1.24,
-            stemLeakGuard: typeEntry.name,
-          });
-        }
+      if (clsDistractors.length === 3) {
+        candidates.push({
+          idKey: `cls:${cls.category.toLowerCase()}:${member.toLowerCase()}`,
+          questionCategory: 'classification',
+          cognitiveBand: 'knowledge',
+          optionKind: 'entity_term',
+          topicTag,
+          pageNumber: cls.pageNumber,
+          question: `Which of the following is classified under ${cls.category}?`,
+          correctAnswer: member,
+          distractors: clsDistractors,
+          evidenceText: cls.statement,
+          whyExplanation: `${cls.category} encompasses ${cls.members.join(', ')}.`,
+          factTokens: contentTokens(`${cls.category} ${member} ${cls.statement}`),
+          salience: cls.salience * 1.18,
+          classificationMeta: {
+            category: cls.category,
+            isExcept: false,
+          },
+        });
       }
     }
 
-    // Critical Exclusion / Exception MCQ ("EXCEPT")
-    if (cls.members.length >= 3 && nonMembers.length > 0) {
-      const exceptionAnswer = nonMembers.find((cand) =>
-        isOptionCompatible(cand, cls.members[0], cls.members.slice(0, 3), cls.category, cls.statement.toLowerCase())
+    // "All EXCEPT / does NOT belong" question when category has >= 3 distinct members
+    if (cls.members.length >= 3) {
+      const memberPool = cls.members.slice(0, 3);
+      const nonMemberAnswer = [...nonMembers, ...peerNonMembers].find((cand) =>
+        isOptionCompatible(cand, memberPool[0], memberPool.slice(1), cls.category, cls.statement.toLowerCase())
       );
-      if (exceptionAnswer) {
+      if (nonMemberAnswer) {
         candidates.push({
-          idKey: `cls-exc:${cls.category.toLowerCase()}:${exceptionAnswer.toLowerCase()}`,
-          questionCategory: 'analytical',
+          idKey: `cls-except:${cls.category.toLowerCase()}:${nonMemberAnswer.toLowerCase()}`,
+          questionCategory: 'classification',
           cognitiveBand: 'analysis',
           optionKind: 'entity_term',
           topicTag,
           pageNumber: cls.pageNumber,
-          question: `Each of the following is a recognized member or type of ${cls.category} EXCEPT:`,
-          correctAnswer: exceptionAnswer,
-          distractors: cls.members.slice(0, 3),
+          question: `All of the following belong to ${cls.category} EXCEPT which one?`,
+          correctAnswer: ucFirst(normalizeOptionSurface(nonMemberAnswer)),
+          distractors: memberPool.map((m) => ucFirst(normalizeOptionSurface(m))),
           evidenceText: cls.statement,
-          whyExplanation: `${cls.members.slice(0, 3).join(', ')} belong to ${cls.category}, whereas ${exceptionAnswer} does not belong to this group.`,
-          factTokens: contentTokens(cls.statement),
-          salience: cls.salience * 1.22,
+          whyExplanation: `${memberPool.join(', ')} belong to ${cls.category}, whereas ${nonMemberAnswer} does not belong to this group.`,
+          factTokens: contentTokens(`${cls.category} except ${cls.members.join(' ')}`),
+          salience: cls.salience * 1.24,
+          classificationMeta: {
+            category: cls.category,
+            isExcept: true,
+          },
         });
+      }
+    }
+
+    const clsTypes = cls.types || [];
+    if (clsTypes.length >= 2) {
+      clsTypes.forEach((clsType, idx) => {
+        const attrSummary = [clsType.explanation, ...(clsType.characteristics || []).slice(0, 1)]
+          .filter(Boolean)
+          .join('; ')
+          .trim();
+        if (attrSummary.length < 15) return;
+        const otherTypeNames = clsTypes.filter((_, j) => j !== idx).map((t) => t.name);
+        const attrDistractors = pickDistractorsFromPools(
+          clsType.name,
+          [otherTypeNames, nonMembers, peerNonMembers],
+          3,
+          clsType.name,
+          attrSummary
+        );
+        if (attrDistractors.length === 3) {
+          candidates.push({
+            idKey: `cls-attr:${cls.category.toLowerCase()}:${clsType.name.toLowerCase()}`,
+            questionCategory: 'scenario',
+            cognitiveBand: 'analysis',
+            optionKind: 'entity_term',
+            topicTag,
+            pageNumber: cls.pageNumber,
+            question: `A student analyzes a sample within ${cls.category} characterized by: ${lcFirstPreserveAcronyms(cleanAcademicProse(attrSummary, 130))}. Which specific type is this?`,
+            correctAnswer: clsType.name,
+            distractors: attrDistractors,
+            evidenceText: `${clsType.name}: ${attrSummary}`,
+            whyExplanation: `Within ${cls.category}, ${clsType.name} matches this profile: ${cleanAcademicProse(attrSummary, 150)}.`,
+            factTokens: contentTokens(`${clsType.name} ${attrSummary}`),
+            salience: cls.salience * 1.24,
+            stemLeakGuard: clsType.name,
+          });
+        }
+      });
+    }
+  }
+
+  // =========================================================================
+  // 8. STRUCTURED TABLE INTERPRETATION & QUANTITATIVE COMPARISON
+  // =========================================================================
+  for (const tbl of profile.tables) {
+    if (tbl.headers.length < 2 || tbl.rows.length < 2) continue;
+    const topicTag = cleanTopicLabel(tbl.sectionHeading || tbl.title, profile.subjectArea);
+
+    for (let col = 1; col < tbl.headers.length; col++) {
+      const colHeader = cleanAcademicProse(tbl.headers[col], 50);
+      if (!colHeader) continue;
+
+      // 8A. Extreme quantitative comparison (Highest / Lowest) when >= 4 rows carry unique numeric values
+      const numericCells: Array<{ rowLabel: string; val: number; rawCell: string }> = [];
+      for (const r of tbl.rows) {
+        const label = ucFirst(normalizeOptionSurface(r[0] || ''));
+        const parsed = parseNumericAndUnit(r[col] || '');
+        if (label && parsed) {
+          numericCells.push({ rowLabel: label, val: parsed.num, rawCell: r[col] });
+        }
+      }
+
+      if (numericCells.length >= 4) {
+        const desc = [...numericCells].sort((a, b) => b.val - a.val);
+        if (desc[0].val > desc[1].val) {
+          const distractors = desc.slice(1, 4).map((d) => d.rowLabel);
+          if (new Set([desc[0].rowLabel, ...distractors]).size === 4) {
+            candidates.push({
+              idKey: `tbl-max:${tbl.title.toLowerCase()}:${colHeader.toLowerCase()}`,
+              questionCategory: 'analytical',
+              cognitiveBand: 'analysis',
+              optionKind: 'entity_term',
+              topicTag,
+              pageNumber: tbl.pageNumber,
+              question: `Based on the ${tbl.title} data, which entry records the highest ${colHeader}?`,
+              correctAnswer: desc[0].rowLabel,
+              distractors,
+              evidenceText: `${tbl.title}: ${desc.slice(0, 4).map((d) => `${d.rowLabel} (${d.rawCell})`).join(', ')}`,
+              whyExplanation: `${desc[0].rowLabel} has the highest ${colHeader} at ${desc[0].rawCell}, exceeding ${desc.slice(1, 4).map((d) => `${d.rowLabel} (${d.rawCell})`).join(', ')}.`,
+              factTokens: contentTokens(`${tbl.title} highest ${colHeader} ${desc[0].rowLabel}`),
+              salience: 1.32,
+              tableVerification: {
+                tableTitle: tbl.title,
+                mode: 'max',
+                columnIndex: col,
+                expectedValue: desc[0].rowLabel,
+              },
+            });
+          }
+        }
+      }
+
+      // 8B. Specific row-column cell lookup when >= 4 distinct values exist in that column
+      const colValues = tbl.rows
+        .map((r) => ucFirst(normalizeOptionSurface(r[col] || '')))
+        .filter((v) => v && v !== '—' && v !== '-');
+      const uniqueColValues = Array.from(new Set(colValues));
+      if (uniqueColValues.length >= 4) {
+        for (let rIdx = 0; rIdx < Math.min(tbl.rows.length, 3); rIdx++) {
+          const row = tbl.rows[rIdx];
+          const rowSubject = cleanAcademicProse(row[0] || '', 65);
+          const cellAnswer = ucFirst(normalizeOptionSurface(row[col] || ''));
+          if (!rowSubject || !cellAnswer || cellAnswer === '—' || cellAnswer === '-') continue;
+
+          const cellDistractors = pickDistractorsFromPools(
+            cellAnswer,
+            [uniqueColValues],
+            3,
+            rowSubject,
+            '',
+            true
+          );
+          if (cellDistractors.length === 3) {
+            candidates.push({
+              idKey: `tbl-cell:${tbl.title.toLowerCase()}:${rowSubject.toLowerCase()}:${col}`,
+              questionCategory: 'analytical',
+              cognitiveBand: 'comprehension',
+              optionKind: 'table_cell',
+              topicTag,
+              pageNumber: tbl.pageNumber,
+              question: `In the ${tbl.title} table, what is the ${colHeader} corresponding to ${rowSubject}?`,
+              correctAnswer: cellAnswer,
+              distractors: cellDistractors,
+              evidenceText: `In ${tbl.title}, ${rowSubject} has ${colHeader}: ${cellAnswer}.`,
+              whyExplanation: `${tbl.title} lists ${cellAnswer} as the ${colHeader} for ${rowSubject}; the other options correspond to different rows in the table.`,
+              factTokens: contentTokens(`${tbl.title} ${rowSubject} ${colHeader} ${cellAnswer}`),
+              salience: 1.24,
+              stemLeakGuard: cellAnswer.length >= 5 ? cellAnswer : undefined,
+              tableVerification: {
+                tableTitle: tbl.title,
+                mode: 'lookup',
+                targetRowLabel: rowSubject,
+                columnIndex: col,
+                expectedValue: cellAnswer,
+              },
+            });
+          }
+        }
       }
     }
   }
 
   // =========================================================================
-  // 8. CHARACTERISTICS & APPLIED EXAMPLES
+  // 9. CHARACTERISTICS, EXAMPLES & CROSS-SECTION BRIDGES
   // =========================================================================
   for (const ch of profile.characteristics) {
-    const cleanStmt = ucFirst(cleanAcademicProse(ch.statement, 145));
-    if (cleanStmt.length < 22) continue;
-    const topicTag = cleanTopicLabel(ch.sectionHeading || ch.topic, profile.subjectArea);
-    const charDistractors = pickDistractorsFromPools(
-      cleanStmt,
+    const cleanCh = ucFirst(cleanAcademicProse(ch.statement, 145));
+    if (cleanCh.length < 20) continue;
+    const topicTag = cleanTopicLabel(ch.sectionHeading, profile.subjectArea);
+
+    const chDistractors = pickDistractorsFromPools(
+      cleanCh,
       [allDescriptions, allStepActions],
       3,
       ch.topic
     );
-    if (charDistractors.length === 3) {
+    if (chDistractors.length === 3) {
       candidates.push({
-        idKey: `char:${normalizedFingerprint(cleanStmt).slice(0, 36)}`,
+        idKey: `char:${normalizedFingerprint(cleanCh).slice(0, 40)}`,
         questionCategory: 'conceptual',
         cognitiveBand: 'comprehension',
-        optionKind: 'definition_clause',
+        optionKind: 'function_clause',
         topicTag,
         pageNumber: ch.pageNumber,
-        question: `Which statement accurately characterizes a defining property of ${ch.topic}?`,
-        correctAnswer: cleanStmt,
-        distractors: charDistractors,
-        evidenceText: ch.sourceText,
-        whyExplanation: `${ch.topic} is characterized by the fact that ${lcFirstPreserveAcronyms(cleanStmt)}.`,
-        factTokens: contentTokens(ch.sourceText),
-        salience: ch.salience * 1.1,
+        question: `Which characteristic accurately applies to ${ch.topic}?`,
+        correctAnswer: cleanCh,
+        distractors: chDistractors,
+        evidenceText: ch.statement,
+        whyExplanation: `Key property of ${ch.topic}: ${cleanCh}.`,
+        factTokens: contentTokens(ch.statement),
+        salience: ch.salience * 1.08,
       });
     }
   }
 
+  const allExampleItems = profile.examples.map((e) => ucFirst(cleanAcademicProse(e.example, 130)));
   for (const ex of profile.examples) {
-    const cleanEx = ucFirst(cleanAcademicProse(ex.example, 145));
-    if (cleanEx.length < 22) continue;
-    const topicTag = cleanTopicLabel(ex.sectionHeading || ex.title, profile.subjectArea);
+    const cleanEx = ucFirst(cleanAcademicProse(ex.example, 130));
+    if (cleanEx.length < 18) continue;
+    const topicTag = cleanTopicLabel(ex.sectionHeading, profile.subjectArea);
     const exDistractors = pickDistractorsFromPools(
       cleanEx,
-      [allDescriptions, allStepActions],
+      [allExampleItems, allDescriptions],
       3,
       ex.title
     );
     if (exDistractors.length === 3) {
       candidates.push({
-        idKey: `example:${normalizedFingerprint(cleanEx).slice(0, 36)}`,
+        idKey: `ex:${normalizedFingerprint(cleanEx).slice(0, 36)}`,
         questionCategory: 'application',
         cognitiveBand: 'application',
         optionKind: 'example_clause',
         topicTag,
         pageNumber: ex.pageNumber,
-        question: `Which scenario or instance best exemplifies the application of ${ex.title}?`,
+        question: `Which concrete scenario best exemplifies ${ex.title}?`,
         correctAnswer: cleanEx,
         distractors: exDistractors,
-        evidenceText: cleanEx,
-        whyExplanation: `${cleanEx} directly illustrates ${ex.title}.`,
-        factTokens: contentTokens(`${ex.title} ${cleanEx}`),
+        evidenceText: ex.example,
+        whyExplanation: `${cleanEx} illustrates ${ex.title} in practice.`,
+        factTokens: contentTokens(ex.example),
         salience: ex.salience * 1.12,
       });
     }
   }
 
-  // =========================================================================
-  // 9. CROSS-SECTION CONCEPT SYNTHESIS RELATIONSHIPS
-  // =========================================================================
   for (const rel of profile.sectionRelationships) {
-    if (rel.sharedConcepts.length === 0) continue;
-    const sharedConcept = ucFirst(rel.sharedConcepts[0]);
+    if (!rel.sharedConcepts || rel.sharedConcepts.length === 0) continue;
+    const sharedConcept = ucFirst(cleanAcademicProse(rel.sharedConcepts[0], 55));
+    if (sharedConcept.length < 4) continue;
     const topicTag = cleanTopicLabel(rel.fromSection, profile.subjectArea);
     const distractorConcepts = pickDistractorsFromPools(
       sharedConcept,
@@ -1275,7 +2138,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
     );
     if (distractorConcepts.length === 3) {
       candidates.push({
-        idKey: `rel:${normalizedFingerprint(rel.fromSection).slice(0, 20)}:${normalizedFingerprint(rel.toSection).slice(0, 20)}`,
+        idKey: `rel:${rel.fromSection.toLowerCase()}:${rel.toSection.toLowerCase()}`,
         questionCategory: 'analytical',
         cognitiveBand: 'analysis',
         optionKind: 'entity_term',
@@ -1288,6 +2151,7 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
         whyExplanation: `Both ${rel.fromSection} and ${rel.toSection} rely on ${rel.sharedConcepts.slice(0, 3).join(', ')}.`,
         factTokens: contentTokens(`${rel.fromSection} ${rel.toSection} ${rel.sharedConcepts.join(' ')}`),
         salience: 1.15,
+        stemLeakGuard: sharedConcept,
       });
     }
   }
@@ -1300,12 +2164,11 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
   );
 
   const rankedUnits = [...profile.units].sort((a, b) => b.score - a.score);
-  for (const unit of rankedUnits) {
+  for (const unit of rankedUnits.slice(0, 120)) {
     const cleanSent = cleanAcademicProse(stripBoilerplatePrefix(unit.formattedText), 175);
     if (cleanSent.length < 28) continue;
     const topicTag = cleanTopicLabel(unit.sectionHeading, profile.subjectArea);
 
-    // 10A: Quantitative fact
     if (unit.quantitiesUnits.length > 0 && !/[=→⇌]/.test(cleanSent)) {
       const targetQty = unit.quantitiesUnits[0];
       if (cleanSent.includes(targetQty)) {
@@ -1331,7 +2194,6 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
       }
     }
 
-    // 10B: Structured principle synthesis (only emitted cleanly when valid)
     const synth = synthesizePrincipleQuestionFromUnit(
       unit.formattedText,
       profile.subjectArea,
@@ -1349,13 +2211,17 @@ function buildCandidatesFromProfile(profile: DocumentIntelligenceProfile): QuizC
     }
   }
 
-  // Final Validation Gate: filter out any weak/ambiguous/leaked/malformed candidate before blueprint selection
-  const validated: QuizCandidate[] = [];
+  // Multi-pass Independent Answer-Solving & Verification Gate
+  const seenIds = new Set<string>();
+  const verified: QuizCandidate[] = [];
   for (const cand of candidates) {
-    const refined = validateAndRefineCandidate(cand);
-    if (refined) validated.push(refined);
+    if (seenIds.has(cand.idKey)) continue;
+    const checked = independentlyVerifyCandidate(cand, profile);
+    if (!checked) continue;
+    seenIds.add(cand.idKey);
+    verified.push(checked);
   }
-  return validated;
+  return verified;
 }
 
 function getCognitiveBandWeights(
@@ -1426,7 +2292,7 @@ function selectCandidatesBlueprint(
     ordered = [...dedupedById].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
   }
 
-  // Round-robin distribute across topics (stronger enforcement in Exam Mode, also applied in Practice to avoid topic clustering)
+  // Round-robin distribute across topics & pages to cover the entire document evenly
   const bucketKeyFor = (c: QuizCandidate) =>
     assessmentMode === 'exam' && c.pageNumber !== null
       ? `${c.topicTag}::${c.pageNumber}`
@@ -1486,7 +2352,6 @@ function selectCandidatesBlueprint(
     }
   }
 
-  // Second pass only allows non-identical question categories on distinct cognitive dimensions if still short
   if (selected.length < questionCount) {
     const selectedSet = new Set(selected);
     for (const cand of ordered) {
@@ -1547,9 +2412,33 @@ export function buildAssessmentBlueprint(questions: QuizQuestion[]): AssessmentB
   };
 }
 
+function buildRichAcademicExplanation(
+  cand: QuizCandidate,
+  subjectArea: string
+): string {
+  const coreWhy = cand.whyExplanation.replace(/[.]+$/, '');
+  let contrast = cand.contrastHint || '';
+  if (!contrast) {
+    if (cand.optionKind === 'entity_term') {
+      contrast = `Alternatives such as ${cand.distractors[0]} represent distinct concepts within ${subjectArea}.`;
+    } else if (cand.optionKind === 'step_clause') {
+      contrast = 'The remaining choices describe steps that occur at different points in the sequence.';
+    } else if (cand.optionKind === 'formula_expr' || cand.optionKind === 'proportionality_phrase') {
+      contrast = 'The alternative choices misrepresent the mathematical scaling, exponent, or operator relationship.';
+    } else if (cand.optionKind === 'causal_clause') {
+      contrast = 'The incorrect choices reflect unrelated or secondary effects rather than the primary mechanism.';
+    } else if (cand.optionKind === 'table_cell') {
+      contrast = 'The remaining values belong to different entries in the dataset.';
+    }
+  }
+  const combined = contrast ? `${coreWhy}. ${contrast}` : `${coreWhy}.`;
+  return stripSummarySourceAndPageRefs(`${combined} (${cand.topicTag})`);
+}
+
 /**
- * Generates grounded, peer-reviewed academic multiple-choice questions directly
- * from extracted document intelligence (deterministic, zero external AI dependencies).
+ * Generates grounded, independently verified academic multiple-choice questions
+ * from extracted document intelligence and reconstructed knowledge hierarchy
+ * (100% deterministic, zero external AI dependencies).
  */
 export function generateGroundedQuizQuestions(
   extractedText: string,
@@ -1569,8 +2458,9 @@ export function generateGroundedQuizQuestions(
     return [];
   }
 
+  const hierarchy = reconstructKnowledgeHierarchy(profile);
   const assessmentMode = options?.assessmentMode === 'exam' ? 'exam' : 'practice';
-  const candidates = buildCandidatesFromProfile(profile);
+  const candidates = buildCandidatesFromProfile(profile, hierarchy);
   const chosen = selectCandidatesBlueprint(
     candidates,
     questionCount,
@@ -1588,20 +2478,16 @@ export function generateGroundedQuizQuestions(
       opts[targetIdx] = tmp;
     }
 
-    const explanation = cand.whyExplanation
-      ? `${cand.whyExplanation} (${cand.topicTag})`
-      : cleanAcademicProse(cand.evidenceText, 190);
-
     return {
       id: `q-${qNum}`,
       number: qNum,
       type: 'objective',
-      question: cand.question,
-      options: opts,
+      question: stripSummarySourceAndPageRefs(cand.question),
+      options: opts.map((o) => stripSummarySourceAndPageRefs(o)),
       correctOptionIndex: targetIdx,
-      expectedAnswer: opts[targetIdx],
+      expectedAnswer: stripSummarySourceAndPageRefs(opts[targetIdx]),
       maxMarks: 1,
-      explanation: stripSummarySourceAndPageRefs(explanation),
+      explanation: buildRichAcademicExplanation(cand, profile.subjectArea),
       topicTag: cand.topicTag,
       cognitiveBand: cand.cognitiveBand,
       questionCategory: cand.questionCategory,

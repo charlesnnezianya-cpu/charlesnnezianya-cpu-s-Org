@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { buildAssessmentBlueprint, generateGroundedQuizQuestions } from './quizEngine.ts';
+import {
+  buildAssessmentBlueprint,
+  evaluateMathFormula,
+  generateGroundedQuizQuestions,
+} from './quizEngine.ts';
 
 function runQuizEngineTests() {
   console.log('[QuizEngine Test Suite] Starting intelligent deterministic quiz & exam verification...');
@@ -125,7 +129,7 @@ Kinetic Energy: KE = 0.5mv^2, where m is particle mass in kg and v is velocity i
   );
   assert.ok(
     advancedQuestions.some((q) =>
-      /(equation|comparison|immediately after|direct consequence|factor of four|doubles|non-functional|blocked|EXCEPT|most directly responsible)/i.test(
+      /(equation|comparison|immediately after|direct consequence|factor of four|doubles|non-functional|blocked|EXCEPT|most directly responsible|calculate|value)/i.test(
         q.question
       )
     ),
@@ -155,6 +159,92 @@ Kinetic Energy: KE = 0.5mv^2, where m is particle mass in kg and v is velocity i
   );
   assert.deepEqual(generateGroundedQuizQuestions('   ', 10, 'easy'), []);
   console.log('Test 5 [Empty / Ungrounded Input Refusal]: PASS');
+
+  // 6. Deterministic recursive-descent mathematical evaluator
+  assert.equal(evaluateMathFormula('0.5mv^2', { m: 4, v: 3 }), 18);
+  assert.equal(evaluateMathFormula('F / A', { F: 100, A: 5 }), 20);
+  assert.equal(evaluateMathFormula('sqrt(a^2 + b^2)', { a: 3, b: 4 }), 5);
+  assert.equal(evaluateMathFormula('2*(x + 3) - y', { x: 4, y: 2 }), 12);
+  assert.equal(evaluateMathFormula('F / 0', { F: 10 }), null, 'Division by zero must cleanly fail');
+  console.log('Test 6 [Zero-Eval Deterministic Math Expression Evaluator]: PASS');
+
+  // 7. Formula Calculation + Proportionality + Table Interpretation + Causal Chain + Full Classification
+  const stemPhysicsAndDataDoc = `## Classical Mechanics & Pressure
+Force is defined as any interaction capable of changing the motion of an object when unopposed.
+Kinetic Energy: KE = 0.5mv^2, where m is mass in kg and v is velocity in m/s.
+Hydrostatic Pressure: P = F / A, where F is normal force in N and A is cross-sectional area in m^2.
+Ohms Law: V = I * R, where I is electric current in A and R is electrical resistance in ohm.
+
+## Material Density Comparison
+| Material | Density (kg/m3) | Melting Point (C) | State |
+| --- | --- | --- | --- |
+| Osmium | 22590 | 3033 | Solid |
+| Gold | 19320 | 1064 | Solid |
+| Iron | 7874 | 1538 | Solid |
+| Aluminum | 2700 | 660 | Solid |
+
+## Thermodynamic & Wave Phenomena
+Types of heat transfer include conduction, convection, radiation, and latent phase advection.
+Increasing thermal vibration causes rapid molecular collisions across the lattice.
+Rapid molecular collisions lead to higher kinetic energy transfer along adjacent layers.
+Higher kinetic energy transfer results in elevated surface temperature downstream.`;
+
+  const physicsQuestions = generateGroundedQuizQuestions(stemPhysicsAndDataDoc, 18, 'mixed', {
+    assessmentMode: 'exam',
+    title: 'Applied Physics & Materials',
+  });
+  assert.ok(physicsQuestions.length >= 10, `Expected >= 10 questions, got ${physicsQuestions.length}`);
+
+  const calcQ = physicsQuestions.find((q) => /calculate\s+(?:the\s+value\s+of\s+)?KE\b/i.test(q.question));
+  assert.ok(calcQ, 'Should synthesize a deterministic numeric calculation question for KE = 0.5mv^2');
+  const mMatch = calcQ.question.match(/\(m\)\s*=\s*(\d+(?:\.\d+)?)|\bm\s*=\s*(\d+(?:\.\d+)?)/);
+  const vMatch = calcQ.question.match(/\(v\)\s*=\s*(\d+(?:\.\d+)?)|\bv\s*=\s*(\d+(?:\.\d+)?)/);
+  const mVal = Number(mMatch?.[1] || mMatch?.[2]);
+  const vVal = Number(vMatch?.[1] || vMatch?.[2]);
+  assert.ok(mMatch && vMatch && Number.isFinite(mVal) && Number.isFinite(vVal), 'Calculation stem must display exact m and v inputs');
+  const expectedKE = 0.5 * mVal * Math.pow(vVal, 2);
+  const ansNum = parseFloat(calcQ.expectedAnswer || '');
+  assert.ok(
+    Math.abs(ansNum - expectedKE) < 1e-4,
+    `Calculation answer (${ansNum}) must match independently recomputed ${expectedKE}`
+  );
+  assert.ok(
+    /\bJ\b/.test(calcQ.expectedAnswer || ''),
+    `Kinetic energy calculation answer should include J unit, got "${calcQ.expectedAnswer}"`
+  );
+  assert.ok(
+    calcQ.options?.every((opt, i) => i === calcQ.correctOptionIndex || Math.abs(parseFloat(opt) - expectedKE) > 1e-3),
+    'All distractors in numeric calculation must differ numerically from the true solution'
+  );
+  assert.ok(
+    calcQ.explanation?.includes('='),
+    'Calculation explanation must include explicit worked equation substitution'
+  );
+  console.log('Test 7 [Independent Numeric Formula Solving, Units & Distractor Verification]: PASS');
+
+  const hasTableQ = physicsQuestions.some((q) =>
+    /highest\s+Density|Material Density Comparison/i.test(q.question)
+  );
+  assert.ok(hasTableQ, 'Should synthesize verified table interpretation / ranking questions');
+
+  const hasExceptOrMember = physicsQuestions.some((q) =>
+    /classified under\s+heat transfer|belong to\s+heat transfer\s+EXCEPT/i.test(q.question)
+  );
+  assert.ok(hasExceptOrMember, 'Should test classification categories / EXCEPT exclusion cleanly');
+
+  const hasChainOrCausal = physicsQuestions.some((q) =>
+    /(multi-step pathway|intermediate mechanism|direct consequence|most directly responsible)/i.test(q.question)
+  );
+  assert.ok(hasChainOrCausal, 'Should generate multi-step causal or diagnostic reasoning questions');
+
+  const invPropQ = physicsQuestions.find((q) =>
+    /Hydrostatic Pressure/i.test(q.question) && /decreases to one-half/i.test(q.expectedAnswer || '')
+  );
+  assert.ok(
+    invPropQ || physicsQuestions.some((q) => /proportional|quadruples|factor of/i.test(`${q.question} ${q.expectedAnswer}`)),
+    'Should include proportionality / scaling analysis on algebraic equations'
+  );
+  console.log('Test 8 [Table Interpretation, Multi-Step Causal Chains, Classification EXCEPT & Proportionality]: PASS');
 
   console.log('[QuizEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
