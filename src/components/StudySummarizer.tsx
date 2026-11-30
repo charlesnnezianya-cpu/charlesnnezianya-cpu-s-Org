@@ -8,7 +8,6 @@ import {
   FileText,
   Image as ImageIcon,
   Layers,
-  ListFilter,
   Loader2,
   RefreshCw,
   Sparkles,
@@ -42,7 +41,6 @@ import type {
   StudyMaterialRecord,
   SummaryLevel,
 } from '../types/brainstine';
-import { SectionSelectorModal } from './SectionSelectorModal';
 import { compressImageFile } from './SnapPhotoControl';
 import { SummaryDisplay } from './SummaryDisplay';
 
@@ -65,6 +63,28 @@ const STYLE_LABELS: Record<SummaryLevel, string> = {
   detailed: 'Detailed',
   comprehensive: 'Comprehensive',
 };
+
+const STYLE_OPTIONS: ReadonlyArray<{
+  id: SummaryLevel;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'short',
+    label: 'Simple',
+    description: 'Easy-to-understand explanations using straightforward language',
+  },
+  {
+    id: 'detailed',
+    label: 'Detailed',
+    description: 'Thorough explanations of concepts, definitions, examples, and relationships',
+  },
+  {
+    id: 'comprehensive',
+    label: 'Comprehensive',
+    description: 'In-depth summary covering all significant details across the document',
+  },
+];
 
 function inferUploadMimeType(fileName: string, rawType?: string | null): string {
   const cleaned = (rawType || '').split(';')[0].trim().toLowerCase();
@@ -173,8 +193,6 @@ export function StudySummarizer({
   const [savedMaterialId, setSavedMaterialId] = useState<string | null>(null);
 
   const [extractedSections, setExtractedSections] = useState<ExtractedDocumentSection[]>([]);
-  const [selectedSectionIds, setSelectedSectionIds] = useState<string[]>([]);
-  const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
   const [showRawTextDrawer, setShowRawTextDrawer] = useState(false);
 
   const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>('detailed');
@@ -233,7 +251,6 @@ export function StudySummarizer({
     setEditableTitle(cleanTitle);
     setSavedMaterialId(initialMaterial.id);
     setExtractedSections(fallbackSecs);
-    setSelectedSectionIds(fallbackSecs.map((s) => s.id));
     setShowRawTextDrawer(false);
     setUploadState('uploaded');
     setSummary(null);
@@ -262,7 +279,6 @@ export function StudySummarizer({
         if (seq !== documentSessionSeqRef.current) return;
         if (Array.isArray(parsed.sections) && parsed.sections.length > 0) {
           setExtractedSections(parsed.sections);
-          setSelectedSectionIds(parsed.sections.map((s) => s.id));
           setExtraction((prev) =>
             prev
               ? {
@@ -305,8 +321,6 @@ export function StudySummarizer({
     setUploadState('idle');
     setExtraction(null);
     setExtractedSections([]);
-    setSelectedSectionIds([]);
-    setIsSectionModalOpen(false);
     setShowRawTextDrawer(false);
     setEditableExtractedText('');
     setEditableTitle('');
@@ -329,8 +343,6 @@ export function StudySummarizer({
     setNoticeMsg(null);
     setExtraction(null);
     setExtractedSections([]);
-    setSelectedSectionIds([]);
-    setIsSectionModalOpen(false);
     setShowRawTextDrawer(false);
     setEditableExtractedText('');
     setEditableTitle('');
@@ -502,8 +514,6 @@ export function StudySummarizer({
     setNoticeMsg(null);
     setExtraction(null);
     setExtractedSections([]);
-    setSelectedSectionIds([]);
-    setIsSectionModalOpen(false);
     setShowRawTextDrawer(false);
     setSummary(null);
     setSummarySaved(false);
@@ -682,7 +692,6 @@ export function StudySummarizer({
       setUploadState('uploaded');
       setExtraction({ ...result, sections: resolvedSections });
       setExtractedSections(resolvedSections);
-      setSelectedSectionIds(resolvedSections.map((s) => s.id));
       setEditableExtractedText(result.extractedText);
       setEditableTitle(cleanTitle);
       setShowRawTextDrawer(false);
@@ -737,7 +746,6 @@ export function StudySummarizer({
       setUploadState('error');
       setExtraction(null);
       setExtractedSections([]);
-      setSelectedSectionIds([]);
       setErrorMsg(
         formatClientApiError(
           err,
@@ -753,20 +761,6 @@ export function StudySummarizer({
     }
   };
 
-  const handleToggleSection = (sectionId: string) => {
-    setSelectedSectionIds((prev) =>
-      prev.includes(sectionId) ? prev.filter((id) => id !== sectionId) : [...prev, sectionId]
-    );
-  };
-
-  const handleSelectAllSections = () => {
-    setSelectedSectionIds(activeSections.map((s) => s.id));
-  };
-
-  const handleClearSectionSelection = () => {
-    setSelectedSectionIds([]);
-  };
-
   const handleGenerateSummary = async () => {
     if (generatingRef.current) return;
     setErrorMsg(null);
@@ -775,13 +769,6 @@ export function StudySummarizer({
     const sourceText = editableExtractedText.trim();
     if (sourceText.length < 20) {
       setErrorMsg('Extracted content is too short or unreadable. Please provide at least 20 characters.');
-      return;
-    }
-
-    const selectedSet = new Set(selectedSectionIds);
-    const chosenSections = activeSections.filter((s) => selectedSet.has(s.id));
-    if (activeSections.length > 0 && chosenSections.length === 0) {
-      setErrorMsg('Please select at least one document section to summarize.');
       return;
     }
 
@@ -797,9 +784,6 @@ export function StudySummarizer({
         editableTitle.trim() || extraction?.title || 'Document Summary'
       );
 
-      const hasEditedRawText =
-        extraction && editableExtractedText.trim() !== extraction.extractedText.trim();
-
       const res = await fetch(resolveApiUrl('/api/summaries/extractive'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -811,12 +795,6 @@ export function StudySummarizer({
           subjectArea: extraction?.detectedSubject || undefined,
           materialType: extraction?.materialType || 'text',
           summaryLevel,
-          ...(!hasEditedRawText && chosenSections.length > 0 && chosenSections.length < activeSections.length
-            ? {
-                selectedSectionIndices: chosenSections.map((s) => s.index),
-                selectedSectionTexts: chosenSections.map((s) => s.text),
-              }
-            : {}),
         }),
       });
 
@@ -843,7 +821,6 @@ export function StudySummarizer({
         };
       }
 
-      setIsSectionModalOpen(false);
       setSummary(generated);
       scrollToSummary();
 
@@ -934,9 +911,6 @@ export function StudySummarizer({
   };
 
   const selectedFileCheck = selectedFile ? validateFile(selectedFile) : null;
-  const selectedSectionCount = activeSections.filter((s) =>
-    selectedSectionIds.includes(s.id)
-  ).length;
 
   return (
     <div className="space-y-6">
@@ -1228,9 +1202,9 @@ export function StudySummarizer({
         )}
       </section>
 
-      {/* Step 2: Compact Extraction Summary + "Select summary parts" Modal Trigger */}
+      {/* Step 2: Extraction Overview, Summary Style Selection & Direct Generation */}
       {extraction && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
+        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -1245,10 +1219,6 @@ export function StudySummarizer({
                     </span>
                   </>
                 )}
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {activeSections.length} {activeSections.length === 1 ? 'section' : 'sections'}
-                </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
                   {extraction.wordCount.toLocaleString()} words
@@ -1275,46 +1245,9 @@ export function StudySummarizer({
                   className="w-full max-w-xl rounded-lg border border-transparent bg-transparent px-0 py-0.5 font-display text-lg font-bold text-slate-900 transition-colors hover:border-slate-200 focus:border-blue-600 focus:bg-slate-50 focus:px-2.5 focus:outline-none dark:text-white dark:hover:border-slate-700 dark:focus:bg-slate-900"
                 />
               </div>
-
-              <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                Ready: {selectedSectionCount} of {activeSections.length}{' '}
-                {activeSections.length === 1 ? 'part' : 'parts'} selected · Style:{' '}
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  {STYLE_LABELS[summaryLevel]}
-                </span>
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 select-none">
-              <button
-                type="button"
-                onClick={handleGenerateSummary}
-                disabled={generating}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-500 disabled:opacity-50 whitespace-nowrap shrink-0 sm:w-auto"
-              >
-                {generating ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Generating Summary...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span>Generate Summary</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsSectionModalOpen(true)}
-                disabled={generating}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <ListFilter className="h-4 w-4" aria-hidden="true" />
-                <span>Select summary parts</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => setShowRawTextDrawer((prev) => !prev)}
@@ -1338,6 +1271,86 @@ export function StudySummarizer({
             </div>
           </div>
 
+          {/* Summary Style Options: Simple, Detailed, Comprehensive */}
+          <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase dark:text-slate-300">
+                Summary Style
+              </p>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Selected: <span className="font-semibold text-slate-800 dark:text-slate-200">{STYLE_LABELS[summaryLevel]}</span>
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Summary style"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            >
+              {STYLE_OPTIONS.map((opt) => {
+                const active = summaryLevel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setSummaryLevel(opt.id)}
+                    className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-display text-sm font-semibold ${
+                          active
+                            ? 'text-[#1D4ED8] dark:text-cyan-300'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                      <span
+                        className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
+                          active
+                            ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Action Row */}
+          <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-end border-t border-slate-100 dark:border-slate-800/60">
+            <button
+              type="button"
+              onClick={handleGenerateSummary}
+              disabled={generating}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-500 disabled:opacity-50 whitespace-nowrap sm:w-auto"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Generating {STYLE_LABELS[summaryLevel]} Summary...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <span>Generate Summary</span>
+                </>
+              )}
+            </button>
+          </div>
+
           {/* Optional Collapsed Raw Text Drawer */}
           {showRawTextDrawer && (
             <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
@@ -1359,43 +1372,14 @@ export function StudySummarizer({
         </section>
       )}
 
-      {/* Section & Style Modal / Mobile Bottom Sheet */}
-      {extraction && (
-        <SectionSelectorModal
-          isOpen={isSectionModalOpen}
-          documentTitle={editableTitle || stripSourceFilenameFromTitle(extraction.title)}
-          detectedSubject={extraction.detectedSubject}
-          sections={activeSections}
-          selectedSectionIds={selectedSectionIds}
-          summaryLevel={summaryLevel}
-          generating={generating}
-          onToggleSection={handleToggleSection}
-          onSelectAll={handleSelectAllSections}
-          onClearSelection={handleClearSectionSelection}
-          onChangeSummaryLevel={setSummaryLevel}
-          onGenerate={handleGenerateSummary}
-          onClose={() => setIsSectionModalOpen(false)}
-        />
-      )}
-
       {/* Step 3: Generated Structured Academic Summary (Auto-Scroll Target) */}
       {summary && (
         <div ref={summaryContainerRef} className="scroll-mt-6 space-y-3">
           {extraction && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                Showing {selectedSectionCount} of {activeSections.length}{' '}
-                {activeSections.length === 1 ? 'section' : 'sections'} ·{' '}
-                {STYLE_LABELS[summary.summaryLevel]} style
+                Format: <span className="font-semibold text-slate-700 dark:text-slate-200">{STYLE_LABELS[summary.summaryLevel]} Summary</span> · {summary.wordCount.toLocaleString()} words
               </p>
-              <button
-                type="button"
-                onClick={() => setIsSectionModalOpen(true)}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Select summary parts</span>
-              </button>
             </div>
           )}
 
