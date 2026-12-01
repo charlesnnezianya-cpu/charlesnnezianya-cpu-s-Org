@@ -790,7 +790,7 @@ export function AiChatWorkspace({
                       type="button"
                       onClick={(e) => requestDeleteSession(e, session)}
                       aria-label={`Delete ${session.title}`}
-                      className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md p-1 text-slate-400 opacity-75 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 sm:min-h-0 sm:min-w-0 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md p-1 text-slate-400 opacity-75 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 sm:min-h-0 sm:min-w-0 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -867,7 +867,7 @@ export function AiChatWorkspace({
                       type="button"
                       onClick={() => setContextPickerOpen(false)}
                       aria-label="Close document picker"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-600"
+                      className="inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1321,7 +1321,7 @@ export function AiChatWorkspace({
                 type="button"
                 onClick={() => setError(null)}
                 aria-label="Dismiss error"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-md hover:bg-rose-100 dark:hover:bg-rose-900/40"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

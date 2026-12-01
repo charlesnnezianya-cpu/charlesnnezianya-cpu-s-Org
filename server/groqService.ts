@@ -169,7 +169,7 @@ export async function callGroqChatCompletionSequence(
   options: GroqCallOptions = {}
 ): Promise<{ text: string; provider: string }> {
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
-  const timeoutMs = options.timeoutMs ?? 55000;
+  const timeoutMs = options.timeoutMs ?? 16000;
 
   const sequence: Array<{ id: 'groq-key1' | 'groq-key2' | 'groq-key3'; name: string; nextName: string }> = [
     { id: 'groq-key1', name: 'Groq Key 1', nextName: 'Groq Key 2' },
@@ -313,7 +313,7 @@ export async function callGroqChatStreamSequence(
   options: GroqCallOptions = {}
 ): Promise<{ provider: string }> {
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
-  const timeoutMs = options.timeoutMs ?? 65000;
+  const timeoutMs = options.timeoutMs ?? 16000;
 
   const sequence: Array<{ id: 'groq-key1' | 'groq-key2' | 'groq-key3'; name: string; nextName: string }> = [
     { id: 'groq-key1', name: 'Groq Key 1', nextName: 'Groq Key 2' },

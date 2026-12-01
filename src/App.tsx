@@ -69,7 +69,27 @@ function hasOAuthCallbackParams(): boolean {
     return (
       hash.includes('access_token=') ||
       hash.includes('refresh_token=') ||
-      search.has('code')
+      search.has('code') ||
+      search.has('token_hash') ||
+      search.has('type') ||
+      hash.includes('token_hash=') ||
+      hash.includes('type=')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hasEmailLinkCallbackParams(): boolean {
+  try {
+    const hash = window.location.hash || '';
+    const search = new URLSearchParams(window.location.search);
+    return (
+      search.has('token_hash') ||
+      search.has('type') ||
+      hash.includes('token_hash=') ||
+      hash.includes('type=recovery') ||
+      hash.includes('type=magiclink')
     );
   } catch {
     return false;
@@ -137,7 +157,8 @@ function BrainstineRoot() {
 
   useEffect(() => {
     if (oauthError && !user) {
-      setAuthMode('signin');
+      const isRecoveryError = oauthError.toLowerCase().includes('recovery') || oauthError.toLowerCase().includes('link');
+      setAuthMode(isRecoveryError ? 'forgot' : 'signin');
       setAuthModalOpen(true);
     }
   }, [oauthError, user]);
@@ -186,9 +207,11 @@ function BrainstineRoot() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 dark:bg-[#080F1E]">
         <BrandLogo size="md" />
         <p className="mt-4 text-xs font-medium text-slate-500 select-none dark:text-slate-400">
-          {hasOAuthCallbackParams()
-            ? 'Completing Google Sign-In...'
-            : 'Restoring your study workspace...'}
+          {hasEmailLinkCallbackParams()
+            ? 'Verifying your email link...'
+            : hasOAuthCallbackParams()
+              ? 'Completing Google Sign-In...'
+              : 'Restoring your study workspace...'}
         </p>
       </div>
     );

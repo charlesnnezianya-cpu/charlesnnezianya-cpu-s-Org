@@ -817,7 +817,7 @@ export function AiTutorWorkspace({
           <button
             type="button"
             onClick={handleNewSession}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E3D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="inline-flex min-h-10 sm:min-h-8 items-center gap-1 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
             <span>New</span>
@@ -875,7 +875,7 @@ export function AiTutorWorkspace({
                       type="button"
                       onClick={(e) => requestDeleteSession(e, session)}
                       aria-label={`Delete ${session.title}`}
-                      className="rounded-md p-1 text-slate-400 opacity-70 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md p-1 text-slate-400 opacity-75 transition-opacity hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 sm:min-h-0 sm:min-w-0 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -945,9 +945,10 @@ export function AiTutorWorkspace({
                       <button
                         type="button"
                         onClick={() => setContextPickerOpen(false)}
-                        className="rounded p-0.5 text-slate-400 hover:text-slate-600"
+                        aria-label="Close material picker"
+                        className="inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                     <div className="mt-2 max-h-60 space-y-2 overflow-y-auto">
@@ -1058,7 +1059,7 @@ export function AiTutorWorkspace({
         </header>
 
         {!geminiConfigured && (
-          <div className="mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="mx-3.5 sm:mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div>
               <p className="font-semibold">Personal AI Tutor Temporarily Unavailable</p>
@@ -1256,7 +1257,7 @@ export function AiTutorWorkspace({
 
               {sending && streamingContent ? (
                 <div className="flex flex-col items-start">
-                  <div className="w-full max-w-[90%] rounded-2xl border border-blue-200/80 bg-slate-50/90 px-4 py-3.5 text-slate-900 sm:max-w-[85%] dark:border-cyan-900/50 dark:bg-slate-900/60 dark:text-slate-100">
+                  <div className="w-full max-w-full rounded-2xl border border-blue-200/80 bg-slate-50/90 px-3.5 py-3 text-slate-900 sm:max-w-[85%] sm:px-4 sm:py-3.5 dark:border-cyan-900/50 dark:bg-slate-900/60 dark:text-slate-100">
                     <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-700 select-none dark:text-cyan-400">
                       <span className="inline-flex items-center gap-1.5">
                         <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />

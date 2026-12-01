@@ -996,6 +996,107 @@ Hybrid cloud integrates on-premises private clusters with burst capacity in publ
     console.log('Test 26 [Distant Category Repair & Completeness]: PASS');
   }
 
+  // 27. Deep Recursive Academic Hierarchy Preservation (# Title -> ## Topic -> ### Subtopic -> #### Nested + 1./1.1/1.1.1)
+  {
+    const deepHierarchyMarkdown = `# Molecular Neurobiology Study Guide
+## Synaptic Transmission Mechanics
+Chemical synapses convert presynaptic electrical impulses into neurotransmitter release across the synaptic cleft.
+### Presynaptic Release Cascade
+Depolarization opens voltage-gated calcium channels inside the axon terminal.
+#### Vesicle Docking Machinery
+SNARE proteins mediate synaptic vesicle fusion with the active zone membrane upon calcium influx.
+#### Neurotransmitter Clearance
+Reuptake transporters rapidly recycle neurotransmitters from the cleft to terminate signaling.
+### Postsynaptic Receptor Integration
+Ligand-gated ion channels generate excitatory or inhibitory postsynaptic potentials across dendrites.
+
+## Long-Term Synaptic Plasticity
+Persistent changes in synaptic strength form the cellular basis of associative memory storage.
+### Long-Term Potentiation
+High-frequency stimulation activates NMDA receptors and increases postsynaptic AMPA receptor density.
+**NMDA Coincidence Detection**
+NMDA channels require both glutamate binding and postsynaptic depolarization to expel magnesium block.`;
+
+    const deepProfile = analyzeDocumentIntelligence(deepHierarchyMarkdown, {
+      title: 'Molecular Neurobiology',
+      subjectArea: 'Biology',
+    });
+    const deepHierarchy = reconstructKnowledgeHierarchy(deepProfile);
+    assert.ok(
+      (deepHierarchy.maxDepth ?? 1) >= 3,
+      `Expected hierarchy maxDepth >= 3, got ${deepHierarchy.maxDepth}`
+    );
+    assert.equal(
+      deepHierarchy.topics.length,
+      2,
+      `Expected 2 main Depth-1 topics after rebasing single # Title banner (got ${deepHierarchy.topics.map((t) => t.heading).join(', ')})`
+    );
+    assert.equal(deepHierarchy.topics[0].heading, 'Synaptic Transmission Mechanics');
+    assert.equal(deepHierarchy.topics[1].heading, 'Long-Term Synaptic Plasticity');
+
+    const deepSummary = generateExtractiveSummary(
+      'Molecular Neurobiology',
+      'Biology',
+      deepHierarchyMarkdown,
+      'comprehensive'
+    );
+    const parentHeadings = deepSummary.mainConcepts.map((c) => c.heading);
+    assert.ok(
+      parentHeadings.includes('Synaptic Transmission Mechanics') &&
+        parentHeadings.includes('Long-Term Synaptic Plasticity'),
+      `Expected both Depth-1 topics in mainConcepts, got ${parentHeadings.join(', ')}`
+    );
+    assert.ok(
+      !parentHeadings.includes('Presynaptic Release Cascade') &&
+        !parentHeadings.includes('Vesicle Docking Machinery') &&
+        !parentHeadings.includes('Postsynaptic Receptor Integration') &&
+        !parentHeadings.includes('Long-Term Potentiation'),
+      `Subtopics and nested subtopics must remain grouped under parent topics instead of becoming top-level topics: ${parentHeadings.join(', ')}`
+    );
+    const synapticConcept = deepSummary.mainConcepts.find(
+      (c) => c.heading === 'Synaptic Transmission Mechanics'
+    );
+    const preSub = synapticConcept?.subsections?.find(
+      (s) => s.heading === 'Presynaptic Release Cascade'
+    );
+    assert.ok(preSub, 'Expected Presynaptic Release Cascade nested under Synaptic Transmission Mechanics');
+    assert.ok(
+      preSub?.nestedSubsections?.some((n) => n.heading === 'Vesicle Docking Machinery'),
+      'Expected Depth-3 Vesicle Docking Machinery nested inside Presynaptic Release Cascade'
+    );
+    assert.ok(
+      deepSummary.markdown.includes('##### Vesicle Docking Machinery'),
+      'Rendered Markdown should preserve fifth-level nested subtopic headings cleanly'
+    );
+
+    const numericOutlineDoc = `1. Classical Macroeconomics
+Fiscal and monetary levers shape short-run output fluctuations around long-run potential GDP.
+1.1 Monetary Transmission
+Central banks adjust policy interest rates to influence commercial credit expansion and aggregate investment.
+1.1.1 Open Market Operations
+Central bank trading desks purchase treasury securities to inject reserve liquidity into commercial banks.
+2. International Trade Policy
+Comparative advantage enables trading nations to raise mutual consumption possibilities through specialization.`;
+
+    const numSummary = generateExtractiveSummary(
+      'Macroeconomics Outline',
+      'Economics',
+      numericOutlineDoc,
+      'comprehensive'
+    );
+    const numParents = numSummary.mainConcepts.map((c) => c.heading);
+    assert.ok(
+      numParents.includes('Classical Macroeconomics') &&
+        numParents.includes('International Trade Policy'),
+      `Numeric outline must preserve Depth-1 parent headers, got ${numParents.join(', ')}`
+    );
+    assert.ok(
+      !numParents.includes('Monetary Transmission') && !numParents.includes('Open Market Operations'),
+      `Numeric 1.1 and 1.1.1 must never become orphaned top-level topics: ${numParents.join(', ')}`
+    );
+    console.log('Test 27 [Deep 3-Level Hierarchy & Anti-Flattening]: PASS');
+  }
+
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 

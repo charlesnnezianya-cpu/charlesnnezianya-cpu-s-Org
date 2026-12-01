@@ -322,6 +322,56 @@ async function runTutorRagTests() {
     assert(rawSse.includes('event: done'), 'Stream must emit event: done');
     assert(!rawSse.includes('[[TUTOR_META:'), 'Stream chunks/done reply must strip internal TUTOR_META marker');
     console.log('Test 7 [HTTP /api/ai/tutor & /api/ai/tutor/stream E2E]: PASS (400 validation, lazy Gemini, SSE sources+chunk+done)');
+
+    // Test 8: Quick-action adaptive reteach with attachedDocumentId resolved from studyMaterials
+    const t8 = await buildTutorRagContext({
+      message: 'Make this easier to understand',
+      quickAction: 'Make it easier',
+      currentTopic: 'Bioenergetics',
+      currentStep: 2,
+      tutorMode: 'beginner',
+      history: [
+        { role: 'user', content: 'Teach me photosynthesis' },
+        { role: 'assistant', content: 'ATP synthase builds ATP inside chloroplasts.' },
+      ],
+      studyMaterials: [
+        {
+          id: 'mat-bio-tutor-1',
+          userId: 'student-1',
+          title: bioDoc.title,
+          extractedText: bioNotes,
+        },
+      ],
+      attachedDocumentId: 'mat-bio-tutor-1',
+      userId: 'student-1',
+      hasImage: false,
+    });
+    assert.strictEqual(t8.pedagogicalAction, 'simplify_reteach');
+    assert.strictEqual(t8.knowledgeSource, 'hybrid', 'Quick action must stay grounded in attachedDocumentId (hybrid study materials)');
+    assert(t8.sources.length >= 1, 'Expected passages retrieved from attachedDocumentId on simplify_reteach');
+    console.log('Test 8 [Quick-Action AttachedDocumentId Continuity]: PASS');
+
+    // Test 9: Unrelated organic chemistry question must NOT pull biology chunks even with attachedDocumentId
+    const t9 = await buildTutorRagContext({
+      message: 'Compare SN1 and SN2 nucleophilic substitution reactions in organic chemistry.',
+      currentStep: 1,
+      tutorMode: 'standard',
+      history: [],
+      studyMaterials: [
+        {
+          id: 'mat-bio-tutor-1',
+          userId: 'student-1',
+          title: bioDoc.title,
+          extractedText: bioNotes,
+        },
+      ],
+      attachedDocumentId: 'mat-bio-tutor-1',
+      userId: 'student-1',
+      hasImage: false,
+    });
+    assert.strictEqual(t9.sources.length, 0, 'Unrelated organic chemistry query must NOT inject biology chunks even when attachedDocumentId is present');
+    assert.strictEqual(t9.knowledgeSource, 'general_knowledge');
+    console.log('Test 9 [AttachedDocumentId Unrelated Domain Isolation]: PASS');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     globalThis.fetch = originalFetch;
@@ -332,7 +382,7 @@ async function runTutorRagTests() {
     }
   }
 
-  console.log('\n[TutorRAG Test Suite] All 7 test groups passed successfully!');
+  console.log('\n[TutorRAG Test Suite] All 9 test groups passed successfully!');
 }
 
 runTutorRagTests().catch((err) => {

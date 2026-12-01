@@ -441,7 +441,7 @@ export async function buildChatRagContext(params: {
     }
   }
 
-  // 3. Register explicitly attached documentContext
+  // 3. Register explicitly attached documentContext or resolve attachedDocumentId in loaded materials
   let attachedDocId: string | undefined;
 
   if (hasAttachedDocument && params.documentContext) {
@@ -461,7 +461,14 @@ export async function buildChatRagContext(params: {
       type: params.documentContext.type || 'Attached Study Material',
       extractedText: params.documentContext.content,
     });
+  } else if (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) {
+    const candidateId = params.attachedDocumentId.trim();
+    if (docsMap.has(candidateId)) {
+      attachedDocId = candidateId;
+    }
   }
+
+  const effectiveHasAttachedDoc = hasAttachedDocument || Boolean(attachedDocId);
 
   const allDocs = Array.from(docsMap.values());
   const docDigest = crypto
@@ -487,7 +494,7 @@ export async function buildChatRagContext(params: {
   const analysis = analyzeQuestionIntentAndTopic({
     message: params.message,
     history: params.history,
-    hasAttachedDocument,
+    hasAttachedDocument: effectiveHasAttachedDoc,
     hasImage: params.hasImage,
     explanationStyle: params.explanationStyle,
   });
@@ -566,6 +573,91 @@ export async function buildChatRagContext(params: {
       candidatePoolSize,
       { expandedTerms }
     ).filter((r) => isPassageRelevant(r, analysis.topicKeywords));
+  }
+
+  // Stem-tolerant fallback strictly scoped to an explicitly attached document when
+  // paraphrased student phrasing misses strict BM25 gating yet overlaps document concepts.
+  // Uses whole-word morphological stemming + cross-discipline noise filtering so unrelated
+  // domains (e.g., "organic reactions" vs Biology notes) never trigger false substring matches.
+  if (
+    candidates.length === 0 &&
+    attachedDocId &&
+    analysis.topicKeywords.length > 0 &&
+    !analysis.needsClarification
+  ) {
+    const GENERIC_CROSS_DISCIPLINE_TERMS = new Set([
+      'organic', 'inorganic', 'reaction', 'reactions', 'reactant', 'reactants',
+      'system', 'systems', 'process', 'processes', 'method', 'methods',
+      'theory', 'theories', 'model', 'models', 'structure', 'structures',
+      'function', 'functions', 'analysis', 'principle', 'principles',
+      'chemistry', 'biology', 'physics', 'history', 'economics', 'mathematics',
+      'study', 'studies', 'factor', 'factors', 'effect', 'effects',
+      'change', 'changes', 'energy', 'matter', 'component', 'components',
+      'mechanism', 'mechanisms', 'pathway', 'pathways', 'stage', 'stages',
+      'phase', 'phases', 'molecule', 'molecules', 'acid', 'acids', 'base', 'bases',
+      'rate', 'rates', 'level', 'levels', 'state', 'states', 'form', 'forms',
+    ]);
+
+    const stemToken = (raw: string): string => {
+      const clean = raw.toLowerCase().replace(/[^a-z0-9-]/g, '');
+      if (clean.length <= 4) return clean;
+      const stripped = clean.replace(
+        /(?:izations?|ations?|izing|izes|ized|ingly|ments?|ness|ities|ity|ives?|ies|ing|ied|ed|ers?|es|s)$/,
+        ''
+      );
+      return stripped.length >= 4 ? stripped : clean;
+    };
+
+    const specificTerms = analysis.topicKeywords
+      .map((kw) => kw.toLowerCase())
+      .filter((kw) => kw.length >= 3 && !GENERIC_CROSS_DISCIPLINE_TERMS.has(kw));
+
+    if (specificTerms.length > 0) {
+      const attachedChunks = allChunks.filter((c) => c.documentId === attachedDocId);
+      const minRequiredMatches = specificTerms.length <= 2 ? 1 : 2;
+      const stemScored = attachedChunks
+        .map((chunk) => {
+          const docWords = (
+            `${chunk.sectionHeading || ''} ${chunk.originalText}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
+          );
+          const docStemSet = new Set(docWords.map((w) => stemToken(w)));
+          const matchedTerms = specificTerms.filter((kw) => {
+            const qStem = stemToken(kw);
+            if (docStemSet.has(kw) || docStemSet.has(qStem)) return true;
+            if (qStem.length >= 6) {
+              for (const dStem of docStemSet) {
+                if (
+                  dStem.length >= 6 &&
+                  Math.abs(dStem.length - qStem.length) <= 3 &&
+                  (dStem.startsWith(qStem.slice(0, 6)) || qStem.startsWith(dStem.slice(0, 6)))
+                ) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          });
+          return {
+            chunk,
+            matchedCount: matchedTerms.length,
+            coverage: matchedTerms.length / specificTerms.length,
+            matchedKeywords: matchedTerms,
+          };
+        })
+        .filter(
+          (item) => item.matchedCount >= minRequiredMatches && item.coverage >= 0.34
+        )
+        .sort((a, b) => b.matchedCount - a.matchedCount || b.coverage - a.coverage)
+        .slice(0, 4);
+
+      if (stemScored.length > 0) {
+        candidates = stemScored.map((item, idx) => ({
+          chunk: item.chunk,
+          score: Number((2.2 + item.matchedCount * 0.4 - idx * 0.08).toFixed(2)),
+          matchedKeywords: item.matchedKeywords,
+        }));
+      }
+    }
   }
 
   // If a document is explicitly attached and the user asked an overview/summary question

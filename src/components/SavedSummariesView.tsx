@@ -347,7 +347,7 @@ export function SavedSummariesView({
                         type="button"
                         onClick={() => submitRename(item)}
                         disabled={savingRename}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] disabled:opacity-50 dark:bg-blue-600"
+                        className="inline-flex min-h-10 sm:min-h-8 items-center gap-1 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] disabled:opacity-50 dark:bg-blue-600"
                       >
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Save</span>
@@ -355,7 +355,7 @@ export function SavedSummariesView({
                       <button
                         type="button"
                         onClick={cancelRename}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                        className="min-h-10 sm:min-h-8 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         Cancel
                       </button>

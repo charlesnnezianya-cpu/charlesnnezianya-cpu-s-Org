@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -43,6 +44,7 @@ import type {
 } from '../types/brainstine';
 import { compressImageFile } from './SnapPhotoControl';
 import { SummaryDisplay } from './SummaryDisplay';
+import summarizerHeroImage from '../assets/images/summarizer_knowledge_hero_1796116830162.jpg';
 
 interface StudySummarizerProps {
   initialMaterial?: StudyMaterialRecord | null;
@@ -203,6 +205,7 @@ export function StudySummarizer({
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [heroImageError, setHeroImageError] = useState(false);
 
   const extractingRef = useRef(false);
   const generatingRef = useRef(false);
@@ -914,6 +917,29 @@ export function StudySummarizer({
 
   return (
     <div className="space-y-6">
+      {/* Summarizer Hero Banner */}
+      <figure className="w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-[#081124] shadow-sm dark:border-slate-800">
+        {!heroImageError ? (
+          <img
+            src={summarizerHeroImage}
+            alt="Open illuminated academic book with floating organized text fragments, highlighted key concepts, and structured summary cards"
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImageError(true)}
+            className="aspect-video max-h-60 w-full object-cover object-center sm:max-h-72 lg:max-h-80"
+          />
+        ) : (
+          <div className="flex aspect-video max-h-60 w-full flex-col items-center justify-center bg-gradient-to-br from-[#081124] via-[#132954] to-[#231942] p-6 text-white sm:max-h-72 lg:max-h-80">
+            <FileText className="h-9 w-9 text-cyan-300" aria-hidden="true" />
+            <p className="mt-2 font-display text-sm font-semibold text-white">
+              Document Summarizer
+            </p>
+          </div>
+        )}
+      </figure>
+
       {/* Step 1: Document Input Workspace */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center dark:border-slate-800">
@@ -935,7 +961,11 @@ export function StudySummarizer({
               type="button"
               role="tab"
               aria-selected={inputMode === 'file'}
-              onClick={() => setInputMode('file')}
+              onClick={() => {
+                setInputMode('file');
+                setErrorMsg(null);
+                setNoticeMsg(null);
+              }}
               className={`min-h-10 sm:min-h-9 flex-1 sm:flex-initial justify-center rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 inputMode === 'file'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -948,7 +978,11 @@ export function StudySummarizer({
               type="button"
               role="tab"
               aria-selected={inputMode === 'text'}
-              onClick={() => setInputMode('text')}
+              onClick={() => {
+                setInputMode('text');
+                setErrorMsg(null);
+                setNoticeMsg(null);
+              }}
               className={`min-h-10 sm:min-h-9 flex-1 sm:flex-initial justify-center rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 inputMode === 'text'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -982,12 +1016,23 @@ export function StudySummarizer({
           </div>
         )}
 
-        {noticeMsg && !errorMsg && (
-          <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>{noticeMsg}</span>
-          </div>
-        )}
+        {noticeMsg && !errorMsg && (() => {
+          const isWarning = noticeMsg.toLowerCase().includes('could not sync') || noticeMsg.toLowerCase().includes('issue') || noticeMsg.toLowerCase().includes('warning');
+          return (
+            <div className={`mt-5 flex items-start gap-2.5 rounded-xl border p-3.5 text-sm ${
+              isWarning
+                ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+            }`}>
+              {isWarning ? (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              )}
+              <span>{noticeMsg}</span>
+            </div>
+          );
+        })()}
 
         {inputMode === 'file' ? (
           <div className="mt-5 space-y-4">

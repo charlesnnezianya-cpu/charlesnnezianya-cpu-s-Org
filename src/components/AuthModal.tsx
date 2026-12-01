@@ -64,6 +64,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+  const [sentLinkType, setSentLinkType] = useState<'verification' | 'magiclink'>('verification');
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
   const [recoveryComplete, setRecoveryComplete] = useState(false);
 
@@ -167,6 +168,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
           displayName: displayName.trim(),
         });
         if (result.needsEmailVerification) {
+          setSentLinkType('verification');
           setVerificationSentTo(email.trim());
         } else {
           onClose();
@@ -193,6 +195,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
       setSubmitting(true);
       try {
         await signInWithPhoneMagicLink({ email: email.trim() });
+        setSentLinkType('magiclink');
         setVerificationSentTo(email.trim());
       } catch (err: unknown) {
         setErrorMsg(sanitizeUserErrorMessage(err, 'sign in'));
@@ -244,6 +247,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
           displayName,
         });
         if (result.needsEmailVerification) {
+          setSentLinkType('verification');
           setVerificationSentTo(email.trim());
         } else {
           onClose();
@@ -380,11 +384,18 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               <div>
                 <h3 className="font-semibold text-emerald-950 select-none dark:text-emerald-200">
-                  Verify your email address
+                  {sentLinkType === 'magiclink' ? 'Sign-in link sent' : 'Verify your email address'}
                 </h3>
                 <p className="mt-1 text-sm leading-relaxed text-emerald-800 dark:text-emerald-300">
-                  We sent a verification link to <span className="font-medium">{verificationSentTo}</span>.
-                  Open the link in your inbox to activate your account and sign in.
+                  {sentLinkType === 'magiclink' ? (
+                    <>
+                      We sent a secure sign-in magic link to <span className="font-medium">{verificationSentTo}</span>. Open the link in your inbox to sign in instantly.
+                    </>
+                  ) : (
+                    <>
+                      We sent a verification link to <span className="font-medium">{verificationSentTo}</span>. Open the link in your inbox to activate your account and sign in.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -594,7 +605,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
                         </button>
 
                         {showCountryDropdown && (
-                          <div className="absolute top-12 left-0 z-50 w-72 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-[#0D162B]">
+                          <div className="absolute top-12 left-0 z-50 w-[min(18rem,calc(100vw-3rem))] rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-[#0D162B]">
                             <div className="relative mb-2">
                               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                               <input

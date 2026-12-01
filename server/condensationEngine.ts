@@ -824,7 +824,11 @@ export function computeRenderedSummaryWordCount(
     ...summary.mainConcepts.flatMap((c) => [
       c.heading,
       ...c.sourcePoints,
-      ...(c.subsections?.flatMap((sub) => [sub.heading, ...sub.points]) ?? []),
+      ...(c.subsections?.flatMap((sub) => [
+        sub.heading,
+        ...sub.points,
+        ...(sub.nestedSubsections?.flatMap((nest) => [nest.heading, ...nest.points]) ?? []),
+      ]) ?? []),
       ...(c.examples ?? []),
     ]),
     ...summary.importantDefinitions.flatMap((d) => [d.term, d.definition]),
@@ -890,8 +894,10 @@ export interface CausalChain {
 
 export interface KnowledgeSubtopicNode {
   heading: string;
+  depth?: number;
   units: AnalyzedUnit[];
   isExplicit: boolean;
+  subtopics?: KnowledgeSubtopicNode[];
 }
 
 export interface KnowledgeTopicNode {
@@ -917,6 +923,7 @@ export interface KnowledgeHierarchy {
   causalChains: CausalChain[];
   allCategoryCount: number;
   allTopicHeadings: string[];
+  maxDepth?: number;
 }
 
 function stripLeadingCausalVerb(text: string): string {
@@ -1001,6 +1008,45 @@ function computeTopicCentroid(units: AnalyzedUnit[]): number[] {
   return norm > 0 ? sum.map((v) => v / norm) : [];
 }
 
+function deriveNestedDepth3Subtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[] {
+  const ordered = [...units].sort((a, b) => a.orderIndex - b.orderIndex);
+  const explicitDepth3Map = new Map<string, AnalyzedUnit[]>();
+  const directDepth2Units: AnalyzedUnit[] = [];
+
+  for (const u of ordered) {
+    if (u.subSubheading) {
+      const list = explicitDepth3Map.get(u.subSubheading) || [];
+      list.push(u);
+      explicitDepth3Map.set(u.subSubheading, list);
+    } else {
+      directDepth2Units.push(u);
+    }
+  }
+
+  if (explicitDepth3Map.size === 0) {
+    return [];
+  }
+
+  const nested: KnowledgeSubtopicNode[] = [];
+  if (directDepth2Units.length > 0) {
+    nested.push({
+      heading: '',
+      depth: 3,
+      units: directDepth2Units,
+      isExplicit: true,
+    });
+  }
+  for (const [heading, nestUnits] of explicitDepth3Map.entries()) {
+    nested.push({
+      heading,
+      depth: 3,
+      units: nestUnits,
+      isExplicit: true,
+    });
+  }
+  return nested;
+}
+
 function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[] {
   const ordered = [...units].sort((a, b) => a.orderIndex - b.orderIndex);
   const explicitSubMap = new Map<string, AnalyzedUnit[]>();
@@ -1021,15 +1067,19 @@ function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[]
     if (topUnits.length > 0) {
       subs.push({
         heading: '',
+        depth: 2,
         units: topUnits,
         isExplicit: true,
       });
     }
     for (const [heading, subUnits] of explicitSubMap.entries()) {
+      const depth3 = deriveNestedDepth3Subtopics(subUnits);
       subs.push({
         heading,
+        depth: 2,
         units: subUnits,
         isExplicit: true,
+        ...(depth3.length > 0 ? { subtopics: depth3 } : {}),
       });
     }
     return subs;
@@ -1068,6 +1118,7 @@ function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[]
         const heading = phrases[0] || `Part ${idx + 1}`;
         return {
           heading,
+          depth: 2,
           units: grp,
           isExplicit: false,
         };
@@ -1078,6 +1129,7 @@ function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[]
   return [
     {
       heading: '',
+      depth: 2,
       units: ordered,
       isExplicit: true,
     },
@@ -1085,8 +1137,9 @@ function deriveInternalSubtopics(units: AnalyzedUnit[]): KnowledgeSubtopicNode[]
 }
 
 /**
- * Reconstructs the document into a conceptual hierarchy before summary prose synthesis:
- * topics -> subtopics -> linked definitions, classifications, formulas, processes, tables,
+ * Reconstructs the document into a multi-level conceptual hierarchy before summary synthesis:
+ * main topics (Depth 1) -> subtopics (Depth 2) -> nested subtopics (Depth 3)
+ * with linked definitions, classifications, formulas, processes, tables,
  * causal links, examples, and semantically related distant cross-section elaborations.
  */
 export function reconstructKnowledgeHierarchy(
@@ -1105,21 +1158,49 @@ export function reconstructKnowledgeHierarchy(
 
   for (const sec of rawSections) {
     const heading = sec.heading.trim();
-    const isNumberedSub = /^(\d+\.\d+|[A-Z]\.\d+|\([a-z0-9]+\))\s+/i.test(heading);
-    const isSubheadingCandidate = currentParent && (
-      isNumberedSub ||
-      (currentParent.units.length < 3 && heading.toLowerCase().includes(currentParent.heading.toLowerCase().slice(0, 10))) ||
-      (tokenSimilarity(contentTokens(currentParent.heading), contentTokens(heading)).containment >= 0.55 && currentParent.units.length < 15)
+    const isNumberedSub = /^(\d+\.\d+(?:\.\d+)?|[A-Z]\.\d+|\([a-z0-9]+\))\s+/i.test(heading);
+    const parentTokens = currentParent ? contentTokens(currentParent.heading) : new Set<string>();
+    const headingTokens = contentTokens(heading);
+    const parentHeadingContainment =
+      parentTokens.size > 0 && headingTokens.size > 0
+        ? tokenSimilarity(parentTokens, headingTokens).containment
+        : 0;
+    const isSubheadingCandidate = Boolean(
+      currentParent &&
+        (isNumberedSub ||
+          (currentParent.units.length <= 2 &&
+            parentHeadingContainment >= 0.5 &&
+            headingTokens.size >= parentTokens.size))
     );
 
     if (isSubheadingCandidate && currentParent) {
-      currentParent.units.push(...sec.units);
-      currentParent.pageNumbers = Array.from(new Set([...currentParent.pageNumbers, ...sec.pageNumbers]));
+      const normalizedUnits = sec.units.map((u) => ({
+        ...u,
+        sectionHeading: currentParent!.heading,
+        subheading: u.subheading || heading,
+        subSubheading: u.subheading && u.subheading !== heading ? u.subheading : u.subSubheading,
+        headingPath: [
+          currentParent!.heading,
+          u.subheading && u.subheading !== heading ? heading : u.subheading || heading,
+          ...(u.subheading && u.subheading !== heading
+            ? [u.subheading]
+            : u.subSubheading
+              ? [u.subSubheading]
+              : []),
+        ].filter((h): h is string => Boolean(h)),
+      }));
+      currentParent.units.push(...normalizedUnits);
+      currentParent.pageNumbers = Array.from(
+        new Set([...currentParent.pageNumbers, ...sec.pageNumbers])
+      );
       currentParent.salience = Math.max(currentParent.salience, sec.salience);
+      const nestedChildren = deriveNestedDepth3Subtopics(normalizedUnits);
       currentParent.subtopics.push({
         heading,
-        units: sec.units,
+        depth: 2,
+        units: normalizedUnits,
         isExplicit: true,
+        ...(nestedChildren.length > 0 ? { subtopics: nestedChildren } : {}),
       });
     } else {
       if (currentParent) {
@@ -1158,12 +1239,37 @@ export function reconstructKnowledgeHierarchy(
     });
   }
 
-  console.log(`[HierarchyEngine] Reconstructed knowledge hierarchy: ${topics.length} main topics identified.`);
+  let maxDepth = topics.length > 0 ? 1 : 0;
+  for (const top of topics) {
+    for (const sub of top.subtopics) {
+      if (sub.heading) {
+        maxDepth = Math.max(maxDepth, 2);
+      }
+      if (sub.subtopics && sub.subtopics.some((nest) => Boolean(nest.heading))) {
+        maxDepth = Math.max(maxDepth, 3);
+      }
+    }
+  }
+
+  console.log(
+    `[HierarchyEngine] Reconstructed knowledge hierarchy: ${topics.length} main topics identified (maxDepth=${maxDepth}).`
+  );
   topics.forEach((top, idx) => {
-    console.log(`[HierarchyEngine] Topic ${idx + 1}: "${top.heading}" (Depth 1) | Subtopics: ${top.subtopics.length}, Units: ${top.units.length}, Definitions: ${top.definitions.length}, Formulas: ${top.formulas.length}`);
+    const namedSubs = top.subtopics.filter((s) => Boolean(s.heading));
+    console.log(
+      `[HierarchyEngine] Topic ${idx + 1}: "${top.heading}" (Depth 1) | Subtopics: ${namedSubs.length}, Units: ${top.units.length}, Definitions: ${top.definitions.length}, Formulas: ${top.formulas.length}, Examples: ${top.examples.length}`
+    );
     top.subtopics.forEach((sub, sIdx) => {
       if (sub.heading) {
-        console.log(`[HierarchyEngine]   └── Subtopic ${sIdx + 1}: "${sub.heading}" (Depth 2) | Units: ${sub.units.length}`);
+        const nestedList = (sub.subtopics || []).filter((n) => Boolean(n.heading));
+        console.log(
+          `[HierarchyEngine]   └── Subtopic ${sIdx + 1}: "${sub.heading}" (Depth 2) | Units: ${sub.units.length}, Nested: ${nestedList.length}`
+        );
+        nestedList.forEach((nest, nIdx) => {
+          console.log(
+            `[HierarchyEngine]       └── Nested ${nIdx + 1}: "${nest.heading}" (Depth 3) | Units: ${nest.units.length}`
+          );
+        });
       }
     });
   });
@@ -1173,6 +1279,7 @@ export function reconstructKnowledgeHierarchy(
     causalChains: stitchCausalChains(profile.causeEffects),
     allCategoryCount: profile.classifications.reduce((sum, c) => sum + c.types.length, 0),
     allTopicHeadings: topics.map((t) => t.heading),
+    maxDepth,
   };
 }
 

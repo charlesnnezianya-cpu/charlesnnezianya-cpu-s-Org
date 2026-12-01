@@ -124,6 +124,7 @@ function lcFirstPreserveAcronyms(text: string): string {
   if (!trimmed) return trimmed;
   if (
     /^[A-Z]{2,}/.test(trimmed) ||
+    /^[A-Z][a-z]?(?:[₀-₉⁰-⁹]+|\d+)[+-]?(?:\b|\s|$)/.test(trimmed) ||
     /^(?:pH|pKa|mRNA|tRNA|rRNA|cDNA|ATP|ADP|DNA|RNA|NADH|NADPH|RuBisCO|CO₂|H₂O)/.test(trimmed)
   ) {
     return trimmed;
@@ -185,6 +186,31 @@ function singularizeVerbPhrase(role: string): string {
   return `${verbOut}${rest}`;
 }
 
+function isCleanQuizOptionSurface(cleanOpt: string): boolean {
+  const words = cleanOpt.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  if (/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(cleanOpt.trim())) return false;
+  // Reject awkward adjective-terminated fragments extracted by statistical phrase splitters
+  if (
+    words.length >= 2 &&
+    words.length <= 4 &&
+    /^(?:specialized|molecular|presynaptic|postsynaptic|ionotropic|excitatory|inhibitory|voltage-gated|structural|functional)$/i.test(
+      words[words.length - 1]
+    )
+  ) {
+    return false;
+  }
+  if (
+    words.length <= 2 &&
+    /^(?:open|opens|opened|close|closes|bind|binds|trigger|triggers|transmit|transmits|unblock|unblocks|drive|drives)$/i.test(
+      words[0]
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isOptionCompatible(
   candidateOption: string,
   correctAnswer: string,
@@ -195,6 +221,7 @@ function isOptionCompatible(
 ): boolean {
   const cleanOpt = normalizeOptionSurface(candidateOption);
   if (cleanOpt.length < 1 || cleanOpt.length > 175) return false;
+  if (!isCleanQuizOptionSurface(cleanOpt)) return false;
 
   const optLower = cleanOpt.toLowerCase();
   const ansLower = normalizeOptionSurface(correctAnswer).toLowerCase();
@@ -904,13 +931,19 @@ function independentlyVerifyCandidate(
   const cleanQ = cleanAcademicProse(cand.question, 290);
   if (cleanQ.length < 22 || !/[?]$/.test(cleanQ)) return null;
 
-  // Reject dangling fragments, PDF markers, or file references
-  if (/(?:\.\.\.|…|__|\[Page|Page \d+|\.(?:pdf|docx?|txt)\b)/i.test(cleanQ)) {
+  // Reject dangling fragments, PDF markers, or file references (allow intentional cloze blanks on cloze/quant questions)
+  const isClozeCandidate =
+    cand.idKey.startsWith('synth-concept:') || cand.idKey.startsWith('quant:');
+  if (
+    /(?:\.\.\.|…|\[Page|Page \d+|\.(?:pdf|docx?|txt)\b)/i.test(cleanQ) ||
+    (!isClozeCandidate && /__/.test(cleanQ))
+  ) {
     return null;
   }
 
   const normalizedCorrect = ucFirst(normalizeOptionSurface(cand.correctAnswer));
   if (normalizedCorrect.length < 1 || normalizedCorrect.length > 175) return null;
+  if (!isCleanQuizOptionSurface(normalizedCorrect)) return null;
 
   // Stem leak guard: prevent verbatim giving away the exact answer inside question stem
   if (cand.stemLeakGuard && cand.stemLeakGuard.length >= 5) {
@@ -1065,7 +1098,7 @@ function synthesizePrincipleQuestionFromUnit(
   if (clean.length < 34 || /[=→⇌]/.test(clean)) return null;
 
   const subjVerbMatch = clean.match(
-    /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,3})\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores)\s+(.{16,135})$/i
+    /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize)\s+(.{16,135})$/i
   );
   if (subjVerbMatch) {
     const subj = subjVerbMatch[1].trim();
@@ -1074,7 +1107,8 @@ function synthesizePrincipleQuestionFromUnit(
     if (
       subj.length >= 3 &&
       predicate.length >= 16 &&
-      !/^(?:it|this|that|they|these|those|which|there)$/i.test(subj)
+      !/^(?:it|this|that|they|these|those|which|there)$/i.test(subj) &&
+      !/\bto$/i.test(subj)
     ) {
       const answer = ucFirst(`${verb} ${lcFirstPreserveAcronyms(predicate)}`);
       const distractors = pickDistractorsFromPools(answer, [allDescriptions], 3, subj, clean);
@@ -1086,7 +1120,7 @@ function synthesizePrincipleQuestionFromUnit(
           optionKind: 'function_clause',
           topicTag,
           pageNumber,
-          question: `Within ${topicTag}, which statement accurately describes what ${subj} accomplishes?`,
+          question: `Within ${topicTag}, which mechanism or role accurately corresponds to ${subj}?`,
           correctAnswer: answer,
           distractors,
           evidenceText: clean,
@@ -1177,6 +1211,19 @@ function buildCandidatesFromProfile(
     ])
   ).filter((t) => t.length >= 3 && t.length <= 52);
 
+  const unitPredicateFallbacks: string[] = [];
+  for (const u of profile.units.slice(0, 60)) {
+    const cleanU = cleanAcademicProse(stripBoilerplatePrefix(u.formattedText), 160);
+    const m = cleanU.match(
+      /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize)\s+(.{16,135})$/i
+    );
+    if (m && !/\bto$/i.test(m[1].trim())) {
+      unitPredicateFallbacks.push(
+        ucFirst(`${m[2].toLowerCase()} ${lcFirstPreserveAcronyms(cleanAcademicProse(m[3], 130))}`)
+      );
+    }
+  }
+
   const allDescriptions = Array.from(
     new Set([
       ...profile.definitions.map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 145))),
@@ -1185,6 +1232,7 @@ function buildCandidatesFromProfile(
       ),
       ...profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.effect, 145))),
       ...profile.characteristics.map((ch) => ucFirst(cleanAcademicProse(ch.statement, 145))),
+      ...unitPredicateFallbacks,
     ])
   ).filter((d) => d.length >= 16);
 
@@ -1315,6 +1363,31 @@ function buildCandidatesFromProfile(
         salience: sf.salience * 1.24,
       });
 
+      const toInfinitivePhrase = (phrase: string): string => {
+        const lowerLead = lcFirstPreserveAcronyms(phrase);
+        const match = lowerLead.match(/^([a-z-]+)(\s+.*)$/);
+        if (!match) return lowerLead;
+        const [, rawVerb, rest] = match;
+        let base = rawVerb;
+        if (rawVerb === 'is' || rawVerb === 'are') base = 'be';
+        else if (rawVerb === 'has') base = 'have';
+        else if (rawVerb === 'does') base = 'do';
+        else if (/[^aeiou]ies$/.test(rawVerb) && rawVerb.length > 4) {
+          base = `${rawVerb.slice(0, -3)}y`;
+        } else if (/(?:ches|shes|xes|zes|sses)$/.test(rawVerb)) {
+          base = rawVerb.slice(0, -2);
+        } else if (
+          rawVerb.endsWith('s') &&
+          !rawVerb.endsWith('ss') &&
+          !rawVerb.endsWith('us') &&
+          !rawVerb.endsWith('is') &&
+          rawVerb.length > 3
+        ) {
+          base = rawVerb.slice(0, -1);
+        }
+        return `${base}${rest}`;
+      };
+
       const impairedTarget = cleanAcademicProse(
         cleanRole.replace(
           /^(?:produces?|synthesizes?|catalyzes?|converts?|breaks?\s+down|regulates?|transports?|pumps?|generates?|captures?|absorbs?|phosphorylates?|oxidizes?|reduces?)\s+/i,
@@ -1323,9 +1396,9 @@ function buildCandidatesFromProfile(
         120
       );
       if (impairedTarget.length >= 10) {
-        const scenarioAnswer = `Impaired ability to ${lcFirstPreserveAcronyms(cleanRole)}`;
+        const scenarioAnswer = `Impaired ability to ${toInfinitivePhrase(cleanRole)}`;
         const scenarioDistractors = roleDistractors.map(
-          (r) => `Impaired ability to ${lcFirstPreserveAcronyms(r)}`
+          (r) => `Impaired ability to ${toInfinitivePhrase(r)}`
         );
         if (
           scenarioDistractors.length === 3 &&
@@ -2292,11 +2365,11 @@ function selectCandidatesBlueprint(
     ordered = [...dedupedById].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
   }
 
-  // Round-robin distribute across topics & pages to cover the entire document evenly
+  // Round-robin distribute across topics & pages/subtopics to cover the entire document evenly
   const bucketKeyFor = (c: QuizCandidate) =>
     assessmentMode === 'exam' && c.pageNumber !== null
       ? `${c.topicTag}::${c.pageNumber}`
-      : c.topicTag;
+      : `${c.topicTag}::${c.idKey.split(':')[0]}`;
 
   const byTopic = new Map<string, QuizCandidate[]>();
   for (const cand of ordered) {

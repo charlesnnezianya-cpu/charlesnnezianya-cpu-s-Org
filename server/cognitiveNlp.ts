@@ -335,6 +335,27 @@ export function extractYakeKeyphrases(text: string, maxPhrases = 16): string[] {
   const candDisplay = new Map<string, string>();
   const candParts = new Map<string, string[]>();
 
+  const DANGLING_ADJECTIVE_TAILS = new Set([
+    'specialized', 'presynaptic', 'postsynaptic', 'molecular', 'ionotropic',
+    'voltage-gated', 'excitatory', 'inhibitory', 'structural', 'functional',
+    'chemical', 'electrical', 'cellular', 'synaptic', 'biological', 'physical',
+    'economic', 'financial', 'clinical', 'anatomical', 'physiological', 'internal',
+    'external', 'primary', 'secondary', 'tertiary', 'adjacent', 'corresponding',
+    'underlying', 'resulting', 'remaining', 'associated', 'related', 'additional',
+  ]);
+  const CLAUSE_VERBS = new Set([
+    'transmit', 'transmits', 'transmitted', 'open', 'opens', 'opened',
+    'close', 'closes', 'closed', 'bind', 'binds', 'bound', 'trigger', 'triggers',
+    'triggered', 'activate', 'activates', 'activated', 'unblock', 'unblocks',
+    'unblocked', 'drive', 'drives', 'driven', 'underlie', 'underlies', 'produce',
+    'produces', 'produced', 'generate', 'generates', 'generated', 'mediate',
+    'mediates', 'release', 'releases', 'released', 'stimulate', 'stimulates',
+    'inhibit', 'inhibits', 'transport', 'transports', 'catalyze', 'catalyzes',
+    'synthesize', 'synthesizes', 'convert', 'converts', 'regulate', 'regulates',
+    'form', 'forms', 'affect', 'affects', 'cause', 'causes', 'lead', 'leads',
+  ]);
+  const ROMAN_NUMERALS = /^(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)$/i;
+
   for (const tokList of sentenceTokenLists) {
     let run: Array<{ raw: string; norm: string }> = [];
     const flushRun = () => {
@@ -344,6 +365,16 @@ export function extractYakeKeyphrases(text: string, maxPhrases = 16): string[] {
           const norms = slice.map((s) => s.norm);
           const key = norms.join(' ');
           if (key.length < 4) continue;
+          // Reject Roman numerals, bare finite verbs, and dangling adjective tails (e.g. "Specialized Presynaptic")
+          if (norms.some((n) => CLAUSE_VERBS.has(n) || ROMAN_NUMERALS.test(n))) {
+            continue;
+          }
+          if (len >= 2 && DANGLING_ADJECTIVE_TAILS.has(norms[norms.length - 1])) {
+            continue;
+          }
+          if (len === 1 && DANGLING_ADJECTIVE_TAILS.has(norms[0])) {
+            continue;
+          }
           // Skip unigrams unless strong multi-mention term or technical acronym
           const firstStat = termMap.get(norms[0]);
           if (len === 1 && (firstStat?.tf || 0) < 2 && !/^[A-Z]{2,}/.test(slice[0].raw)) {
@@ -356,7 +387,13 @@ export function extractYakeKeyphrases(text: string, maxPhrases = 16): string[] {
               key,
               slice
                 .map((item) => {
-                  if (/^[A-Z0-9-]{2,8}$/.test(item.raw)) return item.raw;
+                  const canonical = termMap.get(item.norm)?.display || item.raw;
+                  if (/^[A-Z0-9-]{2,10}$/.test(canonical) && /[A-Z]{2}/.test(canonical)) {
+                    return canonical;
+                  }
+                  if (/^[A-Z0-9-]{2,8}$/.test(item.raw) && /[A-Z]{2}/.test(item.raw)) {
+                    return item.raw;
+                  }
                   return item.raw.charAt(0).toUpperCase() + item.raw.slice(1).toLowerCase();
                 })
                 .join(' ')

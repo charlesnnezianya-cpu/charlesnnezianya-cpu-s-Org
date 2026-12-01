@@ -106,6 +106,7 @@ export async function upsertUserProfile(profile: {
   id: string;
   email: string;
   display_name: string;
+  phone?: string | null;
   theme_preference?: ThemeMode;
 }): Promise<UserProfile> {
   const client = requireSupabase();
@@ -116,6 +117,7 @@ export async function upsertUserProfile(profile: {
         id: profile.id,
         email: profile.email,
         display_name: profile.display_name,
+        ...(profile.phone !== undefined ? { phone: profile.phone } : {}),
         ...(profile.theme_preference ? { theme_preference: profile.theme_preference } : {}),
         updated_at: new Date().toISOString(),
       },

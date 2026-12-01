@@ -706,7 +706,7 @@ export function AcademicHistoryView({
                             type="button"
                             onClick={() => submitRename(rec.summary)}
                             disabled={savingRename}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#0F1E3D] px-2.5 py-1 text-xs font-semibold text-white dark:bg-blue-600"
+                            className="inline-flex min-h-10 sm:min-h-8 items-center gap-1 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white dark:bg-blue-600"
                           >
                             <Check className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Save</span>
@@ -714,7 +714,8 @@ export function AcademicHistoryView({
                           <button
                             type="button"
                             onClick={() => setRenamingId(null)}
-                            className="rounded-lg border border-slate-200 p-1 text-slate-500 dark:border-slate-700"
+                            aria-label="Cancel rename"
+                            className="inline-flex min-h-10 min-w-10 sm:min-h-8 sm:min-w-8 items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-500 dark:border-slate-700"
                           >
                             <X className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>

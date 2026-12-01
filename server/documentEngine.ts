@@ -40,6 +40,8 @@ export interface AnalyzedUnit {
   pageNumber: number | null;
   sectionHeading: string | null;
   subheading: string | null;
+  subSubheading?: string | null;
+  headingPath?: string[];
   antecedentSubject?: string | null;
   orderIndex: number;
   isBullet: boolean;
@@ -300,8 +302,10 @@ export const SUBJECT_LEXICONS: Array<{ subject: string; terms: string[]; peerTer
       'respiration', 'glycolysis', 'atp', 'nadh', 'nadph', 'enzyme', 'protein',
       'dna', 'rna', 'transcription', 'translation', 'mitosis', 'meiosis',
       'chromosome', 'gene', 'allele', 'membrane', 'osmosis', 'diffusion',
-      'homeostasis', 'neuron', 'synapse', 'organism', 'metabolism', 'tissue',
-      'evolution', 'ecosystem', 'rubisco', 'calvin', 'glucose', 'pyruvate',
+      'homeostasis', 'neuron', 'synapse', 'presynaptic', 'postsynaptic',
+      'vesicle', 'exocytosis', 'neurobiology', 'dendritic', 'axon', 'receptor',
+      'organism', 'metabolism', 'tissue', 'evolution', 'ecosystem', 'rubisco',
+      'calvin', 'glucose', 'pyruvate',
     ],
     peerTerms: [
       'Krebs cycle', 'Calvin cycle', 'Endoplasmic reticulum', 'Active transport',
@@ -1318,35 +1322,79 @@ export function isCodeOrSyntaxLine(line: string): boolean {
   return false;
 }
 
+export type DetectedHeadingKind =
+  | 'md'
+  | 'chapter'
+  | 'numeric'
+  | 'alpha'
+  | 'bold'
+  | 'caps'
+  | 'colon'
+  | 'titlecase';
+
 export function detectHeadingInfo(
   line: string,
   nextLine?: string
-): { title: string; level: 1 | 2; mdDepth?: number } | null {
+): {
+  title: string;
+  level: 1 | 2;
+  depth: number;
+  kind: DetectedHeadingKind;
+  mdDepth?: number;
+} | null {
   const trimmed = line.trim();
-  if (!trimmed || trimmed.length > 90) return null;
+  if (!trimmed || trimmed.length > 95) return null;
   if (isCodeOrSyntaxLine(trimmed)) return null;
 
   const mdMatch = trimmed.match(/^(#{1,4})\s+(.+?)\s*#*$/);
   if (mdMatch) {
+    const mdDepth = mdMatch[1].length;
     return {
       title: mdMatch[2].replace(/:$/, '').trim(),
-      level: mdMatch[1].length >= 2 ? 2 : 1,
-      mdDepth: mdMatch[1].length,
+      level: mdDepth >= 2 ? 2 : 1,
+      depth: mdDepth,
+      kind: 'md',
+      mdDepth,
     };
   }
 
-  const subSecMatch = trimmed.match(/^(\d+(?:\.\d+)+[.)]?)\s+([A-Z][^\n]{2,72})$/);
+  // Multi-level numbered outlines: "1.1 Subtopic", "1.1.1 Nested Detail", "2.3.1 Title"
+  const subSecMatch = trimmed.match(/^(\d+(?:\.\d+)+)[.)]?\s+([A-Z0-9][^\n]{1,76})$/);
   if (subSecMatch && !/[.!?]$/.test(trimmed)) {
-    return { title: subSecMatch[2].replace(/:$/, '').trim(), level: 2 };
+    const dotParts = subSecMatch[1].split('.').filter(Boolean);
+    const numericDepth = Math.min(4, Math.max(2, dotParts.length));
+    return {
+      title: subSecMatch[2].replace(/:$/, '').trim(),
+      level: 2,
+      depth: numericDepth,
+      kind: 'numeric',
+    };
   }
 
-  const secMatch = trimmed.match(
-    /^(?:(?:chapter|section|unit|module|part|topic)\s+\d+(?:\.\d+)*[:.\s-]+|[IVX]+\.\s+)([A-Z][^\n]{2,72})$/i
+  // Explicit Chapter / Section / Unit / Module / Part / Topic or Roman numeral headings
+  const chapterMatch = trimmed.match(
+    /^(?:chapter|section|unit|module|part|topic)\s+\d+(?:\.\d+)*[:.\s-]+([A-Z][^\n]{2,72})$/i
   );
-  if (secMatch && !/[.!?]$/.test(trimmed)) {
-    return { title: secMatch[1].replace(/:$/, '').trim(), level: 1 };
+  if (chapterMatch && !/[.!?]$/.test(trimmed)) {
+    return {
+      title: chapterMatch[1].replace(/:$/, '').trim(),
+      level: 1,
+      depth: 1,
+      kind: 'chapter',
+    };
   }
 
+  const romanMatch = trimmed.match(/^([IVX]+)\.\s+([A-Z][^\n]{2,72})$/);
+  if (romanMatch && !/[.!?]$/.test(trimmed)) {
+    return {
+      title: romanMatch[2].replace(/:$/, '').trim(),
+      level: 1,
+      depth: 1,
+      kind: 'chapter',
+    };
+  }
+
+  // Single-level numbered topic headings: "1. Topic Name"
   const simpleNumMatch = trimmed.match(/^\d+[.)]\s+([A-Z][A-Za-z0-9\s,&/()-]{2,64})$/);
   if (
     simpleNumMatch &&
@@ -1355,7 +1403,58 @@ export function detectHeadingInfo(
     ) &&
     simpleNumMatch[1].split(/\s+/).length <= 8
   ) {
-    return { title: simpleNumMatch[1].replace(/:$/, '').trim(), level: 1 };
+    return {
+      title: simpleNumMatch[1].replace(/:$/, '').trim(),
+      level: 1,
+      depth: 1,
+      kind: 'numeric',
+    };
+  }
+
+  // Alpha outline subheadings: "A. Subtopic" (Depth 2) or "a) Nested Subtopic" (Depth 3)
+  const alphaMatch = trimmed.match(/^([A-Za-z])[.)]\s+([A-Z][A-Za-z0-9\s,&/()-]{2,64})$/);
+  if (
+    alphaMatch &&
+    nextLine &&
+    nextLine.trim().length > 0 &&
+    !/[.!?]$/.test(trimmed) &&
+    !/\b(?:is|are|was|were|has|have|had|will|can|convert|produces|occurs|means|refers|includes?|consists?)\b/i.test(
+      alphaMatch[2]
+    ) &&
+    alphaMatch[2].split(/\s+/).length <= 7
+  ) {
+    const isLowercaseSub = /^[a-z]$/.test(alphaMatch[1]);
+    return {
+      title: alphaMatch[2].replace(/:$/, '').trim(),
+      level: 2,
+      depth: isLowercaseSub ? 3 : 2,
+      kind: 'alpha',
+    };
+  }
+
+  // Standalone bold subheading lines: "**Subtopic Title**" or "__Subtopic Title__:"
+  const boldMatch = trimmed.match(/^(?:\*\*|__)([A-Z][^*\n_]{2,68})(?:\*\*|__):?$/);
+  if (
+    boldMatch &&
+    nextLine &&
+    nextLine.trim().length > 0 &&
+    !/[.!?]$/.test(boldMatch[1].trim())
+  ) {
+    const inner = boldMatch[1].replace(/:$/, '').trim();
+    if (
+      inner.split(/\s+/).length <= 8 &&
+      !/^(?:note|examples?|formula|equation|reaction|warning|tip|page|step\s*\d+|figure\s*\d+|table\s*\d+)$/i.test(
+        inner
+      ) &&
+      !/\b(?:is|are|was|were|will|can|has|have|had|means|refers)\b/i.test(inner)
+    ) {
+      return {
+        title: inner,
+        level: 2,
+        depth: 2,
+        kind: 'bold',
+      };
+    }
   }
 
   // ALL-CAPS academic section headings (2 to 8 words, no sentence punctuation)
@@ -1370,7 +1469,12 @@ export function detectHeadingInfo(
     const titleCased = trimmed
       .toLowerCase()
       .replace(/\b([a-z])/g, (_, ch: string) => ch.toUpperCase());
-    return { title: titleCased.replace(/:$/, '').trim(), level: 1 };
+    return {
+      title: titleCased.replace(/:$/, '').trim(),
+      level: 1,
+      depth: 1,
+      kind: 'caps',
+    };
   }
 
   if (
@@ -1388,7 +1492,7 @@ export function detectHeadingInfo(
         candidate
       )
     ) {
-      return { title: candidate, level: 2 };
+      return { title: candidate, level: 2, depth: 2, kind: 'colon' };
     }
   }
 
@@ -1407,7 +1511,7 @@ export function detectHeadingInfo(
         capWords >= Math.ceil(words.length * 0.65) &&
         !/\b(?:is|are|was|were|will|can|has|have|does|do)\b/.test(trimmed)
       ) {
-        return { title: trimmed, level: 1 };
+        return { title: trimmed, level: 1, depth: 1, kind: 'titlecase' };
       }
     }
   }
@@ -2661,6 +2765,19 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
   const candidateCounts = new Map<string, number>();
   const candidateTokensMap = new Map<string, string[]>();
 
+  const DANGLING_MODIFIER_TAILS = new Set([
+    'specialized', 'presynaptic', 'postsynaptic', 'molecular', 'ionotropic',
+    'voltage-gated', 'excitatory', 'inhibitory', 'structural', 'functional',
+    'chemical', 'electrical', 'cellular', 'synaptic', 'biological', 'physical',
+    'economic', 'financial', 'clinical', 'anatomical', 'physiological',
+  ]);
+  const acronymsInText = new Set<string>();
+  for (const m of normalizedText.match(/\b[A-Z][A-Z0-9-]{1,9}\b/g) || []) {
+    if (!/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(m)) {
+      acronymsInText.add(m.toLowerCase());
+    }
+  }
+
   const chunks = normalizedText.split(/[.,;:!?()\n[\]—–/"]+/);
   for (const seg of chunks) {
     const rawTokens = seg.trim().split(/\s+/);
@@ -2669,12 +2786,21 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
     const flushPhrase = () => {
       if (currentPhrase.length >= 2 && currentPhrase.length <= 3) {
         const cleanToks = currentPhrase.map((t) => t.replace(/^'+|'+$/g, ''));
-        const lowerKey = cleanToks.map((t) => t.toLowerCase()).join(' ');
+        const lowerToks = cleanToks.map((t) => t.toLowerCase());
+        const lowerKey = lowerToks.join(' ');
         const hasVerbClauseNoise =
-          /\b(?:allow|allows|achieve|achieves|occur|occurs|occurred|reconcile|reconciles|guarantees|guarantee|waiting|wait|rely|relies|serve|serves|become|becomes|prevent|prevents|enable|enables|require|requires|contains|contain|increase|increases|decrease|decreases|step|designed|manages|approves|validate|trigger|recover|request|divides|converge|persists|coexisting|prioritizes|acknowledging|apply|divided|consumes|unpredictably|automatically|passively|directly|widely|predominantly|obey|binds|bind|signals|inhibits|inhibiting|stimulates|stimulating|pumps|absorbs|excite|split|fix|assemble|form|preserve|proceeds|saturate|resembles|accelerate|altering|reducing|generating|releasing|loading|oxidize|synthesizes|synthesized|buffer|links|linking|helps|assists|drives|secreting|activate|promotes|suppressing|regulates|transporting|triggers|triggering|counteracts|states|establishes|establish|weigh|cannot|simultaneously|govern|governing|mirrors|mirror|diverges)\b/i.test(
+          /\b(?:allow|allows|achieve|achieves|occur|occurs|occurred|reconcile|reconciles|guarantees|guarantee|waiting|wait|rely|relies|serve|serves|become|becomes|prevent|prevents|enable|enables|require|requires|contains|contain|increase|increases|decrease|decreases|step|designed|manages|approves|validate|trigger|triggers|triggered|recover|request|divides|converge|persists|coexisting|prioritizes|acknowledging|apply|divided|consumes|unpredictably|automatically|passively|directly|widely|predominantly|obey|binds|bind|signals|transmit|transmits|transmitted|open|opens|opened|close|closes|closed|unblock|unblocks|unblocked|underlie|underlies|produce|produces|activate|activates|inhibits|inhibiting|stimulates|stimulating|pumps|absorbs|excite|split|fix|assemble|form|preserve|proceeds|saturate|resembles|accelerate|altering|reducing|generating|releasing|loading|oxidize|synthesizes|synthesized|buffer|links|linking|helps|assists|drives|drive|secreting|activate|promotes|suppressing|regulates|transporting|triggers|triggering|counteracts|states|establishes|establish|weigh|cannot|simultaneously|govern|governing|mirrors|mirror|diverges)\b/i.test(
             lowerKey
           );
-        if (lowerKey.length >= 5 && !/^\d[\d\s]*$/.test(lowerKey) && !hasVerbClauseNoise) {
+        const endsWithDanglingAdj = DANGLING_MODIFIER_TAILS.has(lowerToks[lowerToks.length - 1]);
+        const hasRoman = lowerToks.some((t) => /^(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)$/i.test(t));
+        if (
+          lowerKey.length >= 5 &&
+          !/^\d[\d\s]*$/.test(lowerKey) &&
+          !hasVerbClauseNoise &&
+          !endsWithDanglingAdj &&
+          !hasRoman
+        ) {
           candidateCounts.set(lowerKey, (candidateCounts.get(lowerKey) || 0) + 1);
           if (!candidateTokensMap.has(lowerKey)) {
             candidateTokensMap.set(lowerKey, cleanToks);
@@ -2724,16 +2850,22 @@ function extractKeyPhrases(normalizedText: string, maxPhrases = 12): string[] {
     if (selected.length >= maxPhrases) break;
     if (seenKeys.has(item.key)) continue;
     seenKeys.add(item.key);
-    const formatted = item.key
-      .split(' ')
-      .map((w) =>
-        /^(atp|adp|dna|rna|mrna|trna|nadh|nadph|ph|pka|co2|h2o|o2|gdp|api|http)$/i.test(w)
-          ? formatScientificText(w.toUpperCase())
-          : w
-              .split('-')
-              .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
-              .join('-')
-      )
+    const origToks = candidateTokensMap.get(item.key) || item.key.split(' ');
+    const formatted = origToks
+      .map((orig) => {
+        const w = orig.toLowerCase();
+        if (
+          (/^[A-Z0-9-]{2,10}$/.test(orig) && /[A-Z]{2}/.test(orig)) ||
+          acronymsInText.has(w) ||
+          /^(atp|adp|dna|rna|mrna|trna|nadh|nadph|ph|pka|co2|h2o|o2|gdp|api|http|nmda|ampa|snare|gaba)$/i.test(w)
+        ) {
+          return formatScientificText(orig.toUpperCase());
+        }
+        return w
+          .split('-')
+          .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+          .join('-');
+      })
       .join(' ');
     selected.push(formatted);
   }
@@ -3312,13 +3444,22 @@ export function analyzeDocumentIntelligence(
     return Number(score.toFixed(4));
   };
 
-  // Maintain heading context, anaphora antecedents, & incomplete-sentence carry-over across PDF page breaks
+  // Maintain multi-level heading stack (depth 1 -> depth 2 -> depth 3), anaphora antecedents, & PDF page carry-over
   let currentHeading: string | null = null;
   let currentSubheading: string | null = null;
+  let currentSubSubheading: string | null = null;
   let baseMdDepth: number | null = null;
+  let mdRebasedFromTitle = false;
+  let unitsSinceTopMdHeading = 0;
+  let topMdBannerPending = false;
   let paragraphBuf: string[] = [];
   let paragraphPageNumber: number | null = null;
   let lastSectionSubject: string | null = null;
+
+  const currentHeadingPath = (): string[] =>
+    [currentHeading, currentSubheading, currentSubSubheading].filter((h): h is string =>
+      Boolean(h)
+    );
 
   const extractLeadingSubjectEntity = (sent: string): string | null => {
     const clean = stripBoilerplatePrefix(sent).trim();
@@ -3378,8 +3519,8 @@ export function analyzeDocumentIntelligence(
         lastSectionSubject = detectedSubject;
       }
 
-      // Reset paragraph subject at clean explicit section heading transitions only when starting a fresh section without pronoun link
       const score = scoreSentenceTfIdf(formattedText, tokens, orderCounter, currentHeading);
+      if (topMdBannerPending) unitsSinceTopMdHeading++;
 
       units.push({
         text: cleaned,
@@ -3387,6 +3528,8 @@ export function analyzeDocumentIntelligence(
         pageNumber: attrPage,
         sectionHeading: currentHeading,
         subheading: currentSubheading,
+        subSubheading: currentSubSubheading,
+        headingPath: currentHeadingPath(),
         antecedentSubject,
         orderIndex: orderCounter++,
         isBullet: false,
@@ -3433,20 +3576,48 @@ export function analyzeDocumentIntelligence(
       if (headingInfo) {
         flushParagraph(page.pageNumber);
         const formattedHeading = formatScientificText(headingInfo.title);
-        let resolvedLevel = headingInfo.level;
-        if (typeof headingInfo.mdDepth === 'number') {
-          if (baseMdDepth === null || headingInfo.mdDepth <= baseMdDepth) {
+        let resolvedDepth = headingInfo.depth;
+
+        if (headingInfo.kind === 'md' && typeof headingInfo.mdDepth === 'number') {
+          if (baseMdDepth === null) {
             baseMdDepth = headingInfo.mdDepth;
-            resolvedLevel = 1;
+            resolvedDepth = 1;
+            topMdBannerPending = headingInfo.mdDepth === 1 && units.length === 0;
+            unitsSinceTopMdHeading = 0;
+          } else if (
+            topMdBannerPending &&
+            !mdRebasedFromTitle &&
+            unitsSinceTopMdHeading === 0 &&
+            headingInfo.mdDepth === baseMdDepth + 1
+          ) {
+            // Rebase single top-level '# Document Title' banner so '## Main Topic' stays Depth 1,
+            // '### Subtopic' becomes Depth 2, and '#### Nested' becomes Depth 3
+            baseMdDepth = headingInfo.mdDepth;
+            resolvedDepth = 1;
+            mdRebasedFromTitle = true;
+            topMdBannerPending = false;
           } else {
-            resolvedLevel = 2;
+            topMdBannerPending = false;
+            if (headingInfo.mdDepth < baseMdDepth) {
+              baseMdDepth = headingInfo.mdDepth;
+              resolvedDepth = 1;
+            } else {
+              resolvedDepth = Math.min(4, Math.max(1, headingInfo.mdDepth - baseMdDepth + 1));
+            }
           }
-        }
-        if (resolvedLevel === 2 && currentHeading) {
-          currentSubheading = formattedHeading;
         } else {
+          topMdBannerPending = false;
+        }
+
+        if (resolvedDepth <= 1 || !currentHeading) {
           currentHeading = formattedHeading;
           currentSubheading = null;
+          currentSubSubheading = null;
+        } else if (resolvedDepth === 2 || !currentSubheading) {
+          currentSubheading = formattedHeading;
+          currentSubSubheading = null;
+        } else {
+          currentSubSubheading = formattedHeading;
         }
         detectedHeadingCount++;
         continue;
@@ -3466,12 +3637,15 @@ export function analyzeDocumentIntelligence(
             const score = Number(
               (scoreSentenceTfIdf(formattedText, tokens, orderCounter, currentHeading) * 1.08).toFixed(4)
             );
+            if (topMdBannerPending) unitsSinceTopMdHeading++;
             units.push({
               text: itemBody,
               formattedText,
               pageNumber: page.pageNumber,
               sectionHeading: currentHeading,
               subheading: currentSubheading,
+              subSubheading: currentSubSubheading,
+              headingPath: currentHeadingPath(),
               orderIndex: orderCounter++,
               isBullet: true,
               isStep,
@@ -3716,11 +3890,12 @@ export function analyzeDocumentIntelligence(
   const cleanProseForTerms = dedupedUnits.map((u) => u.formattedText).join(' ');
   const yakePhrases = extractYakeKeyphrases(cleanProseForTerms || proseSafeText, 16);
   const rakePhrases = extractKeyPhrases(cleanProseForTerms || proseSafeText, 12);
-  const extractedKeyPhrases = Array.from(
-    new Map(
-      [...yakePhrases, ...rakePhrases].map((p) => [p.toLowerCase(), p])
-    ).values()
-  ).slice(0, 18);
+  const phraseMap = new Map<string, string>();
+  for (const p of [...yakePhrases, ...rakePhrases]) {
+    const k = p.toLowerCase();
+    if (!phraseMap.has(k)) phraseMap.set(k, p);
+  }
+  const extractedKeyPhrases = Array.from(phraseMap.values()).slice(0, 18);
   const conceptClusters = buildCrossSectionConceptClusters(
     dedupedUnits,
     definitions,
@@ -3750,7 +3925,9 @@ export function analyzeDocumentIntelligence(
   const techAcronyms =
     cleanProseForTerms.match(/\b(?:[A-Z]{2,6}2?|[A-Z][a-z]+[A-Z][A-Za-z]+|pH|pKa)\b/g) || [];
   for (const ac of techAcronyms) {
-    if (!['PDF', 'PAGE', 'UNIT', 'STEP', 'NOTE'].includes(ac.toUpperCase())) {
+    if (
+      !/^(?:PDF|PAGE|UNIT|STEP|NOTE|I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(ac)
+    ) {
       termCandidates.add(formatScientificText(ac));
     }
   }
@@ -3758,6 +3935,8 @@ export function analyzeDocumentIntelligence(
     'solving', 'finding', 'current', 'initial', 'desired', 'main', 'types',
     'lack', 'clear', 'single', 'various', 'several', 'common', 'general',
     'based', 'given', 'shown', 'using', 'require', 'include', 'provides',
+    'open', 'opens', 'close', 'closes', 'bind', 'binds', 'trigger', 'triggers',
+    'drive', 'drives', 'transmit', 'transmits', 'unblock', 'unblocks',
   ]);
   const docKeywords = extractKeywords(cleanProseForTerms, 20);
   for (const kw of docKeywords) {

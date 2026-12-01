@@ -1525,7 +1525,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                 type="button"
                 onClick={() => handleStepDelta(-1)}
                 aria-label="Previous stage"
-                className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1536,7 +1536,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                 type="button"
                 onClick={() => handleStepDelta(1)}
                 aria-label="Next stage"
-                className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1545,7 +1545,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                   type="button"
                   onClick={() => setSelectedNodeId(null)}
                   aria-label="Reset stage highlight"
-                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 </button>

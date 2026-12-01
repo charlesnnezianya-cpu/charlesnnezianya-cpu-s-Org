@@ -86,7 +86,8 @@ const TUTOR_FILLER_WORDS = new Set([
   'smaller', 'pieces', 'concept', 'concepts', 'topic', 'notes', 'document',
   'material', 'materials', 'pdf', 'uploaded', 'attached', 'file', 'slides',
   'lecture', 'chapter', 'section', 'page', 'pages', 'according', 'does',
-  'did', 'what', 'which', 'how', 'why',
+  'did', 'what', 'which', 'how', 'why', 'full', 'complete', 'entire',
+  'whole', 'intro', 'introduction', 'guide',
 ]);
 
 const tutorRagCache = new Map<string, { result: TutorRagContextResult; expiresAt: number }>();
@@ -453,6 +454,11 @@ export async function buildTutorRagContext(params: {
       type: params.documentContext.type || 'Linked Study Material',
       extractedText: params.documentContext.content,
     });
+  } else if (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) {
+    const candidateId = params.attachedDocumentId.trim();
+    if (docsMap.has(candidateId)) {
+      attachedDocId = candidateId;
+    }
   }
 
   const allDocs = Array.from(docsMap.values());
@@ -545,17 +551,121 @@ export async function buildTutorRagContext(params: {
     ).filter((r) => isTutorPassageRelevant(r, analysis.topicKeywords));
   }
 
+  if (candidates.length === 0 && attachedDocId && analysis.topicKeywords.length > 0) {
+    const GENERIC_CROSS_DISCIPLINE_TERMS = new Set([
+      'organic', 'inorganic', 'reaction', 'reactions', 'reactant', 'reactants',
+      'system', 'systems', 'process', 'processes', 'method', 'methods',
+      'theory', 'theories', 'model', 'models', 'structure', 'structures',
+      'function', 'functions', 'analysis', 'principle', 'principles',
+      'chemistry', 'biology', 'physics', 'history', 'economics', 'mathematics',
+      'study', 'studies', 'factor', 'factors', 'effect', 'effects',
+      'change', 'changes', 'energy', 'matter', 'component', 'components',
+      'mechanism', 'mechanisms', 'pathway', 'pathways', 'stage', 'stages',
+      'phase', 'phases', 'molecule', 'molecules', 'acid', 'acids', 'base', 'bases',
+      'rate', 'rates', 'level', 'levels', 'state', 'states', 'form', 'forms',
+    ]);
+
+    const stemToken = (raw: string): string => {
+      const clean = raw.toLowerCase().replace(/[^a-z0-9-]/g, '');
+      if (clean.length <= 4) return clean;
+      const stripped = clean.replace(
+        /(?:izations?|ations?|izing|izes|ized|ingly|ments?|ness|ities|ity|ives?|ies|ing|ied|ed|ers?|es|s)$/,
+        ''
+      );
+      return stripped.length >= 4 ? stripped : clean;
+    };
+
+    const specificTerms = analysis.topicKeywords
+      .map((kw) => kw.toLowerCase())
+      .filter((kw) => kw.length >= 3 && !GENERIC_CROSS_DISCIPLINE_TERMS.has(kw));
+
+    if (specificTerms.length > 0) {
+      const attachedChunks = allChunks.filter((c) => c.documentId === attachedDocId);
+      const minRequiredMatches = specificTerms.length <= 2 ? 1 : 2;
+      const stemScored = attachedChunks
+        .map((chunk) => {
+          const docWords = (
+            `${chunk.sectionHeading || ''} ${chunk.originalText}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
+          );
+          const docStemSet = new Set(docWords.map((w) => stemToken(w)));
+          const matchedTerms = specificTerms.filter((kw) => {
+            const qStem = stemToken(kw);
+            if (docStemSet.has(kw) || docStemSet.has(qStem)) return true;
+            if (qStem.length >= 6) {
+              for (const dStem of docStemSet) {
+                if (
+                  dStem.length >= 6 &&
+                  Math.abs(dStem.length - qStem.length) <= 3 &&
+                  (dStem.startsWith(qStem.slice(0, 6)) || qStem.startsWith(dStem.slice(0, 6)))
+                ) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          });
+          return {
+            chunk,
+            matchedTerms,
+            coverage: matchedTerms.length / specificTerms.length,
+          };
+        })
+        .filter((x) => x.matchedTerms.length >= minRequiredMatches && x.coverage >= 0.34)
+        .sort((a, b) => b.matchedTerms.length - a.matchedTerms.length || b.coverage - a.coverage)
+        .slice(0, 3);
+      if (stemScored.length > 0) {
+        candidates = stemScored.map((item, idx) => ({
+          chunk: item.chunk,
+          score: Number((2.0 + item.matchedTerms.length * 0.35 - idx * 0.08).toFixed(2)),
+          matchedKeywords: item.matchedTerms,
+        }));
+      }
+    }
+  }
+
+  const GENERIC_GUIDED_LESSON_TERMS = new Set([
+    'organic', 'inorganic', 'reaction', 'reactions', 'reactant', 'reactants',
+    'system', 'systems', 'process', 'processes', 'method', 'methods',
+    'theory', 'theories', 'model', 'models', 'structure', 'structures',
+    'function', 'functions', 'analysis', 'principle', 'principles',
+    'chemistry', 'biology', 'physics', 'history', 'economics', 'mathematics',
+    'study', 'studies', 'factor', 'factors', 'effect', 'effects',
+    'change', 'changes', 'energy', 'matter', 'component', 'components',
+    'mechanism', 'mechanisms', 'pathway', 'pathways', 'stage', 'stages',
+    'phase', 'phases', 'molecule', 'molecules', 'acid', 'acids', 'base', 'bases',
+    'rate', 'rates', 'level', 'levels', 'state', 'states', 'form', 'forms',
+  ]);
+  const hasSpecificExternalTopicTerms = analysis.topicKeywords.some(
+    (kw) => kw.length >= 3 && !GENERIC_GUIDED_LESSON_TERMS.has(kw.toLowerCase())
+  );
+
   if (
     candidates.length === 0 &&
     attachedDocId &&
-    analysis.pedagogicalAction === 'guided_full_lesson'
+    ((analysis.pedagogicalAction === 'guided_full_lesson' && !hasSpecificExternalTopicTerms) ||
+      analysis.pedagogicalAction === 'simplify_reteach' ||
+      analysis.pedagogicalAction === 'provide_examples' ||
+      analysis.pedagogicalAction === 'summarize_lesson' ||
+      analysis.pedagogicalAction === 'understanding_check' ||
+      analysis.pedagogicalAction === 'continue_lesson' ||
+      analysis.pedagogicalAction === 'advance_next' ||
+      analysis.pedagogicalAction === 'answer_evaluation')
   ) {
-    const attachedChunks = allChunks
-      .filter((c) => c.documentId === attachedDocId && c.userId === effectiveUserId)
-      .slice(0, 3);
-    candidates = attachedChunks.map((chunk) => ({
+    const docChunks = allChunks.filter(
+      (c) => c.documentId === attachedDocId && c.userId === effectiveUserId
+    );
+    const sampled: DocumentChunk[] = [];
+    if (docChunks.length <= 3) {
+      sampled.push(...docChunks);
+    } else {
+      const step = Math.max(1, Math.floor((docChunks.length - 1) / 2));
+      for (let i = 0; i < docChunks.length && sampled.length < 3; i += step) {
+        sampled.push(docChunks[i]);
+      }
+    }
+    candidates = sampled.map((chunk, idx) => ({
       chunk,
-      score: 1.5,
+      score: Number((1.6 - idx * 0.1).toFixed(2)),
       matchedKeywords: chunk.keywords.slice(0, 3),
     }));
   }

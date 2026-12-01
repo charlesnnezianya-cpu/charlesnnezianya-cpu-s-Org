@@ -369,14 +369,14 @@ export function SnapTriggerButtons({
                     <button
                       type="button"
                       onClick={() => mobileCameraInputRef.current?.click()}
-                      className="rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] dark:bg-blue-600"
+                      className="min-h-10 sm:min-h-8 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] dark:bg-blue-600"
                     >
                       Use Device Camera / File Picker
                     </button>
                     <button
                       type="button"
                       onClick={() => startCameraStream(facingMode)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      className="min-h-10 sm:min-h-8 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
                       Retry Camera
                     </button>
@@ -405,7 +405,7 @@ export function SnapTriggerButtons({
                   onClick={() =>
                     setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
                   }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <SwitchCamera className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Flip Camera</span>
@@ -415,7 +415,7 @@ export function SnapTriggerButtons({
                   <button
                     type="button"
                     onClick={() => setCameraOpen(false)}
-                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="min-h-10 sm:min-h-9 rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     Cancel
                   </button>
@@ -424,7 +424,7 @@ export function SnapTriggerButtons({
                       type="button"
                       disabled={startingCamera}
                       onClick={handleCapturePhoto}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F1E3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#192F5D] disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+                      className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 rounded-xl bg-[#0F1E3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#192F5D] disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
                     >
                       <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Capture Photo</span>

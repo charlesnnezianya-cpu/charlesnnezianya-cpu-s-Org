@@ -451,26 +451,57 @@ export function SummaryDisplay({
                         {concept.subsections && concept.subsections.length > 0 && (
                           <div className="mt-2.5 space-y-3 pl-6">
                             {concept.subsections.map((sub, sIdx) => (
-                              <div key={sIdx}>
+                              <div key={sIdx} className="space-y-2">
                                 <h5 className="font-display text-xs font-semibold tracking-wide text-slate-800 dark:text-slate-200">
                                   <ScientificText text={sub.heading} />
                                 </h5>
-                                <ul className="mt-1 space-y-1.5 pl-4">
-                                  {sub.points.map((subPt, spIdx) => (
-                                    <li
-                                      key={spIdx}
-                                      className="relative text-sm leading-[1.68] text-slate-700 academic-selectable dark:text-slate-300"
-                                    >
-                                      <span
-                                        className="absolute -left-3.5 top-0 text-slate-400 select-none dark:text-slate-500"
-                                        aria-hidden="true"
+                                {sub.points.length > 0 && (
+                                  <ul className="mt-1 space-y-1.5 pl-4">
+                                    {sub.points.map((subPt, spIdx) => (
+                                      <li
+                                        key={spIdx}
+                                        className="relative text-sm leading-[1.68] text-slate-700 academic-selectable dark:text-slate-300"
                                       >
-                                        –
-                                      </span>
-                                      <ScientificText text={subPt} />
-                                    </li>
-                                  ))}
-                                </ul>
+                                        <span
+                                          className="absolute -left-3.5 top-0 text-slate-400 select-none dark:text-slate-500"
+                                          aria-hidden="true"
+                                        >
+                                          –
+                                        </span>
+                                        <ScientificText text={subPt} />
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                                {sub.nestedSubsections && sub.nestedSubsections.length > 0 && (
+                                  <div className="mt-2 space-y-2.5 border-l border-slate-200 pl-4 dark:border-slate-800">
+                                    {sub.nestedSubsections.map((nested, nIdx) => (
+                                      <div key={nIdx}>
+                                        <h6 className="font-display text-[11.5px] font-semibold text-slate-700 dark:text-slate-300">
+                                          <ScientificText text={nested.heading} />
+                                        </h6>
+                                        {nested.points.length > 0 && (
+                                          <ul className="mt-1 space-y-1 pl-3.5">
+                                            {nested.points.map((nPt, npIdx) => (
+                                              <li
+                                                key={npIdx}
+                                                className="relative text-[13.5px] leading-[1.65] text-slate-600 academic-selectable dark:text-slate-300/90"
+                                              >
+                                                <span
+                                                  className="absolute -left-3 top-0 text-slate-400 select-none dark:text-slate-500"
+                                                  aria-hidden="true"
+                                                >
+                                                  ·
+                                                </span>
+                                                <ScientificText text={nPt} />
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>

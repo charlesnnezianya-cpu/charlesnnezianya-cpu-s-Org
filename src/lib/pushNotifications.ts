@@ -40,13 +40,18 @@ export async function requestNotificationPermission(): Promise<boolean> {
   return false;
 }
 
-export async function showBrainstineNotification(payload: PushNotificationPayload): Promise<void> {
-  if (!getNotificationPreference()) return;
-  if (!('Notification' in window)) return;
-
+export async function showBrainstineNotification(payload: PushNotificationPayload): Promise<{ shown: boolean; reason?: string }> {
+  if (!('Notification' in window)) {
+    return { shown: false, reason: 'unsupported' };
+  }
+  if (!getNotificationPreference()) {
+    return { shown: false, reason: 'disabled' };
+  }
   if (Notification.permission !== 'granted') {
     const granted = await requestNotificationPermission();
-    if (!granted) return;
+    if (!granted) {
+      return { shown: false, reason: 'denied' };
+    }
   }
 
   try {
@@ -61,7 +66,7 @@ export async function showBrainstineNotification(payload: PushNotificationPayloa
           url: payload.url || window.location.origin,
         },
       });
-      return;
+      return { shown: true };
     }
   } catch {
     // Fallback to standard Notification constructor
@@ -80,7 +85,10 @@ export async function showBrainstineNotification(payload: PushNotificationPayloa
       }
       n.close();
     };
-  } catch {}
+    return { shown: true };
+  } catch (err) {
+    return { shown: false, reason: String(err) };
+  }
 }
 
 export function notifyDocumentSummaryCompleted(summaryTitle: string, summaryId?: string): void {

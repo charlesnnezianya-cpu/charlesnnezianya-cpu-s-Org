@@ -201,11 +201,24 @@ export function sanitizeStructuredSummary(summary: StructuredSummary): Structure
       ...(c.subsections
         ? {
             subsections: c.subsections
-              .map((sub) => ({
-                heading: cleanStr(sub.heading),
-                points: (sub.points || []).map(cleanStr).filter(Boolean),
-              }))
-              .filter((sub) => sub.heading && sub.points.length > 0),
+              .map((sub) => {
+                const nested = sub.nestedSubsections
+                  ?.map((nest) => ({
+                    heading: cleanStr(nest.heading),
+                    points: (nest.points || []).map(cleanStr).filter(Boolean),
+                  }))
+                  .filter((nest) => nest.heading && nest.points.length > 0);
+                return {
+                  heading: cleanStr(sub.heading),
+                  points: (sub.points || []).map(cleanStr).filter(Boolean),
+                  ...(nested && nested.length > 0 ? { nestedSubsections: nested } : {}),
+                };
+              })
+              .filter(
+                (sub) =>
+                  sub.heading &&
+                  (sub.points.length > 0 || (sub.nestedSubsections?.length ?? 0) > 0)
+              ),
           }
         : {}),
       ...(c.examples

@@ -1936,7 +1936,7 @@ export function QuizExamSystem({
                       scheduleProgressSync(activeQuiz.sessionId, idx, answersMap, true);
                     }}
                     aria-label={`Jump to question ${idx + 1}`}
-                    className={`h-7 min-w-7 rounded-md px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                    className={`min-h-9 min-w-9 sm:min-h-0 sm:min-w-7 sm:h-7 rounded-md px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
                       isCur
                         ? 'bg-[#0F1E3D] text-white ring-2 ring-blue-500 ring-offset-1 dark:bg-blue-600 dark:ring-cyan-400 dark:ring-offset-slate-950'
                         : qFeedback
@@ -2355,7 +2355,7 @@ export function QuizExamSystem({
                     persistLocalSnapshot(activeQuiz, currentIdx, answersMap, nextFlags);
                   }}
                   aria-pressed={isCurrentFlagged}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`inline-flex min-h-10 sm:min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                     isCurrentFlagged
                       ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-500/70 dark:bg-amber-950/50 dark:text-amber-300'
                       : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -2948,7 +2948,7 @@ export function QuizExamSystem({
             <div
               role="tablist"
               aria-label="Filter reviewed questions"
-              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 select-none dark:border-slate-800 dark:bg-slate-900"
+              className="flex w-full max-w-full items-center overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 select-none sm:inline-flex sm:w-auto dark:border-slate-800 dark:bg-slate-900"
             >
               {(
                 [
@@ -2963,7 +2963,7 @@ export function QuizExamSystem({
                   role="tab"
                   aria-selected={reviewFilter === tab.id}
                   onClick={() => setReviewFilter(tab.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-10 sm:min-h-8 flex-1 sm:flex-initial rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     reviewFilter === tab.id
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
@@ -3451,8 +3451,8 @@ export function QuizExamSystem({
                       </div>
                     ) : (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
                             <FileText className="h-6 w-6 text-blue-600 shrink-0 dark:text-cyan-400" aria-hidden="true" />
                             <div className="min-w-0">
                               <p className="truncate font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -3475,7 +3475,7 @@ export function QuizExamSystem({
                               stagedStoragePathRef.current = null;
                               if (fileInputRef.current) fileInputRef.current.value = '';
                             }}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            className="inline-flex min-h-10 sm:min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                           >
                             <Trash2 className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
                             <span>Remove</span>

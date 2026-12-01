@@ -174,8 +174,8 @@ export function FeatureShowcases({ onOpenAuth }: FeatureShowcasesProps) {
               Dense PDFs distilled into structured, easy-to-study notes.
             </h2>
             <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-base academic-selectable">
-              Select the exact sections you want to study, remove repetition, and organize key
-              concepts, definitions, formulas, and visual diagrams directly from your material.
+              Analyze the entire document automatically, preserve its topic and subtopic hierarchy,
+              remove repetition, and organize key concepts, definitions, formulas, and visual diagrams directly from your material.
             </p>
             <ul className="mt-6 space-y-2.5 text-sm text-slate-300">
               <li className="flex items-start gap-2.5">

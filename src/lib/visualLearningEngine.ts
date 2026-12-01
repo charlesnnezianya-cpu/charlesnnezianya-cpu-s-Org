@@ -1618,14 +1618,21 @@ function derivePillarTitle(text: string, fallbackIndex: number): { title: string
 }
 
 function buildInfographicCandidates(
-  summary: Partial<StructuredSummary>
+  summary: Partial<StructuredSummary>,
+  hasStrongDomainVisuals: boolean
 ): ScoredDiagramCandidate[] {
+  // Only offer a structural Topic Synthesis overview when the material lacks stronger
+  // domain visuals (charts, timelines, candlestick charts, scientific systems, comparisons).
+  // Per-concept decorative box infographics are omitted so learners see high-value diagrams.
+  if (hasStrongDomainVisuals) {
+    return [];
+  }
   const discipline = cleanDiagramText(summary.subjectArea || 'Academic Studies');
   const title = cleanDiagramText(summary.title || 'Study Topic');
   const candidates: ScoredDiagramCandidate[] = [];
   const concepts = summary.mainConcepts || [];
 
-  // 1. Overview Infographic when >= 3 main concepts exist across ANY discipline
+  // Overview Infographic only when >= 3 distinct substantive concepts exist
   if (concepts.length >= 3) {
     const toneCycle: DiagramNode['tone'][] = ['primary', 'accent', 'success', 'warning'];
     const pillars: InfographicPillar[] = concepts.slice(0, 5).map((c, idx) => {
@@ -1644,7 +1651,7 @@ function buildInfographicCandidates(
     const spec: EducationalDiagramSpec = {
       id: `diag-infographic-overview-${pillars.length}`,
       type: 'infographic',
-      title: `Topic Synthesis Infographic: ${cleanDiagramText(title, 44)}`,
+      title: `Topic Synthesis Overview: ${cleanDiagramText(title, 44)}`,
       subject: discipline,
       caption: 'Visual synthesis connecting the major themes, key facts, and takeaway of this study guide.',
       nodes: pillars.map((p) => ({
@@ -1670,65 +1677,11 @@ function buildInfographicCandidates(
       targetSection: 'overview',
       targetIndex: 0,
       visualType: 'infographic',
-      necessityReason: `Synthesizes ${pillars.length} core themes into a structured visual study map`,
-      visualScore: 76,
+      necessityReason: `Synthesizes ${pillars.length} core themes into a structured study map`,
+      visualScore: 68,
       keywords: tokenizeVisualKeywords(`${title} ${pillars.map((p) => `${p.title} ${p.detail}`).join(' ')}`),
     });
   }
-
-  // 2. Per-concept rich Infographic for dense conceptual sections (>= 3 substantive points)
-  concepts.forEach((c, cIdx) => {
-    const rawPts = [
-      ...c.sourcePoints,
-      ...(c.subsections || []).flatMap((s) => s.points.map((p) => `${s.heading}: ${p}`)),
-    ];
-    if (rawPts.length < 3) return;
-    const toneCycle: DiagramNode['tone'][] = ['primary', 'accent', 'success', 'warning'];
-    const pillars: InfographicPillar[] = rawPts.slice(0, 4).map((pt, idx) => {
-      const derived = derivePillarTitle(pt, idx);
-      return {
-        id: `pillar-c-${cIdx}-${idx + 1}`,
-        title: derived.title,
-        summary: derived.summary,
-        ...(derived.tag ? { metricOrTag: derived.tag } : {}),
-        detail: cleanDiagramText(pt),
-        tone: toneCycle[idx % toneCycle.length],
-      };
-    });
-
-    const spec: EducationalDiagramSpec = {
-      id: `diag-infographic-concept-${cIdx}-${pillars.length}`,
-      type: 'infographic',
-      title: `Concept Breakdown: ${cleanDiagramText(c.heading, 44)}`,
-      subject: discipline,
-      caption: 'Visual breakdown organizing core mechanisms, evidence, and applications within this concept.',
-      nodes: pillars.map((p) => ({
-        id: p.id,
-        label: p.title,
-        sublabel: p.metricOrTag,
-        detail: p.detail,
-        tone: p.tone,
-      })),
-      infographicSpec: {
-        centralTheme: cleanDiagramText(c.heading, 46),
-        disciplineLabel: discipline,
-        pillars,
-        synthesisTakeaway: c.examples?.[0]
-          ? `Applied Example: ${cleanDiagramText(c.examples[0], 125)}`
-          : undefined,
-      },
-    };
-
-    candidates.push({
-      spec,
-      targetSection: 'concepts',
-      targetIndex: cIdx,
-      visualType: 'infographic',
-      necessityReason: `Organizes ${pillars.length} dimensions of ${cleanDiagramText(c.heading, 34)} visually`,
-      visualScore: 74,
-      keywords: tokenizeVisualKeywords(`${c.heading} ${pillars.map((p) => `${p.title} ${p.detail}`).join(' ')}`),
-    });
-  });
 
   return candidates;
 }
@@ -1737,7 +1690,7 @@ function collectProgrammaticCandidates(
   summary: Partial<StructuredSummary>,
   conceptHeading?: string
 ): ScoredDiagramCandidate[] {
-  const allCandidates: ScoredDiagramCandidate[] = [
+  const domainCandidates: ScoredDiagramCandidate[] = [
     ...buildCandlestickCandidates(summary),
     ...buildTimelineCandidates(summary),
     ...buildDataChartCandidates(summary),
@@ -1745,7 +1698,20 @@ function collectProgrammaticCandidates(
     ...buildConceptMapCandidates(summary),
     ...buildComparisonMatrixCandidates(summary),
     ...buildScientificSystemCandidates(summary),
-    ...buildInfographicCandidates(summary),
+  ];
+  const hasStrongDomainVisuals = domainCandidates.some(
+    (c) =>
+      c.visualScore >= 72 &&
+      (c.spec.type === 'candlestick_chart' ||
+        c.spec.type === 'timeline' ||
+        c.spec.type === 'data_chart' ||
+        c.spec.type === 'process_flow' ||
+        c.spec.type === 'comparison_matrix' ||
+        c.spec.type === 'scientific_system')
+  );
+  const allCandidates: ScoredDiagramCandidate[] = [
+    ...domainCandidates,
+    ...buildInfographicCandidates(summary, hasStrongDomainVisuals),
   ];
 
   // Fallback concept map if 2 concepts exist and no richer visual matched

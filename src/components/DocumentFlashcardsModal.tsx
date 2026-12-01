@@ -318,27 +318,27 @@ export function DocumentFlashcardsModal({
     >
       <div className="relative flex h-[92vh] max-h-[820px] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden dark:border-slate-800 dark:bg-[#0D162B]">
         {/* Top Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-cyan-400">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-cyan-400">
               <Layers className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white sm:text-lg">
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-base font-bold text-slate-900 dark:text-white sm:text-lg">
                 Document Flashcards
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                 Extracted directly from <span className="font-medium">{summary.title}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={handleShuffle}
               title="Shuffle Flashcards"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Shuffle className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Shuffle</span>
@@ -347,7 +347,7 @@ export function DocumentFlashcardsModal({
               type="button"
               onClick={onClose}
               aria-label="Close Flashcards"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
             >
               <X className="h-5 w-5" />
             </button>
@@ -355,8 +355,8 @@ export function DocumentFlashcardsModal({
         </div>
 
         {/* Filter Bar & Progress Indicator */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 sm:px-6 dark:border-slate-800/80 dark:bg-slate-900/40">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 sm:px-6 dark:border-slate-800/80 dark:bg-slate-900/40">
+          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
             {categories.map((cat) => {
               const count = cat === 'All' ? cards.length : cards.filter((c) => c.category === cat).length;
               const isSelected = selectedCategory === cat;
@@ -369,7 +369,7 @@ export function DocumentFlashcardsModal({
                     setCurrentIndex(0);
                     setIsFlipped(false);
                   }}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`min-h-9 sm:min-h-0 shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     isSelected
                       ? 'bg-blue-600 text-white shadow-xs dark:bg-blue-500'
                       : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -444,7 +444,7 @@ export function DocumentFlashcardsModal({
                     handleFlip();
                   }
                 }}
-                className={`group relative flex min-h-[300px] sm:min-h-[340px] w-full cursor-pointer flex-col justify-between rounded-2xl border p-6 sm:p-8 transition-all duration-200 select-none shadow-md ${
+                className={`group relative flex min-h-[260px] sm:min-h-[340px] w-full cursor-pointer flex-col justify-between rounded-2xl border p-4 sm:p-8 transition-all duration-200 select-none shadow-md ${
                   isFlipped
                     ? 'border-blue-300 bg-blue-50/40 hover:border-blue-400 dark:border-blue-900/60 dark:bg-blue-950/20 dark:hover:border-blue-800'
                     : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-lg dark:border-slate-800 dark:bg-[#0B1222] dark:hover:border-slate-700'
@@ -490,9 +490,12 @@ export function DocumentFlashcardsModal({
                 </div>
 
                 {/* Bottom Card Footer */}
-                <div className="flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800/70">
-                  <span className="text-[11px] text-slate-400">
+                <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800/70">
+                  <span className="hidden text-[11px] text-slate-400 sm:inline">
                     Space / Click to Flip · Arrow Keys to Navigate
+                  </span>
+                  <span className="text-[11px] text-slate-400 sm:hidden">
+                    Tap card to flip
                   </span>
 
                   {masteredIds.has(currentCard.id) && (
@@ -505,11 +508,11 @@ export function DocumentFlashcardsModal({
               </div>
 
               {/* Action Buttons Below Card */}
-              <div className="mt-5 flex items-center justify-between gap-3">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={handlePrev}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <ChevronLeft className="h-4 w-4" />
                   <span>Previous</span>
@@ -518,7 +521,7 @@ export function DocumentFlashcardsModal({
                 <button
                   type="button"
                   onClick={() => toggleMastered(currentCard.id)}
-                  className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 sm:px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                     masteredIds.has(currentCard.id)
                       ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
                       : 'border border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-emerald-700'
@@ -531,7 +534,7 @@ export function DocumentFlashcardsModal({
                 <button
                   type="button"
                   onClick={handleNext}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <span>Next</span>
                   <ChevronRight className="h-4 w-4" />

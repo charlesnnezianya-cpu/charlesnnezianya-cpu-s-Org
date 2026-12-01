@@ -89,6 +89,16 @@ function formatReadableOAuthError(
   const combined = `${errorCode} ${errorSubCode} ${errorDescription}`.toLowerCase();
 
   if (
+    combined.includes('otp_expired') ||
+    combined.includes('email link') ||
+    combined.includes('expired') ||
+    combined.includes('token') ||
+    combined.includes('invalid_grant') ||
+    combined.includes('otp_disabled')
+  ) {
+    return 'That sign-in or verification link has expired or is invalid. Please request a new link.';
+  }
+  if (
     combined.includes('redirect_uri_mismatch') ||
     combined.includes('deleted_client') ||
     combined.includes('invalid_client') ||
@@ -243,6 +253,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const created = await upsertUserProfile({
         id: authUser.id,
         email: authUser.email || '',
+        phone: authUser.phone || (authUser.user_metadata?.phone as string | undefined) || null,
         display_name: fallbackName,
       });
       setProfile(created);

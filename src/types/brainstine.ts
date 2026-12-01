@@ -163,6 +163,10 @@ export interface MainConceptSection {
   subsections?: Array<{
     heading: string;
     points: string[];
+    nestedSubsections?: Array<{
+      heading: string;
+      points: string[];
+    }>;
   }>;
 }
 

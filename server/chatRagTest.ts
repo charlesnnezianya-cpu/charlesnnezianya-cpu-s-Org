@@ -258,7 +258,27 @@ Constraint-Satisfaction Problems require assigning values to variables so that a
   assert(s11Pages.has(2) && s11Pages.has(3), 'Scenario 11 comparison must retrieve both Page 2 and Page 3');
   console.log(`Test 11 [Comparison Intent & Cross-Page Evidence]: PASS (Pages: ${Array.from(s11Pages).sort().join(', ')})`);
 
-  console.log('\n[ChatRAG Test Suite] ALL 11 UNIT TESTS PASSED SUCCESSFULLY!');
+  // Scenario 12: Attached document resolved via attachedDocumentId + paraphrased stem query
+  const s12 = await buildChatRagContext({
+    message: 'Explain how chloroplast pigments synthesize sugars from light photons?',
+    history: [],
+    studyMaterials: [
+      {
+        id: 'mat-bio-101',
+        userId: 'student-1',
+        title: bioDoc.title,
+        extractedText: bioText,
+      },
+    ],
+    attachedDocumentId: 'mat-bio-101',
+    userId: 'student-1',
+    hasImage: false,
+  });
+  assert.strictEqual(s12.knowledgeSource, 'study_materials', 'Scenario 12 should ground paraphrased query in attached document');
+  assert(s12.sources.length >= 1, 'Scenario 12 must retrieve attached document passages via attachedDocumentId');
+  console.log(`Test 12 [AttachedDocumentId Resolution & Stem Retrieval]: PASS (${s12.sources.length} passages)`);
+
+  console.log('\n[ChatRAG Test Suite] ALL 12 UNIT TESTS PASSED SUCCESSFULLY!');
 }
 
 runChatRagTests().catch((err) => {

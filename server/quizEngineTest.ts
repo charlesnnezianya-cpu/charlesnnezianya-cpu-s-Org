@@ -246,6 +246,28 @@ Higher kinetic energy transfer results in elevated surface temperature downstrea
   );
   console.log('Test 8 [Table Interpretation, Multi-Step Causal Chains, Classification EXCEPT & Proportionality]: PASS');
 
+  // 9. Grammatical infinitive check after "Impaired ability to ..."
+  const sfDoc = `## Cellular Organelles
+Mitochondrion synthesizes cellular ATP molecules through aerobic oxidative phosphorylation.
+Ribosome translates messenger RNA codons into polypeptide chains on rough membranes.
+Lysosome breaks down worn cellular organelles using hydrolytic digestive enzymes.
+Chloroplast captures solar light energy to produce glucose molecules via photosynthesis.`;
+  const sfQuestions = generateGroundedQuizQuestions(sfDoc, 8, 'advanced', {
+    title: 'Organelle Functions',
+    assessmentMode: 'practice',
+  });
+  for (const q of sfQuestions) {
+    for (const opt of q.options || []) {
+      assert.ok(
+        !/\bImpaired ability to (?:synthesizes|translates|breaks|captures|produces|catalyzes|converts|regulates)\b/i.test(
+          opt
+        ),
+        `Option must use base infinitive after "Impaired ability to", got "${opt}"`
+      );
+    }
+  }
+  console.log('Test 9 [Scenario Infinitive Option Grammar Verification]: PASS');
+
   console.log('[QuizEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 

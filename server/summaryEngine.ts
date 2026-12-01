@@ -97,6 +97,14 @@ export function buildDocumentSummaryMarkdown(
           for (const subPt of sub.points) {
             lines.push(`- ${subPt}`);
           }
+          if (sub.nestedSubsections && sub.nestedSubsections.length > 0) {
+            for (const nest of sub.nestedSubsections) {
+              lines.push(`##### ${nest.heading}`);
+              for (const nestPt of nest.points) {
+                lines.push(`- ${nestPt}`);
+              }
+            }
+          }
         }
       }
       if (item.examples && item.examples.length > 0) {
@@ -446,10 +454,16 @@ function buildSectionPointsAndSubsections(
   topicNode?: KnowledgeTopicNode
 ): {
   sourcePoints: string[];
-  subsections: Array<{ heading: string; points: string[] }>;
+  subsections: Array<{
+    heading: string;
+    points: string[];
+    nestedSubsections?: Array<{ heading: string; points: string[] }>;
+  }>;
 } {
   const ordered = [...selectedUnits].sort((a, b) => a.orderIndex - b.orderIndex);
-  const hasExplicitSubheadings = ordered.some((u) => Boolean(u.subheading));
+  const hasExplicitSubheadings =
+    ordered.some((u) => Boolean(u.subheading)) ||
+    Boolean(topicNode?.subtopics.some((s) => s.isExplicit && Boolean(s.heading)));
 
   // If topicNode derived clean internal subtopics for sprawling un-subheaded sections (>= 10 units), use them in Detailed/Comprehensive
   if (
@@ -476,10 +490,12 @@ function buildSectionPointsAndSubsections(
             .filter(Boolean),
         };
       })
-      .filter((sub): sub is { heading: string; points: string[] } => Boolean(sub && sub.heading && sub.points.length > 0));
+      .filter(
+        (sub): sub is { heading: string; points: string[] } =>
+          Boolean(sub && sub.heading && sub.points.length > 0)
+      );
 
     if (subsections.length >= 2) {
-      // Promote first point into section lead so section always reads cleanly, keep remaining subsections
       const firstLead = subsections[0]?.points[0];
       return {
         sourcePoints: firstLead ? [firstLead] : [],
@@ -515,6 +531,40 @@ function buildSectionPointsAndSubsections(
     }
   }
 
+  // Ensure explicit hierarchical subtopics (Depth 2 & Depth 3) from topicNode aren't starved out if score filtering skipped some
+  if (topicNode && summaryLevel !== 'short') {
+    for (const sub of topicNode.subtopics) {
+      if (!sub.isExplicit || !sub.heading || sub.units.length === 0) continue;
+      if (!subMap.has(sub.heading)) {
+        const topSubUnits = [...sub.units]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, summaryLevel === 'comprehensive' ? 4 : 2)
+          .sort((a, b) => a.orderIndex - b.orderIndex);
+        subMap.set(sub.heading, topSubUnits);
+      }
+      if (sub.subtopics && sub.subtopics.length > 0) {
+        const existingSubUnits = subMap.get(sub.heading) || [];
+        const existingNestedSet = new Set(
+          existingSubUnits
+            .map((u) => u.subSubheading?.toLowerCase())
+            .filter((h): h is string => Boolean(h))
+        );
+        for (const nested of sub.subtopics) {
+          if (!nested.isExplicit || !nested.heading || nested.units.length === 0) continue;
+          if (!existingNestedSet.has(nested.heading.toLowerCase())) {
+            const topNestedUnits = [...nested.units]
+              .sort((a, b) => b.score - a.score)
+              .slice(0, summaryLevel === 'comprehensive' ? 3 : 1)
+              .sort((a, b) => a.orderIndex - b.orderIndex);
+            existingSubUnits.push(...topNestedUnits);
+            existingNestedSet.add(nested.heading.toLowerCase());
+          }
+        }
+        subMap.set(sub.heading, existingSubUnits);
+      }
+    }
+  }
+
   const topPoints = fuseRelatedUnits(topUnits, summaryLevel, {
     maxItems: Math.max(1, maxPoints),
     definitions,
@@ -523,17 +573,63 @@ function buildSectionPointsAndSubsections(
     .filter(Boolean);
 
   const subLimitPerGroup = summaryLevel === 'short' ? 1 : summaryLevel === 'detailed' ? 3 : 5;
+  const nestedLimit = summaryLevel === 'short' ? 1 : summaryLevel === 'detailed' ? 2 : 4;
+
   const subsections = Array.from(subMap.entries())
-    .map(([heading, units]) => ({
-      heading: sanitizeLabelFn(heading),
-      points: fuseRelatedUnits(units, summaryLevel, {
+    .map(([heading, units]) => {
+      const hasDepth3 = units.some((u) => Boolean(u.subSubheading));
+      if (!hasDepth3) {
+        const points = fuseRelatedUnits(units, summaryLevel, {
+          maxItems: subLimitPerGroup,
+          definitions,
+        })
+          .map(sanitizeProseFn)
+          .filter(Boolean);
+        return {
+          heading: sanitizeLabelFn(heading),
+          points,
+        };
+      }
+
+      const directUnits = units.filter((u) => !u.subSubheading);
+      const nestedMap = new Map<string, AnalyzedUnit[]>();
+      for (const u of units) {
+        if (!u.subSubheading) continue;
+        const arr = nestedMap.get(u.subSubheading) || [];
+        arr.push(u);
+        nestedMap.set(u.subSubheading, arr);
+      }
+
+      const points = fuseRelatedUnits(directUnits, summaryLevel, {
         maxItems: subLimitPerGroup,
         definitions,
       })
         .map(sanitizeProseFn)
-        .filter(Boolean),
-    }))
-    .filter((sub) => sub.heading && sub.points.length > 0);
+        .filter(Boolean);
+
+      const nestedSubsections = Array.from(nestedMap.entries())
+        .map(([nestedHeading, nestedUnits]) => ({
+          heading: sanitizeLabelFn(nestedHeading),
+          points: fuseRelatedUnits(nestedUnits, summaryLevel, {
+            maxItems: nestedLimit,
+            definitions,
+          })
+            .map(sanitizeProseFn)
+            .filter(Boolean),
+        }))
+        .filter((nest) => nest.heading && nest.points.length > 0);
+
+      return {
+        heading: sanitizeLabelFn(heading),
+        points,
+        ...(nestedSubsections.length > 0 ? { nestedSubsections } : {}),
+      };
+    })
+    .filter(
+      (sub) =>
+        sub.heading &&
+        (sub.points.length > 0 || (sub.nestedSubsections?.length ?? 0) > 0)
+    );
 
   return {
     sourcePoints: topPoints,
@@ -601,9 +697,6 @@ export function generateExtractiveSummary(
 
   // Explicit Hierarchical Knowledge Reconstruction BEFORE note prose generation
   const hierarchy = reconstructKnowledgeHierarchy(profile);
-  const topicNodeByHeading = new Map<string, KnowledgeTopicNode>(
-    hierarchy.topics.map((t) => [t.heading.toLowerCase(), t])
-  );
 
   const dedupedUnits = profile.units;
 
@@ -976,12 +1069,12 @@ export function generateExtractiveSummary(
 
   const novelOverride = summaryLevel === 'short' ? Infinity : 3;
 
-  if (profile.sections.length > 0) {
+  if (hierarchy.topics.length > 0) {
     const processHeadingsSet = new Set(
       processesAndMechanisms.map((p) => p.heading.toLowerCase())
     );
-    const substantiveSections = profile.sections.filter((sec) => {
-      const lowerHeading = sec.heading.toLowerCase();
+    const substantiveTopics = hierarchy.topics.filter((topic) => {
+      const lowerHeading = topic.heading.toLowerCase();
       const isClassificationSection = classificationsAndTypes.some(
         (c) =>
           c.topic.toLowerCase() === lowerHeading ||
@@ -991,14 +1084,13 @@ export function generateExtractiveSummary(
       if (isClassificationSection || processHeadingsSet.has(lowerHeading)) {
         alreadyCoveredHeadings.add(lowerHeading);
       }
-      const nonRedundant = sec.units.filter(
+      const nonRedundant = topic.units.filter(
         (u) => !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.58, 0.78, novelOverride)
       );
       if (nonRedundant.length > 0) return true;
 
-      // Preserve explicit document headings when their sentences went to Definitions (avoid omitting small sections),
-      // as long as the section is not purely a Classification/Process/Overview block
-      const nonOverviewUnits = sec.units.filter(
+      // Preserve explicit hierarchical topics even when definitions were extracted cleanly
+      const nonOverviewUnits = topic.units.filter(
         (u) => !overviewFingerprints.includes(u.fingerprint) && !classificationFingerprints.has(u.fingerprint)
       );
       if (!isClassificationSection && !processHeadingsSet.has(lowerHeading) && nonOverviewUnits.length > 0) {
@@ -1008,10 +1100,11 @@ export function generateExtractiveSummary(
       return false;
     });
 
-    // Stratified selection ensures beginning, middle, AND ending chapters are represented
-    const chosenSections = selectDistributedSections(substantiveSections, limits.concepts);
+    // Stratified selection ensures beginning, middle, AND ending parent topics are represented
+    const chosenTopics = selectDistributedSections(substantiveTopics, limits.concepts);
 
-    for (const sec of chosenSections) {
+    for (const topicNode of chosenTopics) {
+      const sec = topicNode;
       const nonRedundantUnits = sec.units.filter(
         (u) => !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.58, 0.78, novelOverride)
       );
@@ -1027,32 +1120,48 @@ export function generateExtractiveSummary(
               .slice(0, 1);
       if (fallbackTopUnits.length === 0) continue;
 
-      const topicNode = topicNodeByHeading.get(sec.heading.toLowerCase());
+      const explicitSubCount = topicNode.subtopics.filter((s) => s.isExplicit && Boolean(s.heading)).length;
       const secPointsBudget =
         summaryLevel === 'comprehensive'
-          ? Math.max(limits.pointsPerConcept, Math.min(16, fallbackTopUnits.length))
-          : limits.pointsPerConcept;
+          ? Math.max(limits.pointsPerConcept, Math.min(18, fallbackTopUnits.length))
+          : explicitSubCount >= 2 && summaryLevel === 'detailed'
+            ? Math.max(limits.pointsPerConcept, Math.min(12, fallbackTopUnits.length))
+            : limits.pointsPerConcept;
 
-      // Pick top-scored candidate pool (slightly broader than secPointsBudget so fusion can merge related ones)
+      // Pick top-scored candidate pool (broad enough to preserve every explicit child subtopic cleanly)
+      const poolSliceLimit =
+        explicitSubCount >= 2 && summaryLevel !== 'short'
+          ? Math.max(secPointsBudget + 5, explicitSubCount * 3)
+          : nonRedundantUnits.length > 0
+            ? secPointsBudget + 3
+            : 1;
       const candidateGroup = [...fallbackTopUnits]
         .sort((a, b) => b.score - a.score)
-        .slice(0, nonRedundantUnits.length > 0 ? secPointsBudget + 3 : 1)
+        .slice(0, poolSliceLimit)
         .sort((a, b) => a.orderIndex - b.orderIndex);
 
-      // Enrich with cross-page distant related units whose home section isn't already included (avoid duplicating rendered chapters)
-      const chosenHeadingSet = new Set(chosenSections.map((s) => s.heading.toLowerCase()));
+      const chosenHeadingSet = new Set(chosenTopics.map((s) => s.heading.toLowerCase()));
+      const allTopicHeadingSet = new Set(hierarchy.topics.map((s) => s.heading.toLowerCase()));
       if (summaryLevel !== 'short') {
         if (topicNode && topicNode.distantRelatedUnits.length > 0) {
           for (const distU of topicNode.distantRelatedUnits) {
             if (candidateGroup.length >= secPointsBudget + 4) break;
-            if (distU.sectionHeading && chosenHeadingSet.has(distU.sectionHeading.toLowerCase())) {
+            if (
+              distU.sectionHeading &&
+              (chosenHeadingSet.has(distU.sectionHeading.toLowerCase()) ||
+                allTopicHeadingSet.has(distU.sectionHeading.toLowerCase()))
+            ) {
               continue;
             }
             if (
               !candidateGroup.includes(distU) &&
               !isRedundantAgainstPool(distU.formattedText, distU.tokens, usedPool, 0.56, 0.76, novelOverride)
             ) {
-              candidateGroup.push(distU);
+              candidateGroup.push(
+                distU.subheading || distU.subSubheading
+                  ? { ...distU, subheading: null, subSubheading: null }
+                  : distU
+              );
             }
           }
         }
@@ -1069,11 +1178,18 @@ export function generateExtractiveSummary(
                 (u) =>
                   cluster.unitIndices.includes(u.orderIndex) &&
                   u.sectionHeading !== sec.heading &&
+                  (!u.sectionHeading ||
+                    (!chosenHeadingSet.has(u.sectionHeading.toLowerCase()) &&
+                      !allTopicHeadingSet.has(u.sectionHeading.toLowerCase()))) &&
                   !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.56, 0.76, novelOverride) &&
                   !candidateGroup.includes(u)
               );
               if (foreignUnit && candidateGroup.length < secPointsBudget + 4) {
-                candidateGroup.push(foreignUnit);
+                candidateGroup.push(
+                  foreignUnit.subheading || foreignUnit.subSubheading
+                    ? { ...foreignUnit, subheading: null, subSubheading: null }
+                    : foreignUnit
+                );
                 break;
               }
             }
@@ -1096,6 +1212,10 @@ export function generateExtractiveSummary(
         markUsed(u.formattedText, u.tokens);
       }
       sourcePoints.forEach((pt) => markUsed(pt));
+      for (const sub of subsections) {
+        sub.points.forEach((pt) => markUsed(pt));
+        sub.nestedSubsections?.forEach((nest) => nest.points.forEach((pt) => markUsed(pt)));
+      }
 
       const attachedExamples =
         summaryLevel !== 'short' ? attachExamplesToHeading(sec.heading, candidateGroup) : [];
@@ -1517,7 +1637,7 @@ export function generateExtractiveSummary(
     }
   }
 
-  // Pass 1: Section & Subtopic Completeness Audit and Auto-Recovery
+  // Pass 1: Hierarchy-Aware Topic & Subtopic Completeness Audit and Auto-Recovery
   const coveredSectionTitles = new Set<string>([
     ...Array.from(alreadyCoveredHeadings),
     ...mainConcepts.map((c) => c.heading.toLowerCase()),
@@ -1526,12 +1646,12 @@ export function generateExtractiveSummary(
   ]);
 
   let substantiveSectionsConsidered = 0;
-  if (profile.sections.length > 0) {
-    for (const sec of profile.sections) {
-      if (sec.units.length === 0) continue;
+  if (hierarchy.topics.length > 0) {
+    for (const topicNode of hierarchy.topics) {
+      if (topicNode.units.length === 0) continue;
       substantiveSectionsConsidered++;
-      const lowerHeading = sec.heading.toLowerCase();
-      const allUnitsAlreadyCovered = sec.units.every(
+      const lowerHeading = topicNode.heading.toLowerCase();
+      const allUnitsAlreadyCovered = topicNode.units.every(
         (u) =>
           classificationFingerprints.has(u.fingerprint) ||
           isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.6, 0.8)
@@ -1550,30 +1670,130 @@ export function generateExtractiveSummary(
         coveredSectionTitles.add(lowerHeading);
       } else {
         const shouldRecoverShort =
-          summaryLevel === 'short' && sec.units.length >= 3 && mainConcepts.length < 5;
+          summaryLevel === 'short' && topicNode.units.length >= 3 && mainConcepts.length < 5;
         if (summaryLevel !== 'short' || shouldRecoverShort) {
-          const recoverBudget = summaryLevel === 'comprehensive' ? 5 : summaryLevel === 'detailed' ? 2 : 1;
-          const topRecover = [...sec.units]
+          const recoverBudget =
+            summaryLevel === 'comprehensive' ? 6 : summaryLevel === 'detailed' ? 3 : 1;
+          const topRecover = [...topicNode.units]
             .filter((u) => !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.72, 0.86, 2))
             .sort((a, b) => b.score - a.score)
             .slice(0, recoverBudget)
             .sort((a, b) => a.orderIndex - b.orderIndex);
-          const fusedRecover = fuseRelatedUnits(topRecover, summaryLevel, {
-            maxItems: recoverBudget,
-            definitions: profile.definitions,
-          })
-            .map(sanitizeOut)
-            .filter(Boolean);
+          const { sourcePoints: recPoints, subsections: recSubsections } =
+            buildSectionPointsAndSubsections(
+              topRecover,
+              summaryLevel,
+              profile.definitions,
+              recoverBudget,
+              sanitizeOut,
+              sanitizeLabel,
+              topicNode
+            );
 
-          if (fusedRecover.length > 0) {
+          if (recPoints.length > 0 || recSubsections.length > 0) {
             mainConcepts.push({
-              heading: sanitizeLabel(sec.heading),
-              sourcePoints: fusedRecover,
+              heading: sanitizeLabel(topicNode.heading),
+              sourcePoints: recPoints,
               aiClarification: '',
+              ...(recSubsections.length > 0 ? { subsections: recSubsections } : {}),
             });
             coveredSectionTitles.add(lowerHeading);
             for (const u of topRecover) markUsed(u.formattedText, u.tokens);
-            validationNotes.push(`Recovered section during completeness check: ${sec.heading}`);
+            validationNotes.push(`Recovered hierarchical topic during completeness check: ${topicNode.heading}`);
+          }
+        }
+      }
+
+      // Verify explicit Depth 2 & Depth 3 subtopics under this parent topic stay nested inside parent (never orphaned)
+      if (summaryLevel !== 'short') {
+        const parentConcept = mainConcepts.find(
+          (mc) => mc.heading.toLowerCase() === lowerHeading
+        );
+        if (parentConcept) {
+          parentConcept.subsections = parentConcept.subsections || [];
+          const existingSubMap = new Map(
+            parentConcept.subsections.map((s) => [s.heading.toLowerCase(), s])
+          );
+          for (const sub of topicNode.subtopics) {
+            if (!sub.isExplicit || !sub.heading || sub.units.length === 0) continue;
+            const subLower = sanitizeLabel(sub.heading).toLowerCase();
+            const existingSub = existingSubMap.get(subLower);
+            if (existingSub) {
+              // Ensure explicit Depth 3 children nested inside this Depth 2 subtopic are not dropped
+              if (sub.subtopics && sub.subtopics.length > 0) {
+                const existingNestedSet = new Set(
+                  (existingSub.nestedSubsections || []).map((n) => n.heading.toLowerCase())
+                );
+                for (const nested of sub.subtopics) {
+                  if (!nested.isExplicit || !nested.heading || nested.units.length === 0) continue;
+                  const nestLower = sanitizeLabel(nested.heading).toLowerCase();
+                  if (existingNestedSet.has(nestLower)) continue;
+                  const recNestedBudget = summaryLevel === 'comprehensive' ? 3 : 1;
+                  const topNestedUnits = [...nested.units]
+                    .sort((a, b) => b.score - a.score)
+                    .slice(0, recNestedBudget)
+                    .sort((a, b) => a.orderIndex - b.orderIndex);
+                  const nestedPts = fuseRelatedUnits(topNestedUnits, summaryLevel, {
+                    maxItems: recNestedBudget,
+                    definitions: profile.definitions,
+                  })
+                    .map(sanitizeOut)
+                    .filter(Boolean);
+                  if (nestedPts.length > 0) {
+                    existingSub.nestedSubsections = existingSub.nestedSubsections || [];
+                    existingSub.nestedSubsections.push({
+                      heading: sanitizeLabel(nested.heading),
+                      points: nestedPts,
+                    });
+                    existingNestedSet.add(nestLower);
+                    topNestedUnits.forEach((u) => markUsed(u.formattedText, u.tokens));
+                    validationNotes.push(
+                      `Preserved nested Depth-3 subtopic "${nested.heading}" under "${sub.heading}"`
+                    );
+                  }
+                }
+              }
+              continue;
+            }
+            const recSubBudget = summaryLevel === 'comprehensive' ? 4 : 2;
+            const topSubUnits = [...sub.units]
+              .sort((a, b) => b.score - a.score)
+              .slice(0, Math.max(recSubBudget, (sub.subtopics?.length || 0) * 2))
+              .sort((a, b) => a.orderIndex - b.orderIndex);
+            const builtSub = buildSectionPointsAndSubsections(
+              topSubUnits,
+              summaryLevel,
+              profile.definitions,
+              recSubBudget,
+              sanitizeOut,
+              sanitizeLabel
+            );
+            const recoveredEntry =
+              builtSub.subsections.find((s) => s.heading.toLowerCase() === subLower) ||
+              builtSub.subsections[0];
+            const recoveredPoints =
+              recoveredEntry?.points ||
+              fuseRelatedUnits(topSubUnits, summaryLevel, {
+                maxItems: recSubBudget,
+                definitions: profile.definitions,
+              })
+                .map(sanitizeOut)
+                .filter(Boolean);
+            if (recoveredPoints.length > 0 || (recoveredEntry?.nestedSubsections?.length ?? 0) > 0) {
+              const newEntry = {
+                heading: sanitizeLabel(sub.heading),
+                points: recoveredPoints,
+                ...(recoveredEntry?.nestedSubsections?.length
+                  ? { nestedSubsections: recoveredEntry.nestedSubsections }
+                  : {}),
+              };
+              parentConcept.subsections.push(newEntry);
+              existingSubMap.set(subLower, newEntry);
+              topSubUnits.forEach((u) => markUsed(u.formattedText, u.tokens));
+              validationNotes.push(
+                `Nested missing subtopic "${sub.heading}" under parent "${topicNode.heading}"`
+              );
+            }
           }
         }
       }
@@ -1632,7 +1852,15 @@ export function generateExtractiveSummary(
     const renderedCorpusTokens = contentTokens(
       [
         topicOverview,
-        ...mainConcepts.flatMap((c) => [c.heading, ...c.sourcePoints, ...(c.subsections?.flatMap((s) => s.points) ?? [])]),
+        ...mainConcepts.flatMap((c) => [
+          c.heading,
+          ...c.sourcePoints,
+          ...(c.subsections?.flatMap((s) => [
+            s.heading,
+            ...s.points,
+            ...(s.nestedSubsections?.flatMap((n) => [n.heading, ...n.points]) ?? []),
+          ]) ?? []),
+        ]),
         ...importantDefinitions.map((d) => `${d.term} ${d.definition}`),
         ...classificationsAndTypes.flatMap((c) => [c.topic, ...c.types.map((t) => `${t.name} ${t.explanation}`)]),
         ...processesAndMechanisms.flatMap((p) => p.steps),
@@ -1723,10 +1951,10 @@ export function generateExtractiveSummary(
     ...classificationsAndTypes.map((c) => c.topic.toLowerCase()),
     ...processesAndMechanisms.map((p) => p.heading.toLowerCase()),
   ]);
-  for (const sec of profile.sections) {
-    if (sec.units.length < 2) continue;
-    const lowerHeading = sec.heading.toLowerCase();
-    const allUnitsNowCovered = sec.units.every(
+  for (const topicNode of hierarchy.topics) {
+    if (topicNode.units.length < 2) continue;
+    const lowerHeading = topicNode.heading.toLowerCase();
+    const allUnitsNowCovered = topicNode.units.every(
       (u) =>
         classificationFingerprints.has(u.fingerprint) ||
         isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.6, 0.8)
@@ -1740,7 +1968,7 @@ export function generateExtractiveSummary(
           c.types.some((t) => lowerHeading.includes(t.name.toLowerCase()))
       );
     if (!covered) {
-      postRepairMissingTopics.push(sec.heading);
+      postRepairMissingTopics.push(topicNode.heading);
     } else {
       finalCoveredHeadingSet.add(lowerHeading);
     }

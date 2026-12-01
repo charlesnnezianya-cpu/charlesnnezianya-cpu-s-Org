@@ -46,13 +46,13 @@ export function ProfileSettingsView() {
     setSavingName(true);
     try {
       await updateDisplayName(trimmedName);
-      if (user) {
+      if (user && theme) {
         await upsertUserProfile({
           id: user.id,
           email: user.email || profile?.email || '',
           display_name: trimmedName,
           theme_preference: theme,
-        });
+        }).catch(() => {});
       }
       setFeedback({ type: 'success', text: 'Profile and preferences updated.' });
     } catch (err: unknown) {
@@ -110,14 +110,23 @@ export function ProfileSettingsView() {
     }
   };
 
-  const handleTestNotification = () => {
-    showBrainstineNotification({
+  const handleTestNotification = async () => {
+    const res = await showBrainstineNotification({
       title: 'Brainstine Test Notification',
       body: 'Push notifications are fully operational! You will receive updates for completed summaries and AI replies.',
       tag: 'test-notification',
       url: window.location.origin,
     });
-    setFeedback({ type: 'success', text: 'Test notification dispatched.' });
+    if (res.shown) {
+      setFeedback({ type: 'success', text: 'Test notification dispatched.' });
+    } else {
+      setFeedback({
+        type: 'error',
+        text: res.reason === 'denied' || res.reason === 'disabled'
+          ? 'Notifications are currently disabled or blocked in your browser settings.'
+          : 'Could not dispatch test notification right now.',
+      });
+    }
   };
 
   return (
@@ -244,8 +253,8 @@ export function ProfileSettingsView() {
         </div>
 
         <div className="mt-5 space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
               <p className="text-xs font-medium text-slate-900 select-none dark:text-white">
                 Background Push Notifications
               </p>
@@ -253,7 +262,7 @@ export function ProfileSettingsView() {
                 Receive real-time alerts when document summaries are ready or AI tutor replies.
               </p>
             </div>
-            <label className="relative inline-flex cursor-pointer items-center">
+            <label className="relative inline-flex shrink-0 cursor-pointer items-center">
               <input
                 type="checkbox"
                 checked={pushEnabled}
@@ -349,7 +358,16 @@ export function ProfileSettingsView() {
         </div>
         <button
           type="button"
-          onClick={() => signOut()}
+          onClick={async () => {
+            try {
+              await signOut();
+            } catch (err: unknown) {
+              setFeedback({
+                type: 'error',
+                text: sanitizeUserErrorMessage(err, 'signing out'),
+              });
+            }
+          }}
           className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 select-none sm:min-h-9 sm:w-auto dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950"
         >
           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
