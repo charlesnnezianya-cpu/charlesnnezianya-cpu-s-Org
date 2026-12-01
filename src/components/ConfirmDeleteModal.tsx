@@ -8,6 +8,7 @@ interface ConfirmDeleteModalProps {
   description: string;
   confirmLabel?: string;
   busy?: boolean;
+  error?: string | null;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -19,6 +20,7 @@ export function ConfirmDeleteModal({
   description,
   confirmLabel = 'Delete Permanently',
   busy = false,
+  error = null,
   onConfirm,
   onCancel,
 }: ConfirmDeleteModalProps) {
@@ -63,6 +65,16 @@ export function ConfirmDeleteModal({
             </p>
           </div>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
         <div className="mt-6 flex flex-col-reverse gap-2.5 select-none sm:flex-row sm:items-center sm:justify-end">
           <button

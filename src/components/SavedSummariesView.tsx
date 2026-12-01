@@ -217,8 +217,12 @@ export function SavedSummariesView({
           itemName={confirmTarget?.title}
           description="This permanently removes this summary from your Brainstine library and Academic History. This action cannot be undone."
           busy={Boolean(deletingId)}
+          error={errorMsg}
           onConfirm={handleConfirmDelete}
-          onCancel={() => setConfirmTarget(null)}
+          onCancel={() => {
+            setConfirmTarget(null);
+            setErrorMsg(null);
+          }}
         />
       </div>
     );
@@ -411,8 +415,12 @@ export function SavedSummariesView({
         itemName={confirmTarget?.title}
         description="This permanently removes this summary from your Brainstine library and Academic History. This action cannot be undone."
         busy={Boolean(deletingId)}
+        error={errorMsg}
         onConfirm={handleConfirmDelete}
-        onCancel={() => setConfirmTarget(null)}
+        onCancel={() => {
+          setConfirmTarget(null);
+          setErrorMsg(null);
+        }}
       />
     </section>
   );

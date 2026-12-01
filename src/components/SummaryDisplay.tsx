@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { exportSummaryToPdf } from '../lib/pdfExport';
 import { sanitizeStructuredSummary } from '../lib/summarySanitizer';
+import { copyTextToClipboard } from '../lib/apiClient';
 import type { StructuredSummary, SummaryLevel, SummaryVisualTargetSection } from '../types/brainstine';
 import { DocumentFlashcardsModal } from './DocumentFlashcardsModal';
 import { EducationalDiagramRenderer } from './EducationalDiagramRenderer';
@@ -123,12 +124,10 @@ export function SummaryDisplay({
   };
 
   const handleCopySummary = async () => {
-    try {
-      await navigator.clipboard.writeText(summary.markdown);
+    const success = await copyTextToClipboard(summary.markdown);
+    if (success) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 

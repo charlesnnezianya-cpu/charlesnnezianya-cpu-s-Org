@@ -3122,7 +3122,10 @@ export function QuizExamSystem({
               type="button"
               role="tab"
               aria-selected={setupTab === 'create'}
-              onClick={() => setSetupTab('create')}
+              onClick={() => {
+                setSetupTab('create');
+                setErrorMsg(null);
+              }}
               className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'create'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -3135,7 +3138,10 @@ export function QuizExamSystem({
               type="button"
               role="tab"
               aria-selected={setupTab === 'saved'}
-              onClick={() => setSetupTab('saved')}
+              onClick={() => {
+                setSetupTab('saved');
+                setErrorMsg(null);
+              }}
               className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'saved'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -3148,7 +3154,10 @@ export function QuizExamSystem({
               type="button"
               role="tab"
               aria-selected={setupTab === 'history'}
-              onClick={() => setSetupTab('history')}
+              onClick={() => {
+                setSetupTab('history');
+                setErrorMsg(null);
+              }}
               className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'history'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -3312,7 +3321,11 @@ export function QuizExamSystem({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setSourceMode(item.id)}
+                      onClick={() => {
+                        setSourceMode(item.id);
+                        setErrorMsg(null);
+                        setUploadErrorMsg(null);
+                      }}
                       className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
                         active
                           ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-blue-950/40 dark:text-cyan-300'
@@ -3846,8 +3859,12 @@ export function QuizExamSystem({
             : 'This permanently deletes this quiz attempt and score record from your Academic History. This action cannot be undone.'
         }
         busy={deletingRecord}
+        error={errorMsg}
         onConfirm={handleConfirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => {
+          setDeleteTarget(null);
+          setErrorMsg(null);
+        }}
       />
     </div>
   );

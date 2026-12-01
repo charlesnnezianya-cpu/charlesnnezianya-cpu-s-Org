@@ -216,8 +216,12 @@ export function MaterialsLibraryView({
         itemName={confirmTarget?.title}
         description="This permanently deletes the uploaded file and extracted text from your library. Existing summaries generated from it remain saved."
         busy={Boolean(busyId)}
+        error={errorMsg}
         onConfirm={handleConfirmDelete}
-        onCancel={() => setConfirmTarget(null)}
+        onCancel={() => {
+          setConfirmTarget(null);
+          setErrorMsg(null);
+        }}
       />
     </section>
   );

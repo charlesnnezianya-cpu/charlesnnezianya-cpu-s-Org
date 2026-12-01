@@ -848,8 +848,12 @@ export function AcademicHistoryView({
         itemName={deleteTarget?.title}
         description="This permanently removes this record from your Academic History. This action cannot be undone."
         busy={deleting}
+        error={errorMsg}
         onConfirm={handleConfirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => {
+          setDeleteTarget(null);
+          setErrorMsg(null);
+        }}
       />
     </div>
   );

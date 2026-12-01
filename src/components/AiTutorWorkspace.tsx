@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { formatClientApiError, sanitizeUserErrorMessage } from '../lib/apiClient';
+import { copyTextToClipboard, formatClientApiError, sanitizeUserErrorMessage } from '../lib/apiClient';
 import { postSseStream } from '../lib/sseClient';
 import {
   createAiMessage,
@@ -424,14 +424,18 @@ export function AiTutorWorkspace({
   const handleModeChange = async (nextMode: TutorMode) => {
     setTutorMode(nextMode);
     if (user && isSupabaseConfigured && activeSessionId) {
-      await updateAiSession(user.id, activeSessionId, {
-        tutor_mode: nextMode,
-      }).catch(() => {});
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeSessionId ? { ...s, tutor_mode: nextMode } : s
-        )
-      );
+      try {
+        await updateAiSession(user.id, activeSessionId, {
+          tutor_mode: nextMode,
+        });
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSessionId ? { ...s, tutor_mode: nextMode } : s
+          )
+        );
+      } catch (err) {
+        console.warn('Could not persist tutor mode change:', err);
+      }
     }
   };
 
@@ -443,18 +447,24 @@ export function AiTutorWorkspace({
     setSelectedSummaryId(summaryId);
     setContextPickerOpen(false);
     if (user && isSupabaseConfigured && activeSessionId) {
-      await updateAiSession(user.id, activeSessionId, {
-        attached_material_id: materialId,
-        attached_summary_id: summaryId,
-      }).catch(() => {});
+      try {
+        await updateAiSession(user.id, activeSessionId, {
+          attached_material_id: materialId,
+          attached_summary_id: summaryId,
+        });
+      } catch (err) {
+        console.warn('Could not persist tutor session context attachment:', err);
+      }
     }
   };
 
   const handleCopyMessage = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+      const ok = await copyTextToClipboard(text);
+      if (ok) {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+      }
     } catch {
       // ignore clipboard errors
     }
@@ -1477,8 +1487,12 @@ export function AiTutorWorkspace({
         itemName={deleteTarget?.title}
         description="This permanently removes this tutoring session and all lesson messages from your Academic History. This action cannot be undone."
         busy={deletingSession}
+        error={error}
         onConfirm={confirmDeleteSession}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => {
+          setDeleteTarget(null);
+          setError(null);
+        }}
       />
     </div>
   );
