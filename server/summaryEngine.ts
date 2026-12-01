@@ -465,17 +465,16 @@ function buildSectionPointsAndSubsections(
     ordered.some((u) => Boolean(u.subheading)) ||
     Boolean(topicNode?.subtopics.some((s) => s.isExplicit && Boolean(s.heading)));
 
-  // If topicNode derived clean internal subtopics for sprawling un-subheaded sections (>= 10 units), use them in Detailed/Comprehensive
+  // If topicNode derived clean internal subtopics for sprawling un-subheaded sections (>= 8 units), use them across all levels
   if (
     !hasExplicitSubheadings &&
-    summaryLevel !== 'short' &&
     topicNode &&
     topicNode.subtopics.length >= 2 &&
     topicNode.subtopics.some((s) => !s.isExplicit && s.heading) &&
     ordered.length >= 8
   ) {
     const selectedSet = new Set(ordered.map((u) => u.fingerprint));
-    const subLimitPerGroup = summaryLevel === 'comprehensive' ? 4 : 3;
+    const subLimitPerGroup = summaryLevel === 'comprehensive' ? 4 : summaryLevel === 'detailed' ? 3 : 2;
     const subsections = topicNode.subtopics
       .map((sub) => {
         const subUnits = sub.units.filter((u) => selectedSet.has(u.fingerprint));
@@ -531,14 +530,14 @@ function buildSectionPointsAndSubsections(
     }
   }
 
-  // Ensure explicit hierarchical subtopics (Depth 2 & Depth 3) from topicNode aren't starved out if score filtering skipped some
-  if (topicNode && summaryLevel !== 'short') {
+  // Ensure explicit hierarchical subtopics (Depth 2 & Depth 3) from topicNode aren't starved out across all summary levels
+  if (topicNode) {
     for (const sub of topicNode.subtopics) {
       if (!sub.isExplicit || !sub.heading || sub.units.length === 0) continue;
       if (!subMap.has(sub.heading)) {
         const topSubUnits = [...sub.units]
           .sort((a, b) => b.score - a.score)
-          .slice(0, summaryLevel === 'comprehensive' ? 4 : 2)
+          .slice(0, summaryLevel === 'comprehensive' ? 4 : summaryLevel === 'detailed' ? 3 : 2)
           .sort((a, b) => a.orderIndex - b.orderIndex);
         subMap.set(sub.heading, topSubUnits);
       }
@@ -554,7 +553,7 @@ function buildSectionPointsAndSubsections(
           if (!existingNestedSet.has(nested.heading.toLowerCase())) {
             const topNestedUnits = [...nested.units]
               .sort((a, b) => b.score - a.score)
-              .slice(0, summaryLevel === 'comprehensive' ? 3 : 1)
+              .slice(0, summaryLevel === 'comprehensive' ? 3 : summaryLevel === 'detailed' ? 2 : 1)
               .sort((a, b) => a.orderIndex - b.orderIndex);
             existingSubUnits.push(...topNestedUnits);
             existingNestedSet.add(nested.heading.toLowerCase());
@@ -724,22 +723,22 @@ export function generateExtractiveSummary(
     summaryLevel === 'short'
       ? {
           overview: 2,
-          concepts: totalSections <= 6 ? totalSections : 5,
-          pointsPerConcept: totalSections >= 4 ? 1 : 2,
-          defs: Math.min(3, profile.definitions.length),
+          concepts: totalSections,
+          pointsPerConcept: 1,
+          defs: Math.min(4, profile.definitions.length),
           clsGroups: Math.min(3, profile.classifications.length),
-          charsPerType: 0,
-          exPerType: 0,
-          charTopics: 0,
-          charPoints: 0,
+          charsPerType: 1,
+          exPerType: 1,
+          charTopics: Math.min(4, totalSections),
+          charPoints: 1,
           procGroups: Math.min(1, profile.processes.length),
           procSteps: 4,
-          formulas: Math.min(4, profile.formulas.length),
-          facts: 0,
-          examples: 0,
+          formulas: Math.min(3, profile.formulas.length),
+          facts: 1,
+          examples: 1,
           distinctions: Math.min(1, profile.distinctions.length),
           terms: Math.min(6, profile.keyTerminology.length),
-          difficult: 0,
+          difficult: Math.min(1, profile.difficultConcepts.length),
           tables: profile.tables.length > 0 ? 1 : 0,
           revision: 0,
           takeaways: 3,
@@ -862,7 +861,7 @@ export function generateExtractiveSummary(
       ),
       overviewStatement: condenseAndSanitize(cls.overviewStatement),
       types: entries,
-      ...(summaryLevel !== 'short' && cls.comparisonNote
+      ...(cls.comparisonNote
         ? {
             comparisonNote: condenseAndSanitize(cls.comparisonNote, {
               preserveContrast: true,
@@ -1130,7 +1129,7 @@ export function generateExtractiveSummary(
 
       // Pick top-scored candidate pool (broad enough to preserve every explicit child subtopic cleanly)
       const poolSliceLimit =
-        explicitSubCount >= 2 && summaryLevel !== 'short'
+        explicitSubCount >= 2
           ? Math.max(secPointsBudget + 5, explicitSubCount * 3)
           : nonRedundantUnits.length > 0
             ? secPointsBudget + 3
@@ -1142,56 +1141,54 @@ export function generateExtractiveSummary(
 
       const chosenHeadingSet = new Set(chosenTopics.map((s) => s.heading.toLowerCase()));
       const allTopicHeadingSet = new Set(hierarchy.topics.map((s) => s.heading.toLowerCase()));
-      if (summaryLevel !== 'short') {
-        if (topicNode && topicNode.distantRelatedUnits.length > 0) {
-          for (const distU of topicNode.distantRelatedUnits) {
-            if (candidateGroup.length >= secPointsBudget + 4) break;
-            if (
-              distU.sectionHeading &&
-              (chosenHeadingSet.has(distU.sectionHeading.toLowerCase()) ||
-                allTopicHeadingSet.has(distU.sectionHeading.toLowerCase()))
-            ) {
-              continue;
-            }
-            if (
-              !candidateGroup.includes(distU) &&
-              !isRedundantAgainstPool(distU.formattedText, distU.tokens, usedPool, 0.56, 0.76, novelOverride)
-            ) {
-              candidateGroup.push(
-                distU.subheading || distU.subSubheading
-                  ? { ...distU, subheading: null, subSubheading: null }
-                  : distU
-              );
-            }
+      if (topicNode && topicNode.distantRelatedUnits.length > 0) {
+        for (const distU of topicNode.distantRelatedUnits) {
+          if (candidateGroup.length >= secPointsBudget + 4) break;
+          if (
+            distU.sectionHeading &&
+            (chosenHeadingSet.has(distU.sectionHeading.toLowerCase()) ||
+              allTopicHeadingSet.has(distU.sectionHeading.toLowerCase()))
+          ) {
+            continue;
+          }
+          if (
+            !candidateGroup.includes(distU) &&
+            !isRedundantAgainstPool(distU.formattedText, distU.tokens, usedPool, 0.56, 0.76, novelOverride)
+          ) {
+            candidateGroup.push(
+              distU.subheading || distU.subSubheading
+                ? { ...distU, subheading: null, subSubheading: null }
+                : distU
+            );
           }
         }
-        if (profile.conceptClusters.length > 0) {
-          const secToks = contentTokens(sec.heading);
-          for (const cluster of profile.conceptClusters) {
-            if (cluster.sectionHeadings.length < 2) continue;
-            const touchesSection = cluster.sectionHeadings.some(
-              (h) => h.toLowerCase() === sec.heading.toLowerCase()
+      }
+      if (profile.conceptClusters.length > 0) {
+        const secToks = contentTokens(sec.heading);
+        for (const cluster of profile.conceptClusters) {
+          if (cluster.sectionHeadings.length < 2) continue;
+          const touchesSection = cluster.sectionHeadings.some(
+            (h) => h.toLowerCase() === sec.heading.toLowerCase()
+          );
+          const matchesHeading = cluster.coreTokens.some((t) => secToks.has(t));
+          if (touchesSection || matchesHeading) {
+            const foreignUnit = dedupedUnits.find(
+              (u) =>
+                cluster.unitIndices.includes(u.orderIndex) &&
+                u.sectionHeading !== sec.heading &&
+                (!u.sectionHeading ||
+                  (!chosenHeadingSet.has(u.sectionHeading.toLowerCase()) &&
+                    !allTopicHeadingSet.has(u.sectionHeading.toLowerCase()))) &&
+                !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.56, 0.76, novelOverride) &&
+                !candidateGroup.includes(u)
             );
-            const matchesHeading = cluster.coreTokens.some((t) => secToks.has(t));
-            if (touchesSection || matchesHeading) {
-              const foreignUnit = dedupedUnits.find(
-                (u) =>
-                  cluster.unitIndices.includes(u.orderIndex) &&
-                  u.sectionHeading !== sec.heading &&
-                  (!u.sectionHeading ||
-                    (!chosenHeadingSet.has(u.sectionHeading.toLowerCase()) &&
-                      !allTopicHeadingSet.has(u.sectionHeading.toLowerCase()))) &&
-                  !isRedundantAgainstPool(u.formattedText, u.tokens, usedPool, 0.56, 0.76, novelOverride) &&
-                  !candidateGroup.includes(u)
+            if (foreignUnit && candidateGroup.length < secPointsBudget + 4) {
+              candidateGroup.push(
+                foreignUnit.subheading || foreignUnit.subSubheading
+                  ? { ...foreignUnit, subheading: null, subSubheading: null }
+                  : foreignUnit
               );
-              if (foreignUnit && candidateGroup.length < secPointsBudget + 4) {
-                candidateGroup.push(
-                  foreignUnit.subheading || foreignUnit.subSubheading
-                    ? { ...foreignUnit, subheading: null, subSubheading: null }
-                    : foreignUnit
-                );
-                break;
-              }
+              break;
             }
           }
         }
@@ -1217,8 +1214,9 @@ export function generateExtractiveSummary(
         sub.nestedSubsections?.forEach((nest) => nest.points.forEach((pt) => markUsed(pt)));
       }
 
+      const rawAttached = attachExamplesToHeading(sec.heading, candidateGroup);
       const attachedExamples =
-        summaryLevel !== 'short' ? attachExamplesToHeading(sec.heading, candidateGroup) : [];
+        summaryLevel === 'short' ? rawAttached.slice(0, 1) : rawAttached;
 
       mainConcepts.push({
         heading: sanitizeLabel(sec.heading),
