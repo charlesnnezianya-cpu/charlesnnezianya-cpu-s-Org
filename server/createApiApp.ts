@@ -71,7 +71,7 @@ import {
   generateGroundedQuizQuestions,
   getAcademicTopicPrimer,
 } from './quizEngine.ts';
-import { generateExtractiveSummary } from './summaryEngine.ts';
+import { generateHybridSummary } from './summaryEngine.ts';
 import {
   buildChatRagContext,
   resolveAuthorizedUserFromBearer,
@@ -1653,7 +1653,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/summaries/extractive', (req: Request, res: Response) => {
+  app.post('/api/summaries/extractive', async (req: Request, res: Response) => {
     try {
       const {
         extractedText,
@@ -1731,7 +1731,7 @@ export function createApiApp() {
           : '') || inferredFromFull || 'General Studies';
 
       const boundedText = effectiveText.slice(0, 1_200_000);
-      const summary = generateExtractiveSummary(
+      const summary = await generateHybridSummary(
         (title || 'Document Summary').trim(),
         resolvedSubjectInput,
         boundedText,
@@ -1739,10 +1739,7 @@ export function createApiApp() {
       );
 
       res.setHeader('Cache-Control', 'no-store');
-      return res.json({
-        ...summary,
-        generationMode: 'extractive' as const,
-      });
+      return res.json(summary);
     } catch (err: unknown) {
       return sendSafeApiError(res, 'summaries.document', err);
     }

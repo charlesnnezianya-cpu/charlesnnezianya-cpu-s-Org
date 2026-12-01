@@ -30,6 +30,9 @@ import {
   stripSummarySourceAndPageRefs,
 } from '../src/lib/summarySanitizer.ts';
 import { evaluateVisualLearningNeeds } from '../src/lib/visualLearningEngine.ts';
+import { isGroqConfigured, runMasterAiGeneration } from './groqService.ts';
+import { isGeminiConfigured, getGeminiClient, ensureResolvedGeminiModel, parseAiJsonResponse } from './geminiService.ts';
+import { logServerWarn } from './errorHandler.ts';
 import type {
   ClassificationGroup,
   ClassificationTypeEntry,
@@ -2052,3 +2055,126 @@ export function generateExtractiveSummary(
     markdown: buildDocumentSummaryMarkdown(baseSummary),
   });
 }
+
+/**
+ * 70/30 Hybrid Summarization Engine:
+ * 70% Document Engine controls extraction, structure, hierarchy, definitions, and academic completeness.
+ * 30% AI Enhancement layer applies context understanding, flow, and clarity with infallible fallback to 70% extractive.
+ */
+export async function generateHybridSummary(
+  title: string,
+  subjectArea: string,
+  extractedText: string,
+  summaryLevel: SummaryLevel = 'detailed'
+): Promise<Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'createdAt' | 'updatedAt'>> {
+  const baseSummary = generateExtractiveSummary(title, subjectArea, extractedText, summaryLevel);
+  if (baseSummary.wordCount === 0 || baseSummary.mainConcepts.length === 0) {
+    return baseSummary;
+  }
+
+  if (!isGroqConfigured() && !isGeminiConfigured()) {
+    return {
+      ...baseSummary,
+      generationMode: 'extractive' as const,
+    };
+  }
+
+  try {
+    const aiSystemPrompt = `You are Brainstine's advanced academic AI enhancement engine. Your task is to enhance the provided structured study summary for a student studying ${baseSummary.subjectArea}.
+Guidelines (30% AI Enhancement layer):
+- Improve contextual understanding and logical flow between concepts.
+- Clarify difficult academic explanations and terminology.
+- Keep all enhancements strictly grounded in the provided document structure and extracted facts.
+- Never invent facts, definitions, formulas, or headings unsupported by the text.
+Return a JSON object with:
+{
+  "enhancedOverview": "A polished, clear academic overview of the document (2-3 sentences).",
+  "conceptEnhancements": [
+    {
+      "heading": "Exact heading from the main concepts",
+      "polishedClarification": "A clear, insightful sentence explaining the core concept for students."
+    }
+  ],
+  "enhancedTakeaways": ["Key academic takeaway 1", "Key academic takeaway 2", "Key academic takeaway 3"]
+}`;
+
+    const structuredOutline = JSON.stringify({
+      title: baseSummary.title,
+      subject: baseSummary.subjectArea,
+      overview: baseSummary.topicOverview,
+      headings: baseSummary.mainConcepts.map(c => ({ heading: c.heading, points: c.sourcePoints })),
+      definitions: baseSummary.importantDefinitions.map(d => ({ term: d.term, def: d.definition })),
+      takeaways: baseSummary.keyTakeaways
+    });
+
+    const aiResult = await runMasterAiGeneration({
+      systemInstruction: aiSystemPrompt,
+      userPrompt: `Enhance the following structured study summary outline while preserving 100% of its core academic structure and facts:\n${structuredOutline}`,
+      jsonMode: true,
+      maxTokens: 2500,
+      temperature: 0.2,
+      geminiFallback: async () => {
+        const client = getGeminiClient();
+        const model = await ensureResolvedGeminiModel();
+        const response = await client.models.generateContent({
+          model,
+          contents: `Enhance the following structured study summary outline as JSON:\n${structuredOutline}`,
+          config: {
+            systemInstruction: aiSystemPrompt,
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        });
+        return response.text || '{}';
+      },
+    });
+
+    const parsed = parseAiJsonResponse<{
+      enhancedOverview?: string;
+      conceptEnhancements?: Array<{ heading: string; polishedClarification: string }>;
+      enhancedTakeaways?: string[];
+    }>(aiResult.text, 'hybrid_summary_enhancement');
+
+    const enhancedOverview = parsed.enhancedOverview && parsed.enhancedOverview.length >= 20
+      ? sanitizeSummaryText(parsed.enhancedOverview)
+      : baseSummary.topicOverview;
+
+    const enhancedMainConcepts = baseSummary.mainConcepts.map((concept) => {
+      const match = parsed.conceptEnhancements?.find(
+        (ce) => ce.heading.toLowerCase() === concept.heading.toLowerCase()
+      );
+      return {
+        ...concept,
+        ...(match?.polishedClarification ? { aiClarification: sanitizeSummaryText(match.polishedClarification) } : {}),
+      };
+    });
+
+    const enhancedTakeaways = parsed.enhancedTakeaways && parsed.enhancedTakeaways.length > 0
+      ? parsed.enhancedTakeaways.map(sanitizeSummaryText)
+      : baseSummary.keyTakeaways;
+
+    const enhancedSummary = {
+      ...baseSummary,
+      topicOverview: enhancedOverview,
+      mainConcepts: enhancedMainConcepts,
+      keyTakeaways: enhancedTakeaways,
+      generationMode: 'ai' as const,
+    };
+
+    const enhancedMarkdown = buildDocumentSummaryMarkdown(enhancedSummary);
+
+    return {
+      ...enhancedSummary,
+      markdown: enhancedMarkdown,
+    };
+  } catch (err) {
+    logServerWarn('summaries.hybrid.ai_fallback', 'AI enhancement failed or unavailable; falling back to 70% document engine extractive summary', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return {
+      ...baseSummary,
+      generationMode: 'extractive' as const,
+    };
+  }
+}
+
