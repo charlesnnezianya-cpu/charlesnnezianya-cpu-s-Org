@@ -2056,6 +2056,29 @@ export function generateExtractiveSummary(
   });
 }
 
+function validateAndFilterAiEnhancements(
+  aiClarification: string,
+  basePoints: string[],
+  sourceTextLower: string
+): string {
+  if (!aiClarification) return '';
+  const cleaned = sanitizeSummaryText(aiClarification);
+  const aiTokens = contentTokens(cleaned);
+  if (aiTokens.size === 0) return '';
+  
+  const sourceUnion = new Set<string>();
+  for (const pt of basePoints) {
+    for (const tok of contentTokens(pt)) sourceUnion.add(tok);
+  }
+  for (const tok of contentTokens(sourceTextLower)) sourceUnion.add(tok);
+
+  const { jaccard, containment } = tokenSimilarity(aiTokens, sourceUnion);
+  if (jaccard < 0.08 && containment < 0.12 && aiTokens.size >= 5) {
+    return '';
+  }
+  return cleaned;
+}
+
 /**
  * 70/30 Hybrid Summarization Engine:
  * 70% Document Engine controls extraction, structure, hierarchy, definitions, and academic completeness.
@@ -2143,9 +2166,13 @@ Return a JSON object with:
       const match = parsed.conceptEnhancements?.find(
         (ce) => ce.heading.toLowerCase() === concept.heading.toLowerCase()
       );
+      const rawClarification = match?.polishedClarification || '';
+      const sourceTextPool = [concept.heading, ...concept.sourcePoints, ...(concept.subsections?.flatMap(s => [s.heading, ...s.points]) || [])].join(' ').toLowerCase();
+      const validatedClarification = validateAndFilterAiEnhancements(rawClarification, concept.sourcePoints, sourceTextPool);
+
       return {
         ...concept,
-        ...(match?.polishedClarification ? { aiClarification: sanitizeSummaryText(match.polishedClarification) } : {}),
+        ...(validatedClarification ? { aiClarification: validatedClarification } : {}),
       };
     });
 
