@@ -16,12 +16,15 @@ import {
   stripSummarySourceAndPageRefs,
 } from '../src/lib/summarySanitizer.ts';
 import { CURATED_EDUCATIONAL_VISUALS } from '../src/lib/visualLearningEngine.ts';
+import { executeHybridAssessmentGeneration } from './hybridIntelligenceEngine.ts';
 import type {
   AssessmentBlueprint,
+  HybridArchitectureMeta,
   QuizCognitiveBand,
   QuizDifficulty,
   QuizQuestion,
   QuizQuestionCategory,
+  QuizSourceMode,
 } from '../src/types/brainstine.ts';
 
 export interface QuizGenerationOptions {
@@ -2714,4 +2717,34 @@ export function getAcademicTopicPrimer(topicTitle: string): string {
   }
 
   return `## ${clean}\n${clean} is an established subject of academic study and curriculum inquiry.\nPrimary principles of ${clean} establish its foundational definitions, structural components, and practical applications.\nAnalysis of ${clean} examines cause-and-effect relationships, sequential mechanisms, and comparative criteria.\nScholarly evaluation of ${clean} requires distinguishing core operational features from secondary attributes across multiple perspectives.`;
+}
+
+/**
+ * 60/40 Hybrid Assessment Generator connected to /server/hybridIntelligenceEngine.ts.
+ * Supports both document-grounded assessments (60% deterministic extraction/verification/shuffling +
+ * 40% AI scenario/conceptual/analysis synthesis) and independent topic-based generation.
+ */
+export async function generateHybridAssessmentQuestions(params: {
+  sourceMode: QuizSourceMode;
+  sourceText: string;
+  topicTitle: string;
+  questionCount: number;
+  difficulty: QuizDifficulty;
+  assessmentMode: 'practice' | 'exam';
+  useLibraryContext?: boolean;
+  userId?: string;
+  accessToken?: string | null;
+}): Promise<{
+  questions: QuizQuestion[];
+  subjectArea: string;
+  blueprint: AssessmentBlueprint;
+  hybridArchitecture: HybridArchitectureMeta;
+}> {
+  return executeHybridAssessmentGeneration({
+    ...params,
+    deterministicGenerate: generateGroundedQuizQuestions,
+    buildBlueprint: buildAssessmentBlueprint,
+    shuffleQuestions: shuffleAssessmentQuestions,
+    getTopicPrimer: getAcademicTopicPrimer,
+  });
 }

@@ -201,6 +201,8 @@ export function StudySummarizer({
   const [savedMaterialId, setSavedMaterialId] = useState<string | null>(null);
 
   const [extractedSections, setExtractedSections] = useState<ExtractedDocumentSection[]>([]);
+  const [selectedSectionIndices, setSelectedSectionIndices] = useState<number[] | null>(null);
+  const [showSectionFilter, setShowSectionFilter] = useState(false);
   const [showRawTextDrawer, setShowRawTextDrawer] = useState(false);
 
   const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>('detailed');
@@ -260,6 +262,8 @@ export function StudySummarizer({
     setEditableTitle(cleanTitle);
     setSavedMaterialId(initialMaterial.id);
     setExtractedSections(fallbackSecs);
+    setSelectedSectionIndices(null);
+    setShowSectionFilter(false);
     setShowRawTextDrawer(false);
     setUploadState('uploaded');
     setSummary(null);
@@ -330,6 +334,8 @@ export function StudySummarizer({
     setUploadState('idle');
     setExtraction(null);
     setExtractedSections([]);
+    setSelectedSectionIndices(null);
+    setShowSectionFilter(false);
     setShowRawTextDrawer(false);
     setEditableExtractedText('');
     setEditableTitle('');
@@ -352,6 +358,8 @@ export function StudySummarizer({
     setNoticeMsg(null);
     setExtraction(null);
     setExtractedSections([]);
+    setSelectedSectionIndices(null);
+    setShowSectionFilter(false);
     setShowRawTextDrawer(false);
     setEditableExtractedText('');
     setEditableTitle('');
@@ -701,6 +709,8 @@ export function StudySummarizer({
       setUploadState('uploaded');
       setExtraction({ ...result, sections: resolvedSections });
       setExtractedSections(resolvedSections);
+      setSelectedSectionIndices(null);
+      setShowSectionFilter(false);
       setEditableExtractedText(result.extractedText);
       setEditableTitle(cleanTitle);
       setShowRawTextDrawer(false);
@@ -781,6 +791,18 @@ export function StudySummarizer({
       return;
     }
 
+    if (selectedSectionIndices !== null && selectedSectionIndices.length === 0) {
+      setErrorMsg('Please select at least one document section (or select all sections) to summarize.');
+      return;
+    }
+
+    const subsetSections =
+      selectedSectionIndices &&
+      selectedSectionIndices.length > 0 &&
+      selectedSectionIndices.length < activeSections.length
+        ? activeSections.filter((sec) => selectedSectionIndices.includes(sec.index))
+        : [];
+
     const generateSeq = documentSessionSeqRef.current;
     generatingRef.current = true;
     setGenerating(true);
@@ -804,6 +826,12 @@ export function StudySummarizer({
           subjectArea: extraction?.detectedSubject || undefined,
           materialType: extraction?.materialType || 'text',
           summaryLevel,
+          ...(subsetSections.length > 0
+            ? {
+                selectedSectionIndices: subsetSections.map((s) => s.index),
+                selectedSectionTexts: subsetSections.map((s) => s.text),
+              }
+            : {}),
         }),
       });
 
@@ -1321,6 +1349,99 @@ export function StudySummarizer({
               </button>
             </div>
           </div>
+
+          {activeSections.length > 1 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                  <Layers className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                  <span>
+                    Document Sections:{' '}
+                    <span className="font-semibold">
+                      {selectedSectionIndices === null
+                        ? `All ${activeSections.length} sections selected`
+                        : `${selectedSectionIndices.length} of ${activeSections.length} selected`}
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSectionFilter((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span>{showSectionFilter ? 'Hide Sections' : 'Choose Sections'}</span>
+                  {showSectionFilter ? (
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              {showSectionFilter && (
+                <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Choose specific chapters/sections to focus on, or leave all selected.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSectionIndices(null)}
+                      className="font-semibold text-blue-600 hover:underline dark:text-cyan-400"
+                    >
+                      Select All
+                    </button>
+                  </div>
+                  <div className="grid max-h-48 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {activeSections.map((sec) => {
+                      const isChecked =
+                        selectedSectionIndices === null ||
+                        selectedSectionIndices.includes(sec.index);
+                      return (
+                        <label
+                          key={sec.id}
+                          className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-900"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              setSelectedSectionIndices((prev) => {
+                                const current =
+                                  prev === null
+                                    ? activeSections.map((s) => s.index)
+                                    : prev;
+                                const next = current.includes(sec.index)
+                                  ? current.filter((idx) => idx !== sec.index)
+                                  : [...current, sec.index];
+                                return next.length === activeSections.length ? null : next;
+                              });
+                            }}
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-900"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-slate-800 dark:text-slate-200">
+                              {sec.heading}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {sec.wordCount.toLocaleString()} words
+                              {sec.pageNumbers.length > 0
+                                ? ` · p. ${sec.pageNumbers[0]}${
+                                    sec.pageNumbers.length > 1
+                                      ? `–${sec.pageNumbers[sec.pageNumbers.length - 1]}`
+                                      : ''
+                                  }`
+                                : ''}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Summary Style Options: Simple, Detailed, Comprehensive */}
           <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">

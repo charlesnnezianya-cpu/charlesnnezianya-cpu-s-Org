@@ -254,6 +254,7 @@ export function QuizExamSystem({
   const [selectedSummaryId, setSelectedSummaryId] = useState<string>('');
   const [pastedText, setPastedText] = useState<string>('');
   const [topicTitle, setTopicTitle] = useState<string>('');
+  const [includeLibraryForTopic, setIncludeLibraryForTopic] = useState<boolean>(false);
 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -686,11 +687,26 @@ export function QuizExamSystem({
         summaryId: null,
       };
     }
+    if (!includeLibraryForTopic) {
+      return {
+        text: '',
+        title: topicTitle,
+        materialId: null,
+        summaryId: null,
+      };
+    }
+
+    const topicStopWords = new Set([
+      'about', 'basic', 'basics', 'chapter', 'concept', 'concepts', 'course',
+      'exam', 'fundamentals', 'general', 'guide', 'intro', 'introduction',
+      'lesson', 'notes', 'overview', 'practice', 'principles', 'quiz',
+      'review', 'section', 'study', 'summary', 'topic', 'unit',
+    ]);
     const topicWords = topicTitle
       .toLowerCase()
       .split(/\s+/)
       .map((w) => w.replace(/[^a-z0-9-]/g, ''))
-      .filter((w) => w.length >= 3);
+      .filter((w) => w.length >= 4 && !topicStopWords.has(w));
     let matchedTopicText = '';
     if (topicWords.length > 0) {
       const matMatches = materials
@@ -722,6 +738,7 @@ export function QuizExamSystem({
     selectedSummaryId,
     pastedText,
     topicTitle,
+    includeLibraryForTopic,
     extractedUploadText,
     extractedUploadTitle,
     uploadedMaterialId,
@@ -1007,6 +1024,7 @@ export function QuizExamSystem({
           timeLimitMinutes: effectiveTimeLimit,
           materialId: resolvedSource.materialId,
           summaryId: resolvedSource.summaryId,
+          useLibraryContext: sourceMode === 'topic' ? includeLibraryForTopic : undefined,
         }),
       });
       const generated = await parseApiJsonResponse<GeneratedQuizPayload>(
@@ -3405,16 +3423,25 @@ export function QuizExamSystem({
                 )}
 
                 {sourceMode === 'topic' && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     <input
                       type="text"
                       value={topicTitle}
                       onChange={(e) => setTopicTitle(e.target.value)}
-                      placeholder="Enter subject or topic (e.g., Calvin Cycle, Thermodynamics, Acid-Base Chemistry)"
+                      placeholder="Enter any subject or topic (e.g., Calvin Cycle, Thermodynamics, Contract Law)"
                       className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 select-text focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeLibraryForTopic}
+                        onChange={(e) => setIncludeLibraryForTopic(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-900"
+                      />
+                      <span>Optionally include matching notes from my saved study library</span>
+                    </label>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Searches your uploaded study materials and saved summaries to build document-grounded questions on this topic.
+                      Generates academic questions on any subject or topic independently—no uploaded document required.
                     </p>
                   </div>
                 )}

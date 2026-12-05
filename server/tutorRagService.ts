@@ -1,18 +1,14 @@
 import crypto from 'crypto';
 import {
   extractKeywords,
-  extractMatchingStructuredHighlights,
-  fetchAuthorizedUserMaterials,
-  getOrBuildDocumentChunks,
-  getSupabaseServerConfig,
   normalizeText,
-  resolveAuthorizedUserFromBearer,
-  retrieveRelevantPassages,
   setBoundedCacheEntry,
-  type DocumentChunk,
-  type IndexedDocumentRecord,
   type RetrievalResult,
 } from './documentEngine.ts';
+import {
+  loadAuthorizedStudyContext,
+  runHybridPassageRetrieval,
+} from './hybridIntelligenceEngine.ts';
 import type { TutorMode } from '../src/types/brainstine.ts';
 
 export type TutorPedagogicalAction =
@@ -371,97 +367,23 @@ export async function buildTutorRagContext(params: {
   authHeader?: string | string[];
   hasImage: boolean;
 }): Promise<TutorRagContextResult> {
-  const verifiedAuth = await resolveAuthorizedUserFromBearer(params.authHeader);
-  const effectiveUserId =
-    verifiedAuth?.userId ||
-    (typeof params.userId === 'string' && params.userId.trim()
-      ? params.userId.trim()
-      : 'local-user');
+  const ctx = await loadAuthorizedStudyContext({
+    documentContext: params.documentContext,
+    studyMaterials: params.studyMaterials,
+    attachedDocumentId: params.attachedDocumentId,
+    userId: params.userId,
+    authHeader: params.authHeader,
+  });
 
-  const docsMap = new Map<string, IndexedDocumentRecord>();
+  const {
+    effectiveUserId,
+    attachedDocId,
+    hasAttachedDocument,
+    allDocs,
+    docTitleById,
+    totalRawDocumentChars,
+  } = ctx;
 
-  const hasAttachedDocument = Boolean(
-    params.documentContext &&
-      typeof params.documentContext.content === 'string' &&
-      params.documentContext.content.trim().length > 0
-  );
-
-  if (verifiedAuth) {
-    let dbMaterials = await fetchAuthorizedUserMaterials(
-      verifiedAuth.accessToken,
-      verifiedAuth.userId
-    );
-    if (
-      params.attachedDocumentId &&
-      !hasAttachedDocument &&
-      !dbMaterials.some((doc) => doc.id === params.attachedDocumentId)
-    ) {
-      dbMaterials = await fetchAuthorizedUserMaterials(
-        verifiedAuth.accessToken,
-        verifiedAuth.userId,
-        true
-      );
-    }
-    for (const doc of dbMaterials) {
-      docsMap.set(doc.id, doc);
-    }
-  }
-
-  const allowCallerMaterials = !getSupabaseServerConfig() || Boolean(verifiedAuth);
-  if (allowCallerMaterials && Array.isArray(params.studyMaterials)) {
-    for (const mat of params.studyMaterials) {
-      if (
-        !mat ||
-        typeof mat.id !== 'string' ||
-        typeof mat.extractedText !== 'string' ||
-        !mat.extractedText.trim()
-      ) {
-        continue;
-      }
-      if (mat.userId && mat.userId !== effectiveUserId) {
-        continue;
-      }
-      if (!docsMap.has(mat.id)) {
-        docsMap.set(mat.id, {
-          id: mat.id,
-          userId: effectiveUserId,
-          title: (mat.title || 'Study Material').trim(),
-          type: mat.materialType
-            ? `Uploaded ${mat.materialType.toUpperCase()} Material`
-            : 'Uploaded Study Material',
-          extractedText: mat.extractedText,
-        });
-      }
-    }
-  }
-
-  let attachedDocId: string | undefined;
-
-  if (hasAttachedDocument && params.documentContext) {
-    attachedDocId =
-      (typeof params.documentContext.id === 'string' && params.documentContext.id.trim()) ||
-      (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) ||
-      `attached-${crypto
-        .createHash('sha256')
-        .update(params.documentContext.title || 'tutor-doc')
-        .digest('hex')
-        .slice(0, 12)}`;
-
-    docsMap.set(attachedDocId, {
-      id: attachedDocId,
-      userId: effectiveUserId,
-      title: (params.documentContext.title || 'Linked Study Material').trim(),
-      type: params.documentContext.type || 'Linked Study Material',
-      extractedText: params.documentContext.content,
-    });
-  } else if (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) {
-    const candidateId = params.attachedDocumentId.trim();
-    if (docsMap.has(candidateId)) {
-      attachedDocId = candidateId;
-    }
-  }
-
-  const allDocs = Array.from(docsMap.values());
   const cacheKey = crypto
     .createHash('sha256')
     .update(
@@ -520,109 +442,6 @@ export async function buildTutorRagContext(params: {
     return emptyResult;
   }
 
-  const allChunks: DocumentChunk[] = [];
-  const docTitleById = new Map<string, string>();
-  const docById = new Map<string, IndexedDocumentRecord>();
-  let totalRawDocumentChars = 0;
-
-  for (const doc of allDocs) {
-    docTitleById.set(doc.id, doc.title);
-    docById.set(doc.id, doc);
-    totalRawDocumentChars += doc.extractedText.length;
-    allChunks.push(...getOrBuildDocumentChunks(doc));
-  }
-
-  const candidatePoolSize = 6;
-  let candidates = retrieveRelevantPassages(
-    analysis.retrievalQuery,
-    allChunks,
-    effectiveUserId,
-    attachedDocId,
-    candidatePoolSize
-  ).filter((r) => isTutorPassageRelevant(r, analysis.topicKeywords));
-
-  if (candidates.length === 0 && attachedDocId && allDocs.length > 1) {
-    candidates = retrieveRelevantPassages(
-      analysis.retrievalQuery,
-      allChunks,
-      effectiveUserId,
-      undefined,
-      candidatePoolSize
-    ).filter((r) => isTutorPassageRelevant(r, analysis.topicKeywords));
-  }
-
-  if (candidates.length === 0 && attachedDocId && analysis.topicKeywords.length > 0) {
-    const GENERIC_CROSS_DISCIPLINE_TERMS = new Set([
-      'organic', 'inorganic', 'reaction', 'reactions', 'reactant', 'reactants',
-      'system', 'systems', 'process', 'processes', 'method', 'methods',
-      'theory', 'theories', 'model', 'models', 'structure', 'structures',
-      'function', 'functions', 'analysis', 'principle', 'principles',
-      'chemistry', 'biology', 'physics', 'history', 'economics', 'mathematics',
-      'study', 'studies', 'factor', 'factors', 'effect', 'effects',
-      'change', 'changes', 'energy', 'matter', 'component', 'components',
-      'mechanism', 'mechanisms', 'pathway', 'pathways', 'stage', 'stages',
-      'phase', 'phases', 'molecule', 'molecules', 'acid', 'acids', 'base', 'bases',
-      'rate', 'rates', 'level', 'levels', 'state', 'states', 'form', 'forms',
-    ]);
-
-    const stemToken = (raw: string): string => {
-      const clean = raw.toLowerCase().replace(/[^a-z0-9-]/g, '');
-      if (clean.length <= 4) return clean;
-      const stripped = clean.replace(
-        /(?:izations?|ations?|izing|izes|ized|ingly|ments?|ness|ities|ity|ives?|ies|ing|ied|ed|ers?|es|s)$/,
-        ''
-      );
-      return stripped.length >= 4 ? stripped : clean;
-    };
-
-    const specificTerms = analysis.topicKeywords
-      .map((kw) => kw.toLowerCase())
-      .filter((kw) => kw.length >= 3 && !GENERIC_CROSS_DISCIPLINE_TERMS.has(kw));
-
-    if (specificTerms.length > 0) {
-      const attachedChunks = allChunks.filter((c) => c.documentId === attachedDocId);
-      const minRequiredMatches = specificTerms.length <= 2 ? 1 : 2;
-      const stemScored = attachedChunks
-        .map((chunk) => {
-          const docWords = (
-            `${chunk.sectionHeading || ''} ${chunk.originalText}`.toLowerCase().match(/[a-z0-9]{3,}/g) || []
-          );
-          const docStemSet = new Set(docWords.map((w) => stemToken(w)));
-          const matchedTerms = specificTerms.filter((kw) => {
-            const qStem = stemToken(kw);
-            if (docStemSet.has(kw) || docStemSet.has(qStem)) return true;
-            if (qStem.length >= 6) {
-              for (const dStem of docStemSet) {
-                if (
-                  dStem.length >= 6 &&
-                  Math.abs(dStem.length - qStem.length) <= 3 &&
-                  (dStem.startsWith(qStem.slice(0, 6)) || qStem.startsWith(dStem.slice(0, 6)))
-                ) {
-                  return true;
-                }
-              }
-            }
-            return false;
-          });
-          return {
-            chunk,
-            matchedTerms,
-            coverage: matchedTerms.length / specificTerms.length,
-          };
-        })
-        .filter((x) => x.matchedTerms.length >= minRequiredMatches && x.coverage >= 0.34)
-        .sort((a, b) => b.matchedTerms.length - a.matchedTerms.length || b.coverage - a.coverage)
-        .slice(0, 3);
-      if (stemScored.length > 0) {
-        candidates = stemScored.map((item, idx) => ({
-          chunk: item.chunk,
-          score: Number((2.0 + item.matchedTerms.length * 0.35 - idx * 0.08).toFixed(2)),
-          matchedKeywords: item.matchedTerms,
-        }));
-      }
-    }
-  }
-
   const GENERIC_GUIDED_LESSON_TERMS = new Set([
     'organic', 'inorganic', 'reaction', 'reactions', 'reactant', 'reactants',
     'system', 'systems', 'process', 'processes', 'method', 'methods',
@@ -639,63 +458,40 @@ export async function buildTutorRagContext(params: {
     (kw) => kw.length >= 3 && !GENERIC_GUIDED_LESSON_TERMS.has(kw.toLowerCase())
   );
 
-  if (
-    candidates.length === 0 &&
-    attachedDocId &&
-    ((analysis.pedagogicalAction === 'guided_full_lesson' && !hasSpecificExternalTopicTerms) ||
-      analysis.pedagogicalAction === 'simplify_reteach' ||
-      analysis.pedagogicalAction === 'provide_examples' ||
-      analysis.pedagogicalAction === 'summarize_lesson' ||
-      analysis.pedagogicalAction === 'understanding_check' ||
-      analysis.pedagogicalAction === 'continue_lesson' ||
-      analysis.pedagogicalAction === 'advance_next' ||
-      analysis.pedagogicalAction === 'answer_evaluation')
-  ) {
-    const docChunks = allChunks.filter(
-      (c) => c.documentId === attachedDocId && c.userId === effectiveUserId
-    );
-    const sampled: DocumentChunk[] = [];
-    if (docChunks.length <= 3) {
-      sampled.push(...docChunks);
-    } else {
-      const step = Math.max(1, Math.floor((docChunks.length - 1) / 2));
-      for (let i = 0; i < docChunks.length && sampled.length < 3; i += step) {
-        sampled.push(docChunks[i]);
-      }
-    }
-    candidates = sampled.map((chunk, idx) => ({
-      chunk,
-      score: Number((1.6 - idx * 0.1).toFixed(2)),
-      matchedKeywords: chunk.keywords.slice(0, 3),
-    }));
-  }
-
-  const defaultLimit = 3;
-  let targetLimit = defaultLimit;
-  if (analysis.needsMultiPassageSynthesis && candidates.length > defaultLimit) {
-    const topScore = candidates[0].score;
-    const maxAllowed = Math.min(5, candidates.length);
-    for (let idx = defaultLimit; idx < maxAllowed; idx++) {
-      if (candidates[idx].score >= topScore * 0.45) {
-        targetLimit = idx + 1;
-      } else {
-        break;
-      }
-    }
-  }
+  const allowOverviewSampling =
+    (analysis.pedagogicalAction === 'guided_full_lesson' && !hasSpecificExternalTopicTerms) ||
+    analysis.pedagogicalAction === 'simplify_reteach' ||
+    analysis.pedagogicalAction === 'provide_examples' ||
+    analysis.pedagogicalAction === 'summarize_lesson' ||
+    analysis.pedagogicalAction === 'understanding_check' ||
+    analysis.pedagogicalAction === 'continue_lesson' ||
+    analysis.pedagogicalAction === 'advance_next' ||
+    analysis.pedagogicalAction === 'answer_evaluation';
 
   const MAX_TOTAL_PASSAGE_CHARS = 5800;
-  const selectedResults: RetrievalResult[] = [];
-  let runningChars = 0;
+  const retrieval = runHybridPassageRetrieval({
+    context: ctx,
+    retrievalQuery: analysis.retrievalQuery,
+    topicKeywords: analysis.topicKeywords,
+    relevanceFilter: (r) => isTutorPassageRelevant(r, analysis.topicKeywords),
+    candidatePoolSize: 6,
+    allowCrossDocFallback: true,
+    allowStemFallback: true,
+    stemMaxResults: 3,
+    stemScoreBase: 2.0,
+    allowOverviewSampling,
+    overviewMaxChunks: 3,
+    overviewBaseScore: 1.6,
+    wantsBroadCoverage: analysis.needsMultiPassageSynthesis,
+    defaultLimit: 3,
+    maxBroadLimit: 5,
+    broadScoreRatio: 0.45,
+    maxTotalChars: MAX_TOTAL_PASSAGE_CHARS,
+    includeQueryExpansion: false,
+    overviewUseKeywords: true,
+  });
 
-  for (const cand of candidates.slice(0, targetLimit)) {
-    const textLen = cand.chunk.originalText.length;
-    if (selectedResults.length > 0 && runningChars + textLen > MAX_TOTAL_PASSAGE_CHARS) {
-      break;
-    }
-    selectedResults.push(cand);
-    runningChars += textLen;
-  }
+  const { selectedResults, targetLimit, runningChars, highlights } = retrieval;
 
   const sources: TutorRetrievedSource[] = selectedResults.map((res) => ({
     documentId: res.chunk.documentId,
@@ -737,11 +533,6 @@ export async function buildTutorRagContext(params: {
       })
       .join('\n\n---\n\n');
 
-    const matchedDocIds = Array.from(new Set(selectedResults.map((r) => r.chunk.documentId)));
-    const matchedDocs = matchedDocIds
-      .map((id) => docById.get(id))
-      .filter((d): d is IndexedDocumentRecord => Boolean(d));
-    const highlights = extractMatchingStructuredHighlights(matchedDocs, analysis.retrievalQuery, 2);
     const highlightsText = highlights.join('\n');
     const highlightBlock =
       highlights.length > 0 && runningChars + highlightsText.length + 60 <= MAX_TOTAL_PASSAGE_CHARS

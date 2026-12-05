@@ -320,6 +320,16 @@ export interface StructuredSummary {
   chunkCount: number;
   generatedAt: string;
   generationMode?: 'ai' | 'extractive' | 'document';
+  hybridArchitecture?: HybridArchitectureMeta;
+}
+
+export interface HybridArchitectureMeta {
+  engine: '60/40-hybrid';
+  deterministicShare: number;
+  aiShare: number;
+  provider: string;
+  groundingMode: 'document' | 'topic' | 'hybrid' | 'general_knowledge';
+  groundingValidated?: boolean;
 }
 
 export interface ExtractedDocumentSection {
@@ -460,6 +470,7 @@ export interface GeneratedQuizPayload {
   questionCount: number;
   insufficientSourceNote?: string | null;
   blueprint?: AssessmentBlueprint;
+  hybridArchitecture?: HybridArchitectureMeta;
   questions: QuizQuestion[];
 }
 

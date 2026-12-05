@@ -3,7 +3,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
-import { ThinkingLevel, Type } from '@google/genai';
+import { ThinkingLevel } from '@google/genai';
 import {
   extractPdfContentLocal,
   extractTextFromImageLocal,
@@ -38,7 +38,6 @@ import {
   parseAiJsonResponse,
   probeSingleModelQuick,
   runWithGeminiModel,
-  withRetry,
 } from './geminiService.ts';
 import {
   buildSafeApiError,
@@ -47,12 +46,9 @@ import {
   sendSafeApiError,
 } from './errorHandler.ts';
 import {
-  isGroqConfigured,
   getGroqKeyConfig,
   callGroqChatCompletionSequence,
   callGroqChatStreamSequence,
-  runMasterAiGeneration,
-  runMasterAiStream,
   probeIndividualGroqKey,
   testGroqKeyFailover,
   getGroqServiceDiagnostics,
@@ -61,22 +57,23 @@ import {
 import {
   analyzeDocumentIntelligence,
   buildExtractedDocumentSections,
-  fetchAuthorizedUserMaterials,
-  getOrBuildDocumentChunks,
-  retrieveRelevantPassages,
   setBoundedCacheEntry,
 } from './documentEngine.ts';
-import {
-  buildAssessmentBlueprint,
-  generateGroundedQuizQuestions,
-  getAcademicTopicPrimer,
-} from './quizEngine.ts';
+import { generateHybridAssessmentQuestions } from './quizEngine.ts';
 import { generateHybridSummary } from './summaryEngine.ts';
 import {
   buildChatRagContext,
   resolveAuthorizedUserFromBearer,
 } from './chatRagService.ts';
 import { buildTutorRagContext } from './tutorRagService.ts';
+import {
+  CONVERSATION_SCHEMA_TYPE,
+  buildHybridArchitectureMeta,
+  executeHybridStreamingTurn,
+  generatePlainAiOrVisionText,
+  generateStructuredAiOrVisionJson,
+  validateHybridConversationalReply,
+} from './hybridIntelligenceEngine.ts';
 import {
   AssessmentHttpError,
   checkPracticeQuestionAnswer,
@@ -592,100 +589,6 @@ ${rag.tutorPromptDirective}${rag.documentContextPromptBlock}`;
     currentTopic: body.currentTopic,
     rag,
   };
-}
-
-function initSseResponse(res: Response) {
-  res.status(200);
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders?.();
-  res.write('event: start\ndata: {}\n\n');
-}
-
-function writeSseEvent(res: Response, event: string, data: unknown) {
-  if (res.writableEnded) return;
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-}
-
-function stripTrailingMetaMarker<T extends Record<string, unknown>>(
-  fullText: string,
-  markerPrefix: string
-): { cleanText: string; meta: Partial<T> } {
-  const idx = fullText.lastIndexOf(markerPrefix);
-  if (idx === -1) {
-    return { cleanText: fullText.trim(), meta: {} };
-  }
-  const cleanText = fullText.slice(0, idx).trim();
-  const afterPrefix = fullText.slice(idx + markerPrefix.length);
-  const endIdx = afterPrefix.lastIndexOf(']]');
-  const jsonCandidate = (endIdx >= 0 ? afterPrefix.slice(0, endIdx) : afterPrefix).trim();
-  try {
-    const parsed = JSON.parse(jsonCandidate) as Partial<T>;
-    return { cleanText, meta: parsed };
-  } catch {
-    return { cleanText, meta: {} };
-  }
-}
-
-function getSafeStreamEnd(fullText: string, markerPrefix: string): number {
-  const markerIdx = fullText.indexOf(markerPrefix);
-  if (markerIdx >= 0) {
-    return markerIdx;
-  }
-  const maxCheck = Math.min(fullText.length, markerPrefix.length - 1);
-  for (let len = maxCheck; len >= 1; len--) {
-    if (markerPrefix.startsWith(fullText.slice(-len))) {
-      return fullText.length - len;
-    }
-  }
-  return fullText.length;
-}
-
-async function openStreamAndPullFirstChunk<T extends { text?: string }>(
-  createStream: (signal?: AbortSignal) => Promise<AsyncIterable<T>>,
-  options: { timeoutMs: number; externalSignal: AbortSignal }
-): Promise<{ iterator: AsyncIterator<T>; firstResult: IteratorResult<T> }> {
-  return withRetry(
-    async (signal) => {
-      const combined = new AbortController();
-      const abortFromRetry = () => combined.abort(signal?.reason);
-      const abortFromClient = () => combined.abort(options.externalSignal.reason);
-      signal?.addEventListener('abort', abortFromRetry, { once: true });
-      if (options.externalSignal.aborted) {
-        combined.abort(options.externalSignal.reason);
-      } else {
-        options.externalSignal.addEventListener('abort', abortFromClient, { once: true });
-      }
-      try {
-        const stream = await createStream(combined.signal);
-        const iterator = stream[Symbol.asyncIterator]();
-        let firstResult = await iterator.next();
-        while (!firstResult.done && !(firstResult.value?.text ?? '')) {
-          firstResult = await iterator.next();
-        }
-        if (firstResult.done) {
-          throw new AiInvalidResponseError(
-            'The AI returned an empty response. Your message has been preserved—please try again.'
-          );
-        }
-        return { iterator, firstResult };
-      } catch (err) {
-        options.externalSignal.removeEventListener('abort', abortFromClient);
-        throw err;
-      } finally {
-        signal?.removeEventListener('abort', abortFromRetry);
-      }
-    },
-    {
-      maxRetries: 3,
-      baseDelayMs: 900,
-      maxTotalElapsedMs: 22000,
-      timeoutMs: options.timeoutMs,
-      externalSignal: options.externalSignal,
-    }
-  );
 }
 
 export function createApiApp() {
@@ -1787,6 +1690,7 @@ export function createApiApp() {
         timeLimitMinutes,
         materialId,
         summaryId,
+        useLibraryContext,
       } = (req.body || {}) as {
         sourceMode?: QuizSourceMode;
         sourceText?: string;
@@ -1798,6 +1702,7 @@ export function createApiApp() {
         timeLimitMinutes?: number | null;
         materialId?: string | null;
         summaryId?: string | null;
+        useLibraryContext?: boolean;
       };
 
       const cleanTitle = (topicTitle || '').trim();
@@ -1846,45 +1751,20 @@ export function createApiApp() {
           ? Math.min(180, Math.max(5, Number(timeLimitMinutes) || 20))
           : null;
 
-      let sourceContent = cleanSource;
-      if (mode === 'topic' && sourceContent.length < 30 && caller.accessToken) {
-        const userDocs = await fetchAuthorizedUserMaterials(caller.accessToken, caller.userId);
-        if (userDocs.length > 0) {
-          const allChunks = userDocs.flatMap((doc) => getOrBuildDocumentChunks(doc));
-          const hits = retrieveRelevantPassages(
-            cleanTitle,
-            allChunks,
-            caller.userId,
-            undefined,
-            8
-          );
-          if (hits.length > 0) {
-            sourceContent = hits
-              .map((h) =>
-                h.chunk.pageNumber !== null
-                  ? `[Page ${h.chunk.pageNumber}]\n${h.chunk.originalText}`
-                  : h.chunk.originalText
-              )
-              .join('\n\n');
-          }
-        }
-      }
-
-      if (mode === 'topic' && sourceContent.length < 30) {
-        sourceContent = getAcademicTopicPrimer(cleanTitle);
-      }
-
       const safeTitle = cleanTitle || 'Document Assessment';
-      const rawQuestions = generateGroundedQuizQuestions(
-        sourceContent,
-        totalCount,
-        validDifficulty,
-        {
-          assessmentMode: resolvedAssessmentMode,
-          title: safeTitle,
-        }
-      );
+      const hybridAssessment = await generateHybridAssessmentQuestions({
+        sourceMode: mode,
+        sourceText: cleanSource,
+        topicTitle: safeTitle,
+        questionCount: totalCount,
+        difficulty: validDifficulty,
+        assessmentMode: resolvedAssessmentMode,
+        useLibraryContext: Boolean(useLibraryContext),
+        userId: caller.userId,
+        accessToken: caller.accessToken,
+      });
 
+      const rawQuestions = hybridAssessment.questions;
       if (rawQuestions.length === 0) {
         return res.status(400).json({
           error:
@@ -1892,15 +1772,11 @@ export function createApiApp() {
         });
       }
 
-      const inferredSubject = analyzeDocumentIntelligence(sourceContent, {
-        title: safeTitle,
-      }).subjectArea;
-
       const { session, sanitizedQuestions } = await createServerAssessmentSession({
         userId: caller.userId,
         accessToken: caller.accessToken,
         title: safeTitle,
-        subjectArea: inferredSubject,
+        subjectArea: hybridAssessment.subjectArea,
         sourceMode: mode,
         materialId: typeof materialId === 'string' && materialId.trim() ? materialId.trim() : null,
         summaryId: typeof summaryId === 'string' && summaryId.trim() ? summaryId.trim() : null,
@@ -1929,7 +1805,8 @@ export function createApiApp() {
         requestedQuestionCount: totalCount,
         questionCount: sanitizedQuestions.length,
         insufficientSourceNote,
-        blueprint: buildAssessmentBlueprint(sanitizedQuestions),
+        blueprint: hybridAssessment.blueprint,
+        hybridArchitecture: hybridAssessment.hybridArchitecture,
         questions: sanitizedQuestions,
       };
 
@@ -2141,171 +2018,100 @@ export function createApiApp() {
         req.body || {},
         req.headers.authorization
       );
-      const ragMeta = {
-        intent: rag.intent,
-        knowledgeSource: rag.knowledgeSource,
-        searchedDocumentsCount: rag.searchedDocumentsCount,
-        passagesRetrieved: rag.sources.length,
-        totalRawDocumentChars: rag.totalRawDocumentChars,
-        injectedPassageChars: rag.injectedPassageChars,
-      };
-      const hasImage = parts.some((p) => 'inlineData' in p);
       const textPrompt = parts
         .map((p) => ('text' in p ? p.text : ''))
         .filter(Boolean)
         .join('\n\n');
+      const availablePages = rag.sources
+        .map((s) => s.pageNumber)
+        .filter((p): p is number => typeof p === 'number');
 
       if (needsTitle) {
         const chatSystemInstruction = `${systemInstruction}\n\nCRITICAL JSON FORMAT REQUIREMENT:\nYou must respond strictly with a valid JSON object matching this schema: {"suggestedTitle": "3 to 6 word academic title", "subjectArea": "Academic discipline", "reply": "Full Markdown-formatted academic answer"}`;
         const chatUserPrompt = `${textPrompt}\n\nRespond with a valid JSON object containing "suggestedTitle", "subjectArea", and "reply".`;
 
-        let chatJsonText = '';
-        if (!hasImage) {
-          const resAI = await runMasterAiGeneration({
-            systemInstruction: chatSystemInstruction,
-            userPrompt: chatUserPrompt,
-            jsonMode: true,
-            maxTokens: 2500,
-            geminiFallback: async () => {
-              const ai = getGeminiClient();
-              const { result: response } = await runWithGeminiModel(
-                (model, signal) =>
-                  ai.models.generateContent({
-                    model,
-                    contents: { parts },
-                    config: {
-                      systemInstruction,
-                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                      abortSignal: signal,
-                      responseMimeType: 'application/json',
-                      responseSchema: {
-                        type: Type.OBJECT,
-                        properties: {
-                          suggestedTitle: {
-                            type: Type.STRING,
-                            description: 'Concise 3-6 word academic title for this conversation.',
-                          },
-                          subjectArea: {
-                            type: Type.STRING,
-                            description:
-                              'Academic discipline (e.g., Organic Chemistry, Calculus, Anatomy).',
-                          },
-                          reply: {
-                            type: Type.STRING,
-                            description: 'Full Markdown-formatted academic answer.',
-                          },
-                        },
-                        required: ['suggestedTitle', 'subjectArea', 'reply'],
-                      },
-                    },
-                  }),
-                { maxRetries: 2, timeoutMs: 55000 }
-              );
-              return response.text ?? '';
+        const resAI = await generateStructuredAiOrVisionJson({
+          parts,
+          systemInstruction,
+          jsonSystemInstruction: chatSystemInstruction,
+          jsonUserPrompt: chatUserPrompt,
+          maxTokens: 2500,
+          responseSchema: {
+            type: CONVERSATION_SCHEMA_TYPE.OBJECT,
+            properties: {
+              suggestedTitle: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Concise 3-6 word academic title for this conversation.',
+              },
+              subjectArea: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Academic discipline (e.g., Organic Chemistry, Calculus, Anatomy).',
+              },
+              reply: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Full Markdown-formatted academic answer.',
+              },
             },
-          });
-          chatJsonText = resAI.text;
-        } else {
-          const ai = getGeminiClient();
-          const { result: response } = await runWithGeminiModel(
-            (model, signal) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts },
-                config: {
-                  systemInstruction,
-                  ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                  abortSignal: signal,
-                  responseMimeType: 'application/json',
-                  responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                      suggestedTitle: {
-                        type: Type.STRING,
-                        description: 'Concise 3-6 word academic title for this conversation.',
-                      },
-                      subjectArea: {
-                        type: Type.STRING,
-                        description:
-                          'Academic discipline (e.g., Organic Chemistry, Calculus, Anatomy).',
-                      },
-                      reply: {
-                        type: Type.STRING,
-                        description: 'Full Markdown-formatted academic answer.',
-                      },
-                    },
-                    required: ['suggestedTitle', 'subjectArea', 'reply'],
-                  },
-                },
-              }),
-            { maxRetries: 2, timeoutMs: 55000 }
-          );
-          chatJsonText = response.text ?? '';
-        }
+            required: ['suggestedTitle', 'subjectArea', 'reply'],
+          },
+        });
 
         const parsed = parseAiJsonResponse<{
           reply?: string;
           suggestedTitle?: string;
           subjectArea?: string;
-        }>(chatJsonText, 'generating the chat reply');
-        const reply = String(parsed.reply || '').trim();
+        }>(resAI.text, 'generating the chat reply');
+
+        const reply = validateHybridConversationalReply({
+          reply: String(parsed.reply || ''),
+          knowledgeSource: rag.knowledgeSource,
+          availablePages,
+        });
         if (!reply) {
           throw new AiInvalidResponseError(
             'The AI returned an empty chat reply. Your message has been preserved—please try again.'
           );
         }
+
         return res.json({
           reply,
           suggestedTitle: String(parsed.suggestedTitle || 'Academic Study Chat').trim(),
           subjectArea: String(parsed.subjectArea || 'General Studies').trim(),
           sources: rag.sources,
-          ragMeta,
-        });
-      }
-
-      let reply = '';
-      if (!hasImage) {
-        const resAI = await runMasterAiGeneration({
-          systemInstruction,
-          userPrompt: textPrompt,
-          maxTokens: 2500,
-          geminiFallback: async () => {
-            const ai = getGeminiClient();
-            const { result: response } = await runWithGeminiModel(
-              (model, signal) =>
-                ai.models.generateContent({
-                  model,
-                  contents: { parts },
-                  config: {
-                    systemInstruction,
-                    ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                    abortSignal: signal,
-                  },
-                }),
-              { maxRetries: 2, timeoutMs: 55000 }
-            );
-            return response.text ?? '';
+          ragMeta: {
+            intent: rag.intent,
+            knowledgeSource: rag.knowledgeSource,
+            searchedDocumentsCount: rag.searchedDocumentsCount,
+            passagesRetrieved: rag.sources.length,
+            totalRawDocumentChars: rag.totalRawDocumentChars,
+            injectedPassageChars: rag.injectedPassageChars,
+            hybridArchitecture: buildHybridArchitectureMeta({
+              provider: resAI.provider,
+              aiApplied: true,
+              groundingMode:
+                rag.knowledgeSource === 'study_materials'
+                  ? 'document'
+                  : rag.knowledgeSource === 'hybrid'
+                    ? 'hybrid'
+                    : 'general_knowledge',
+              groundingValidated: true,
+            }),
           },
         });
-        reply = resAI.text.trim();
-      } else {
-        const ai = getGeminiClient();
-        const { result: response } = await runWithGeminiModel(
-          (model, signal) =>
-            ai.models.generateContent({
-              model,
-              contents: { parts },
-              config: {
-                systemInstruction,
-                ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                abortSignal: signal,
-              },
-            }),
-          { maxRetries: 2, timeoutMs: 55000 }
-        );
-        reply = (response.text ?? '').trim();
       }
 
+      const resAI = await generatePlainAiOrVisionText({
+        parts,
+        systemInstruction,
+        textPrompt,
+        maxTokens: 2500,
+      });
+
+      const reply = validateHybridConversationalReply({
+        reply: resAI.text,
+        knowledgeSource: rag.knowledgeSource,
+        availablePages,
+      });
       if (!reply) {
         throw new AiInvalidResponseError(
           'The AI returned an empty response. Your message has been preserved—please try again.'
@@ -2315,7 +2121,25 @@ export function createApiApp() {
       return res.json({
         reply,
         sources: rag.sources,
-        ragMeta,
+        ragMeta: {
+          intent: rag.intent,
+          knowledgeSource: rag.knowledgeSource,
+          searchedDocumentsCount: rag.searchedDocumentsCount,
+          passagesRetrieved: rag.sources.length,
+          totalRawDocumentChars: rag.totalRawDocumentChars,
+          injectedPassageChars: rag.injectedPassageChars,
+          hybridArchitecture: buildHybridArchitectureMeta({
+            provider: resAI.provider,
+            aiApplied: true,
+            groundingMode:
+              rag.knowledgeSource === 'study_materials'
+                ? 'document'
+                : rag.knowledgeSource === 'hybrid'
+                  ? 'hybrid'
+                  : 'general_knowledge',
+            groundingValidated: true,
+          }),
+        },
       });
     } catch (err: unknown) {
       return sendSafeApiError(res, 'ai.chat', err);
@@ -2323,212 +2147,80 @@ export function createApiApp() {
   });
 
   app.post('/api/ai/chat/stream', async (req: Request, res: Response) => {
-    let clientClosed = false;
-    let stallTimedOut = false;
-    const clientDisconnectController = new AbortController();
-    const streamReadController = new AbortController();
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    await executeHybridStreamingTurn<{
+      suggestedTitle: string;
+      subjectArea: string;
+    }>({
+      req,
+      res,
+      operationName: 'ai.chat.stream',
+      prepare: async () => {
+        const { parts, systemInstruction, needsTitle, rag } = await buildAiChatParts(
+          req.body || {},
+          req.headers.authorization
+        );
+        const hasImage = parts.some((p) => 'inlineData' in p);
+        const textPrompt = parts
+          .map((p) => ('text' in p ? p.text : ''))
+          .filter(Boolean)
+          .join('\n\n');
+        const availablePages = rag.sources
+          .map((s) => s.pageNumber)
+          .filter((p): p is number => typeof p === 'number');
+        const baseRagMeta = {
+          intent: rag.intent,
+          knowledgeSource: rag.knowledgeSource,
+          searchedDocumentsCount: rag.searchedDocumentsCount,
+          passagesRetrieved: rag.sources.length,
+          totalRawDocumentChars: rag.totalRawDocumentChars,
+          injectedPassageChars: rag.injectedPassageChars,
+        };
+        const streamInstruction = needsTitle
+          ? `${systemInstruction}\n\nOUTPUT FORMAT REQUIREMENT:\nWrite your full Markdown answer directly first. Then on a brand-new final line at the very end, append exactly one metadata marker in this exact format (single-line valid JSON, no code fences):\n[[CHAT_META:{"suggestedTitle":"3 to 6 word title","subjectArea":"Academic Discipline"}]]`
+          : systemInstruction;
 
-    const resetStallTimer = (ms: number) => {
-      if (stallTimer) clearTimeout(stallTimer);
-      stallTimer = setTimeout(() => {
-        stallTimedOut = true;
-        streamReadController.abort(new Error('Upstream AI stream stalled'));
-      }, ms);
-    };
-
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        clientClosed = true;
-        clientDisconnectController.abort(new Error('Client disconnected'));
-        streamReadController.abort(new Error('Client disconnected'));
-      }
-    });
-
-    try {
-      const { parts, systemInstruction, needsTitle, rag } = await buildAiChatParts(
-        req.body || {},
-        req.headers.authorization
-      );
-      const ragMeta = {
-        intent: rag.intent,
-        knowledgeSource: rag.knowledgeSource,
-        searchedDocumentsCount: rag.searchedDocumentsCount,
-        passagesRetrieved: rag.sources.length,
-        totalRawDocumentChars: rag.totalRawDocumentChars,
-        injectedPassageChars: rag.injectedPassageChars,
-      };
-      const hasImage = parts.some((p) => 'inlineData' in p);
-      const textPrompt = parts
-        .map((p) => ('text' in p ? p.text : ''))
-        .filter(Boolean)
-        .join('\n\n');
-
-      const streamInstruction = needsTitle
-        ? `${systemInstruction}\n\nOUTPUT FORMAT REQUIREMENT:\nWrite your full Markdown answer directly first. Then on a brand-new final line at the very end, append exactly one metadata marker in this exact format (single-line valid JSON, no code fences):\n[[CHAT_META:{"suggestedTitle":"3 to 6 word title","subjectArea":"Academic Discipline"}]]`
-        : systemInstruction;
-
-      initSseResponse(res);
-      writeSseEvent(res, 'sources', {
-        sources: rag.sources,
-        ragMeta,
-      });
-      heartbeat = setInterval(() => {
-        if (!clientClosed && !res.writableEnded) {
-          res.write(': keepalive\n\n');
-        }
-      }, 4000);
-
-      const model = getGeminiModel();
-      const META_PREFIX = '[[CHAT_META:';
-      let fullText = '';
-      let emittedLength = 0;
-
-      const attemptController = new AbortController();
-      const abortOnDisconnect = () => attemptController.abort(clientDisconnectController.signal.reason);
-      clientDisconnectController.signal.addEventListener('abort', abortOnDisconnect, { once: true });
-
-      const onStallAbort = () => attemptController.abort(streamReadController.signal.reason);
-      streamReadController.signal.addEventListener('abort', onStallAbort, { once: true });
-
-      const onChunkCallback = (delta: string) => {
-        if (clientClosed) return;
-        resetStallTimer(45000);
-        fullText += delta;
-        if (needsTitle) {
-          const safeLimit = getSafeStreamEnd(fullText, META_PREFIX);
-          if (safeLimit > emittedLength) {
-            writeSseEvent(res, 'chunk', { delta: fullText.slice(emittedLength, safeLimit) });
-            emittedLength = safeLimit;
-          }
-        } else {
-          writeSseEvent(res, 'chunk', { delta });
-          emittedLength = fullText.length;
-        }
-      };
-
-      try {
-        if (!hasImage && isGroqConfigured()) {
-          resetStallTimer(60000);
-          await runMasterAiStream({
-            systemInstruction: streamInstruction,
-            userPrompt: textPrompt,
-            maxTokens: 2500,
-            onChunk: onChunkCallback,
-            geminiFallback: async () => {
-              const ai = getGeminiClient();
-              const { iterator, firstResult } = await openStreamAndPullFirstChunk(
-                (signal) =>
-                  ai.models.generateContentStream({
-                    model,
-                    contents: { parts },
-                    config: {
-                      systemInstruction: streamInstruction,
-                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                      abortSignal: signal,
-                    },
-                  }),
-                {
-                  timeoutMs: 45000,
-                  externalSignal: attemptController.signal,
+        return {
+          parts,
+          systemInstruction: streamInstruction,
+          textPrompt,
+          hasImage,
+          maxTokens: 2500,
+          metaPrefix: needsTitle ? '[[CHAT_META:' : undefined,
+          sourcesPayload: {
+            sources: rag.sources,
+            ragMeta: baseRagMeta,
+          },
+          knowledgeSource: rag.knowledgeSource,
+          availablePages,
+          emptyErrorMessage:
+            'The AI returned an empty response. Your message has been preserved—please try again.',
+          buildDonePayload: (cleanReply, meta, provider) => ({
+            reply: cleanReply,
+            ...(needsTitle
+              ? {
+                  suggestedTitle: String(meta.suggestedTitle || 'Academic Study Chat').trim(),
+                  subjectArea: String(meta.subjectArea || 'General Studies').trim(),
                 }
-              );
-
-              let step = firstResult;
-              while (!step.done) {
-                if (clientClosed) break;
-                onChunkCallback(step.value.text ?? '');
-                step = await iterator.next();
-              }
-            },
-          });
-        } else {
-          resetStallTimer(60000);
-          const ai = getGeminiClient();
-          const { iterator, firstResult } = await openStreamAndPullFirstChunk(
-            (signal) =>
-              ai.models.generateContentStream({
-                model,
-                contents: { parts },
-                config: {
-                  systemInstruction: streamInstruction,
-                  ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                  abortSignal: signal,
-                },
+              : {}),
+            sources: rag.sources,
+            ragMeta: {
+              ...baseRagMeta,
+              hybridArchitecture: buildHybridArchitectureMeta({
+                provider,
+                aiApplied: true,
+                groundingMode:
+                  rag.knowledgeSource === 'study_materials'
+                    ? 'document'
+                    : rag.knowledgeSource === 'hybrid'
+                      ? 'hybrid'
+                      : 'general_knowledge',
+                groundingValidated: true,
               }),
-            {
-              timeoutMs: 45000,
-              externalSignal: attemptController.signal,
-            }
-          );
-
-          let step = firstResult;
-          while (!step.done) {
-            if (clientClosed) break;
-            onChunkCallback(step.value.text ?? '');
-            step = await iterator.next();
-          }
-        }
-      } finally {
-        clientDisconnectController.signal.removeEventListener('abort', abortOnDisconnect);
-        streamReadController.signal.removeEventListener('abort', onStallAbort);
-      }
-
-      if (!clientClosed) {
-        if (needsTitle) {
-          const { cleanText, meta } = stripTrailingMetaMarker<{
-            suggestedTitle: string;
-            subjectArea: string;
-          }>(fullText, META_PREFIX);
-          if (!cleanText) {
-            throw new AiInvalidResponseError(
-              'The AI returned an empty response. Your message has been preserved—please try again.'
-            );
-          }
-          if (cleanText.length > emittedLength) {
-            writeSseEvent(res, 'chunk', { delta: cleanText.slice(emittedLength) });
-          }
-          writeSseEvent(res, 'done', {
-            reply: cleanText,
-            suggestedTitle: String(meta.suggestedTitle || 'Academic Study Chat').trim(),
-            subjectArea: String(meta.subjectArea || 'General Studies').trim(),
-            sources: rag.sources,
-            ragMeta,
-          });
-        } else {
-          const clean = fullText.trim();
-          if (!clean) {
-            throw new AiInvalidResponseError(
-              'The AI returned an empty response. Your message has been preserved—please try again.'
-            );
-          }
-          writeSseEvent(res, 'done', {
-            reply: clean,
-            sources: rag.sources,
-            ragMeta,
-          });
-        }
-        res.end();
-      }
-    } catch (err: unknown) {
-      const safe = buildSafeApiError('ai.chat.stream', err, { stallTimedOut });
-
-      if (!res.headersSent) {
-        return res.status(safe.status).json({ error: safe.message, referenceId: safe.referenceId });
-      }
-      if (!clientClosed) {
-        writeSseEvent(res, 'error', {
-          status: safe.status,
-          error: safe.message,
-          referenceId: safe.referenceId,
-        });
-        res.end();
-      }
-    } finally {
-      if (heartbeat) clearInterval(heartbeat);
-      if (stallTimer) clearTimeout(stallTimer);
-    }
+            },
+          }),
+        };
+      },
+    });
   });
 
   app.post('/api/ai/tutor', async (req: Request, res: Response) => {
@@ -2537,129 +2229,53 @@ export function createApiApp() {
         req.body || {},
         req.headers.authorization
       );
-      const hasImage = parts.some((p) => 'inlineData' in p);
       const textPrompt = parts
         .map((p) => ('text' in p ? p.text : ''))
         .filter(Boolean)
         .join('\n\n');
+      const availablePages = rag.sources
+        .map((s) => s.pageNumber)
+        .filter((p): p is number => typeof p === 'number');
 
       const tutorSystemInstruction = `${systemInstruction}\n\nCRITICAL JSON FORMAT REQUIREMENT:\nYou must respond strictly with a valid JSON object matching this schema: {"reply": "Markdown tutoring lesson", "topicTitle": "3 to 6 word topic title", "subjectArea": "Academic subject", "currentStageLabel": "Stage label", "advanceStep": true}`;
       const tutorUserPrompt = `${textPrompt}\n\nRespond with a valid JSON object containing "reply", "topicTitle", "subjectArea", "currentStageLabel", and "advanceStep".`;
       const maxTokens = rag.useStructuredLessonPlan ? 3200 : 2500;
 
-      let tutorJsonText = '';
-      if (!hasImage) {
-        const resAI = await runMasterAiGeneration({
-          systemInstruction: tutorSystemInstruction,
-          userPrompt: tutorUserPrompt,
-          jsonMode: true,
-          maxTokens,
-          geminiFallback: async () => {
-            const ai = getGeminiClient();
-            const { result: response } = await runWithGeminiModel(
-              (model, signal) =>
-                ai.models.generateContent({
-                  model,
-                  contents: { parts },
-                  config: {
-                    systemInstruction,
-                    ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                    abortSignal: signal,
-                    responseMimeType: 'application/json',
-                    responseSchema: {
-                      type: Type.OBJECT,
-                      properties: {
-                        reply: {
-                          type: Type.STRING,
-                          description: 'Well-formatted Markdown tutoring response.',
-                        },
-                        topicTitle: {
-                          type: Type.STRING,
-                          description: 'Short clear title for this tutoring topic (3-6 words).',
-                        },
-                        subjectArea: {
-                          type: Type.STRING,
-                          description: 'Academic subject area.',
-                        },
-                        currentStageLabel: {
-                          type: Type.STRING,
-                          description:
-                            'Short label of the current learning stage (e.g., "Foundations & Core Principle", "Worked Example", "Applied Practice").',
-                        },
-                        advanceStep: {
-                          type: Type.BOOLEAN,
-                          description:
-                            'True if the session progressed to a new conceptual step, false if clarifying/repeating current step.',
-                        },
-                      },
-                      required: [
-                        'reply',
-                        'topicTitle',
-                        'subjectArea',
-                        'currentStageLabel',
-                        'advanceStep',
-                      ],
-                    },
-                  },
-                }),
-              { maxRetries: 2, timeoutMs: 55000 }
-            );
-            return response.text ?? '';
+      const resAI = await generateStructuredAiOrVisionJson({
+        parts,
+        systemInstruction,
+        jsonSystemInstruction: tutorSystemInstruction,
+        jsonUserPrompt: tutorUserPrompt,
+        maxTokens,
+        responseSchema: {
+          type: CONVERSATION_SCHEMA_TYPE.OBJECT,
+          properties: {
+            reply: {
+              type: CONVERSATION_SCHEMA_TYPE.STRING,
+              description: 'Well-formatted Markdown tutoring response.',
+            },
+            topicTitle: {
+              type: CONVERSATION_SCHEMA_TYPE.STRING,
+              description: 'Short clear title for this tutoring topic (3-6 words).',
+            },
+            subjectArea: {
+              type: CONVERSATION_SCHEMA_TYPE.STRING,
+              description: 'Academic subject area.',
+            },
+            currentStageLabel: {
+              type: CONVERSATION_SCHEMA_TYPE.STRING,
+              description:
+                'Short label of the current learning stage (e.g., "Foundations & Core Principle", "Worked Example", "Applied Practice").',
+            },
+            advanceStep: {
+              type: CONVERSATION_SCHEMA_TYPE.BOOLEAN,
+              description:
+                'True if the session progressed to a new conceptual step, false if clarifying/repeating current step.',
+            },
           },
-        });
-        tutorJsonText = resAI.text;
-      } else {
-        const ai = getGeminiClient();
-        const { result: response } = await runWithGeminiModel(
-          (model, signal) =>
-            ai.models.generateContent({
-              model,
-              contents: { parts },
-              config: {
-                systemInstruction,
-                ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                abortSignal: signal,
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: {
-                    reply: {
-                      type: Type.STRING,
-                      description: 'Well-formatted Markdown tutoring response.',
-                    },
-                    topicTitle: {
-                      type: Type.STRING,
-                      description: 'Short clear title for this tutoring topic (3-6 words).',
-                    },
-                    subjectArea: {
-                      type: Type.STRING,
-                      description: 'Academic subject area.',
-                    },
-                    currentStageLabel: {
-                      type: Type.STRING,
-                      description:
-                        'Short label of the current learning stage (e.g., "Foundations & Core Principle", "Worked Example", "Applied Practice").',
-                    },
-                    advanceStep: {
-                      type: Type.BOOLEAN,
-                      description:
-                        'True if the session progressed to a new conceptual step, false if clarifying/repeating current step.',
-                    },
-                  },
-                  required: [
-                    'reply',
-                    'topicTitle',
-                    'subjectArea',
-                    'currentStageLabel',
-                    'advanceStep',
-                  ],
-                },
-              },
-            }),
-          { maxRetries: 2, timeoutMs: 55000 }
-        );
-        tutorJsonText = response.text ?? '';
-      }
+          required: ['reply', 'topicTitle', 'subjectArea', 'currentStageLabel', 'advanceStep'],
+        },
+      });
 
       const parsed = parseAiJsonResponse<{
         reply?: string;
@@ -2667,8 +2283,13 @@ export function createApiApp() {
         subjectArea?: string;
         currentStageLabel?: string;
         advanceStep?: boolean;
-      }>(tutorJsonText, 'generating the tutoring lesson');
-      const reply = String(parsed.reply || '').trim();
+      }>(resAI.text, 'generating the tutoring lesson');
+
+      const reply = validateHybridConversationalReply({
+        reply: String(parsed.reply || ''),
+        knowledgeSource: rag.knowledgeSource,
+        availablePages,
+      });
       if (!reply) {
         throw new AiInvalidResponseError(
           'Personal AI Tutor returned an empty response. Your topic has been preserved—please try again.'
@@ -2692,6 +2313,17 @@ export function createApiApp() {
           passagesRetrieved: rag.sources.length,
           totalRawDocumentChars: rag.totalRawDocumentChars,
           injectedPassageChars: rag.injectedPassageChars,
+          hybridArchitecture: buildHybridArchitectureMeta({
+            provider: resAI.provider,
+            aiApplied: true,
+            groundingMode:
+              rag.knowledgeSource === 'study_materials'
+                ? 'document'
+                : rag.knowledgeSource === 'hybrid'
+                  ? 'hybrid'
+                  : 'general_knowledge',
+            groundingValidated: true,
+          }),
         },
       });
     } catch (err: unknown) {
@@ -2700,204 +2332,82 @@ export function createApiApp() {
   });
 
   app.post('/api/ai/tutor/stream', async (req: Request, res: Response) => {
-    let clientClosed = false;
-    let stallTimedOut = false;
-    const clientDisconnectController = new AbortController();
-    const streamReadController = new AbortController();
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    await executeHybridStreamingTurn<{
+      topicTitle: string;
+      subjectArea: string;
+      currentStageLabel: string;
+      advanceStep: boolean;
+    }>({
+      req,
+      res,
+      operationName: 'ai.tutor.stream',
+      prepare: async () => {
+        const { parts, systemInstruction, currentTopic, rag } = await buildAiTutorParts(
+          req.body || {},
+          req.headers.authorization
+        );
+        const hasImage = parts.some((p) => 'inlineData' in p);
+        const textPrompt = parts
+          .map((p) => ('text' in p ? p.text : ''))
+          .filter(Boolean)
+          .join('\n\n');
+        const availablePages = rag.sources
+          .map((s) => s.pageNumber)
+          .filter((p): p is number => typeof p === 'number');
+        const streamInstruction = `${systemInstruction}\n\nOUTPUT FORMAT REQUIREMENT:\nWrite your full Markdown tutoring response directly first. Then on a brand-new final line at the very end, append exactly one metadata marker in this exact format (single-line valid JSON, no code fences):\n[[TUTOR_META:{"topicTitle":"3 to 6 word topic title","subjectArea":"Academic Discipline","currentStageLabel":"Current Stage Label","advanceStep":true}]]`;
+        const maxTokens = rag.useStructuredLessonPlan ? 3200 : 2500;
+        const baseRagMeta = {
+          pedagogicalAction: rag.pedagogicalAction,
+          useStructuredLessonPlan: rag.useStructuredLessonPlan,
+          knowledgeSource: rag.knowledgeSource,
+          searchedDocumentsCount: rag.searchedDocumentsCount,
+          passagesRetrieved: rag.sources.length,
+          totalRawDocumentChars: rag.totalRawDocumentChars,
+          injectedPassageChars: rag.injectedPassageChars,
+        };
 
-    const resetStallTimer = (ms: number) => {
-      if (stallTimer) clearTimeout(stallTimer);
-      stallTimer = setTimeout(() => {
-        stallTimedOut = true;
-        streamReadController.abort(new Error('Upstream AI stream stalled'));
-      }, ms);
-    };
-
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        clientClosed = true;
-        clientDisconnectController.abort(new Error('Client disconnected'));
-        streamReadController.abort(new Error('Client disconnected'));
-      }
-    });
-
-    try {
-      const { parts, systemInstruction, currentTopic, rag } = await buildAiTutorParts(
-        req.body || {},
-        req.headers.authorization
-      );
-      const hasImage = parts.some((p) => 'inlineData' in p);
-      const textPrompt = parts
-        .map((p) => ('text' in p ? p.text : ''))
-        .filter(Boolean)
-        .join('\n\n');
-
-      const streamInstruction = `${systemInstruction}\n\nOUTPUT FORMAT REQUIREMENT:\nWrite your full Markdown tutoring response directly first. Then on a brand-new final line at the very end, append exactly one metadata marker in this exact format (single-line valid JSON, no code fences):\n[[TUTOR_META:{"topicTitle":"3 to 6 word topic title","subjectArea":"Academic Discipline","currentStageLabel":"Current Stage Label","advanceStep":true}]]`;
-      const maxTokens = rag.useStructuredLessonPlan ? 3200 : 2500;
-
-      const ragMeta = {
-        pedagogicalAction: rag.pedagogicalAction,
-        useStructuredLessonPlan: rag.useStructuredLessonPlan,
-        knowledgeSource: rag.knowledgeSource,
-        searchedDocumentsCount: rag.searchedDocumentsCount,
-        passagesRetrieved: rag.sources.length,
-        totalRawDocumentChars: rag.totalRawDocumentChars,
-        injectedPassageChars: rag.injectedPassageChars,
-      };
-
-      initSseResponse(res);
-      writeSseEvent(res, 'sources', {
-        sources: rag.sources,
-        ragMeta,
-      });
-      heartbeat = setInterval(() => {
-        if (!clientClosed && !res.writableEnded) {
-          res.write(': keepalive\n\n');
-        }
-      }, 4000);
-
-      const META_PREFIX = '[[TUTOR_META:';
-      let fullText = '';
-      let emittedLength = 0;
-
-      const attemptController = new AbortController();
-      const abortOnDisconnect = () => attemptController.abort(clientDisconnectController.signal.reason);
-      clientDisconnectController.signal.addEventListener('abort', abortOnDisconnect, { once: true });
-
-      const onStallAbort = () => attemptController.abort(streamReadController.signal.reason);
-      streamReadController.signal.addEventListener('abort', onStallAbort, { once: true });
-
-      const onChunkCallback = (delta: string) => {
-        if (clientClosed) return;
-        resetStallTimer(45000);
-        fullText += delta;
-        const safeLimit = getSafeStreamEnd(fullText, META_PREFIX);
-        if (safeLimit > emittedLength) {
-          writeSseEvent(res, 'chunk', { delta: fullText.slice(emittedLength, safeLimit) });
-          emittedLength = safeLimit;
-        }
-      };
-
-      try {
-        if (!hasImage && isGroqConfigured()) {
-          resetStallTimer(60000);
-          await runMasterAiStream({
-            systemInstruction: streamInstruction,
-            userPrompt: textPrompt,
-            maxTokens,
-            onChunk: onChunkCallback,
-            geminiFallback: async () => {
-              const ai = getGeminiClient();
-              const model = getGeminiModel();
-              const { iterator, firstResult } = await openStreamAndPullFirstChunk(
-                (signal) =>
-                  ai.models.generateContentStream({
-                    model,
-                    contents: { parts },
-                    config: {
-                      systemInstruction: streamInstruction,
-                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                      abortSignal: signal,
-                    },
-                  }),
-                {
-                  timeoutMs: 45000,
-                  externalSignal: attemptController.signal,
-                }
-              );
-
-              let step = firstResult;
-              while (!step.done) {
-                if (clientClosed) break;
-                onChunkCallback(step.value.text ?? '');
-                step = await iterator.next();
-              }
-            },
-          });
-        } else {
-          resetStallTimer(60000);
-          const ai = getGeminiClient();
-          const model = getGeminiModel();
-          const { iterator, firstResult } = await openStreamAndPullFirstChunk(
-            (signal) =>
-              ai.models.generateContentStream({
-                model,
-                contents: { parts },
-                config: {
-                  systemInstruction: streamInstruction,
-                  ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-                  abortSignal: signal,
-                },
+        return {
+          parts,
+          systemInstruction: streamInstruction,
+          textPrompt,
+          hasImage,
+          maxTokens,
+          metaPrefix: '[[TUTOR_META:',
+          sourcesPayload: {
+            sources: rag.sources,
+            ragMeta: baseRagMeta,
+          },
+          knowledgeSource: rag.knowledgeSource,
+          availablePages,
+          emptyErrorMessage:
+            'Personal AI Tutor returned an empty response. Your message has been preserved—please try again.',
+          buildDonePayload: (cleanReply, meta, provider) => ({
+            reply: cleanReply,
+            topicTitle: String(meta.topicTitle || currentTopic || 'Tutoring Session').trim(),
+            subjectArea: String(meta.subjectArea || 'General Studies').trim(),
+            currentStageLabel: String(
+              meta.currentStageLabel || 'Guided Concept Exploration'
+            ).trim(),
+            advanceStep: Boolean(meta.advanceStep),
+            sources: rag.sources,
+            ragMeta: {
+              ...baseRagMeta,
+              hybridArchitecture: buildHybridArchitectureMeta({
+                provider,
+                aiApplied: true,
+                groundingMode:
+                  rag.knowledgeSource === 'study_materials'
+                    ? 'document'
+                    : rag.knowledgeSource === 'hybrid'
+                      ? 'hybrid'
+                      : 'general_knowledge',
+                groundingValidated: true,
               }),
-            {
-              timeoutMs: 45000,
-              externalSignal: attemptController.signal,
-            }
-          );
-
-          let step = firstResult;
-          while (!step.done) {
-            if (clientClosed) break;
-            onChunkCallback(step.value.text ?? '');
-            step = await iterator.next();
-          }
-        }
-      } finally {
-        clientDisconnectController.signal.removeEventListener('abort', abortOnDisconnect);
-        streamReadController.signal.removeEventListener('abort', onStallAbort);
-      }
-
-      if (!clientClosed) {
-        const { cleanText, meta } = stripTrailingMetaMarker<{
-          topicTitle: string;
-          subjectArea: string;
-          currentStageLabel: string;
-          advanceStep: boolean;
-        }>(fullText, META_PREFIX);
-
-        if (!cleanText) {
-          throw new AiInvalidResponseError(
-            'Personal AI Tutor returned an empty response. Your message has been preserved—please try again.'
-          );
-        }
-
-        if (cleanText.length > emittedLength) {
-          writeSseEvent(res, 'chunk', { delta: cleanText.slice(emittedLength) });
-        }
-
-        writeSseEvent(res, 'done', {
-          reply: cleanText,
-          topicTitle: String(meta.topicTitle || currentTopic || 'Tutoring Session').trim(),
-          subjectArea: String(meta.subjectArea || 'General Studies').trim(),
-          currentStageLabel: String(
-            meta.currentStageLabel || 'Guided Concept Exploration'
-          ).trim(),
-          advanceStep: Boolean(meta.advanceStep),
-          sources: rag.sources,
-          ragMeta,
-        });
-        res.end();
-      }
-    } catch (err: unknown) {
-      const safe = buildSafeApiError('ai.tutor.stream', err, { stallTimedOut });
-
-      if (!res.headersSent) {
-        return res.status(safe.status).json({ error: safe.message, referenceId: safe.referenceId });
-      }
-      if (!clientClosed) {
-        writeSseEvent(res, 'error', {
-          status: safe.status,
-          error: safe.message,
-          referenceId: safe.referenceId,
-        });
-        res.end();
-      }
-    } finally {
-      if (heartbeat) clearInterval(heartbeat);
-      if (stallTimer) clearTimeout(stallTimer);
-    }
+            },
+          }),
+        };
+      },
+    });
   });
 
   // Never let unknown /api/* requests fall through to HTML 404 or index.html

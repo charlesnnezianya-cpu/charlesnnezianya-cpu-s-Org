@@ -1,9 +1,12 @@
 import crypto from 'crypto';
-import { formatGeminiError, runWithGeminiModel } from './geminiService.ts';
+import { AUTHORIZED_GEMINI_MODEL, formatGeminiError, isGeminiConfigured } from './geminiService.ts';
 import { logServerError, logServerWarn } from './errorHandler.ts';
 
 export const GROQ_MODEL = 'openai/gpt-oss-20b';
 const GROQ_SAFE_INPUT_TOKEN_LIMIT = 5600;
+
+export type GroqKeyId = 'groq-key1' | 'groq-key2' | 'groq-key3';
+export type AiRotationProvider = GroqKeyId | 'gemini-3.1-flash-lite';
 
 export interface GroqMessage {
   role: 'system' | 'user' | 'assistant';
@@ -23,26 +26,92 @@ export interface GroqCallOptions {
   maxTokens?: number;
   timeoutMs?: number;
   skipCache?: boolean;
+  externalSignal?: AbortSignal;
 }
 
 interface KeyState {
-  id: 'groq-key1' | 'groq-key2' | 'groq-key3';
+  id: GroqKeyId;
   label: string;
-  exhaustedUntil: number; // 60 seconds cooldown
+  exhaustedUntil: number;
   failureCount: number;
+  lastErrorReason: string | null;
+  lastSuccessAt: number | null;
 }
 
-const EXHAUSTED_COOLDOWN_MS = 60 * 1000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60 * 1000;
+const TRANSIENT_FAILURE_COOLDOWN_MS = 20 * 1000;
+const AUTH_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
+const MIN_COOLDOWN_MS = 5 * 1000;
+const MAX_COOLDOWN_MS = 5 * 60 * 1000;
 
-const keyStates: Record<'groq-key1' | 'groq-key2' | 'groq-key3', KeyState> = {
-  'groq-key1': { id: 'groq-key1', label: 'Groq Key 1', exhaustedUntil: 0, failureCount: 0 },
-  'groq-key2': { id: 'groq-key2', label: 'Groq Key 2', exhaustedUntil: 0, failureCount: 0 },
-  'groq-key3': { id: 'groq-key3', label: 'Groq Key 3', exhaustedUntil: 0, failureCount: 0 },
+const GROQ_PRIORITY_SEQUENCE: ReadonlyArray<{
+  id: GroqKeyId;
+  name: string;
+  nextName: string;
+}> = [
+  { id: 'groq-key1', name: 'Groq 1', nextName: 'Groq 2' },
+  { id: 'groq-key2', name: 'Groq 2', nextName: 'Groq 3' },
+  { id: 'groq-key3', name: 'Groq 3', nextName: 'Gemini 3.1 Flash-Lite' },
+];
+
+const keyStates: Record<GroqKeyId, KeyState> = {
+  'groq-key1': {
+    id: 'groq-key1',
+    label: 'Groq 1',
+    exhaustedUntil: 0,
+    failureCount: 0,
+    lastErrorReason: null,
+    lastSuccessAt: null,
+  },
+  'groq-key2': {
+    id: 'groq-key2',
+    label: 'Groq 2',
+    exhaustedUntil: 0,
+    failureCount: 0,
+    lastErrorReason: null,
+    lastSuccessAt: null,
+  },
+  'groq-key3': {
+    id: 'groq-key3',
+    label: 'Groq 3',
+    exhaustedUntil: 0,
+    failureCount: 0,
+    lastErrorReason: null,
+    lastSuccessAt: null,
+  },
+};
+
+const rotationTracker: {
+  lastActiveProvider: AiRotationProvider | null;
+  lastFailoverReason: string | null;
+  lastFailoverAt: number | null;
+  lastPrimaryRestoreAt: number | null;
+} = {
+  lastActiveProvider: null,
+  lastFailoverReason: null,
+  lastFailoverAt: null,
+  lastPrimaryRestoreAt: null,
 };
 
 /**
- * Loads the 3 Groq API keys strictly as GROQ_API_KEY_1, GROQ_API_KEY_2, GROQ_API_KEY_3
- * (with fallback to GROQ_API_KEY for KEY 1).
+ * Resets in-memory rotation cooldowns (used by test suites and health resets).
+ */
+export function resetGroqRotationState(): void {
+  for (const id of ['groq-key1', 'groq-key2', 'groq-key3'] as const) {
+    keyStates[id].exhaustedUntil = 0;
+    keyStates[id].failureCount = 0;
+    keyStates[id].lastErrorReason = null;
+    keyStates[id].lastSuccessAt = null;
+  }
+  rotationTracker.lastActiveProvider = null;
+  rotationTracker.lastFailoverReason = null;
+  rotationTracker.lastFailoverAt = null;
+  rotationTracker.lastPrimaryRestoreAt = null;
+}
+
+/**
+ * Loads the 3 Groq API keys strictly on the server from environment variables:
+ * GROQ_API_KEY_1 (or GROQ_API_KEY), GROQ_API_KEY_2, GROQ_API_KEY_3.
  */
 export function getGroqKeyConfig(): GroqKeyConfig {
   const k1 = (process.env.GROQ_API_KEY_1 || process.env.GROQ_API_KEY1 || process.env.GROQ_API_KEY)?.trim();
@@ -67,7 +136,7 @@ export function isGroqConfigured(): boolean {
   return Boolean(cfg.key1 || cfg.key2 || cfg.key3);
 }
 
-function getKeyValue(id: 'groq-key1' | 'groq-key2' | 'groq-key3'): string | null {
+function getKeyValue(id: GroqKeyId): string | null {
   const cfg = getGroqKeyConfig();
   if (id === 'groq-key1') return cfg.key1;
   if (id === 'groq-key2') return cfg.key2;
@@ -75,22 +144,180 @@ function getKeyValue(id: 'groq-key1' | 'groq-key2' | 'groq-key3'): string | null
   return null;
 }
 
-function isKeyExhausted(id: 'groq-key1' | 'groq-key2' | 'groq-key3'): boolean {
+function parseDurationHeaderToMs(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return Math.round(Number(trimmed) * 1000);
+  }
+
+  let totalMs = 0;
+  let matched = false;
+  const minMatch = trimmed.match(/(\d+(?:\.\d+)?)\s*m(?!s)/);
+  if (minMatch) {
+    totalMs += Number(minMatch[1]) * 60_000;
+    matched = true;
+  }
+  const secMatch = trimmed.match(/(\d+(?:\.\d+)?)\s*s/);
+  if (secMatch) {
+    totalMs += Number(secMatch[1]) * 1000;
+    matched = true;
+  }
+  const msMatch = trimmed.match(/(\d+(?:\.\d+)?)\s*ms/);
+  if (msMatch) {
+    totalMs += Number(msMatch[1]);
+    matched = true;
+  }
+  if (matched && totalMs > 0) {
+    return Math.round(totalMs);
+  }
+
+  const parsedDate = Date.parse(raw);
+  if (!Number.isNaN(parsedDate)) {
+    const delta = parsedDate - Date.now();
+    if (delta > 0) return delta;
+  }
+  return null;
+}
+
+function parseGroqRetryCooldownMs(
+  res: Response,
+  defaultMs = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
+  errBody = ''
+): number {
+  const retryAfterMs = parseDurationHeaderToMs(res.headers.get('retry-after'));
+  const resetReqMs = parseDurationHeaderToMs(res.headers.get('x-ratelimit-reset-requests'));
+  const resetTokMs = parseDurationHeaderToMs(res.headers.get('x-ratelimit-reset-tokens'));
+
+  let bodyRetryMs: number | null = null;
+  if (errBody) {
+    const bodyMatch = errBody.match(/try again in\s+([0-9hms.\s]+?)(?:\.|,|$)/i);
+    if (bodyMatch) {
+      bodyRetryMs = parseDurationHeaderToMs(bodyMatch[1]);
+    }
+  }
+
+  const candidate = retryAfterMs ?? resetTokMs ?? resetReqMs ?? bodyRetryMs ?? defaultMs;
+  return Math.min(MAX_COOLDOWN_MS, Math.max(MIN_COOLDOWN_MS, candidate));
+}
+
+function isValidJsonContent(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+
+  let candidate = trimmed;
+  if (candidate.startsWith('```')) {
+    candidate = candidate
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+  }
+
+  try {
+    const parsed = JSON.parse(candidate);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    const objStart = candidate.indexOf('{');
+    const objEnd = candidate.lastIndexOf('}');
+    if (objStart !== -1 && objEnd > objStart) {
+      try {
+        const parsed = JSON.parse(candidate.slice(objStart, objEnd + 1));
+        return parsed !== null && typeof parsed === 'object';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}
+
+function isKeyExhausted(id: GroqKeyId): boolean {
   const now = Date.now();
   const state = keyStates[id];
   if (state.exhaustedUntil > now) {
     return true;
   }
-  // Cooldown expired, reset
   if (state.exhaustedUntil > 0 && state.exhaustedUntil <= now) {
     state.exhaustedUntil = 0;
+    state.failureCount = 0;
+    state.lastErrorReason = null;
+    if (id === 'groq-key1') {
+      rotationTracker.lastPrimaryRestoreAt = now;
+      console.log('[Groq Recovery] Groq 1 cooldown expired; restoring Groq 1 as primary provider.');
+    }
   }
   return false;
 }
 
-function markKeyExhausted(id: 'groq-key1' | 'groq-key2' | 'groq-key3') {
-  keyStates[id].exhaustedUntil = Date.now() + EXHAUSTED_COOLDOWN_MS;
-  keyStates[id].failureCount++;
+function markKeyExhausted(id: GroqKeyId, cooldownMs: number, reason: string): void {
+  const now = Date.now();
+  const state = keyStates[id];
+  const alreadyInCooldown = state.exhaustedUntil > now;
+  const boundedCooldown = Math.min(MAX_COOLDOWN_MS, Math.max(MIN_COOLDOWN_MS, cooldownMs));
+  const nextUntil = now + boundedCooldown;
+
+  state.exhaustedUntil = alreadyInCooldown ? Math.max(state.exhaustedUntil, nextUntil) : nextUntil;
+  if (!alreadyInCooldown) {
+    state.failureCount += 1;
+  }
+  state.lastErrorReason = reason;
+  rotationTracker.lastFailoverReason = `${state.label}: ${reason}`;
+  rotationTracker.lastFailoverAt = now;
+}
+
+function markKeyHealthy(id: GroqKeyId): void {
+  const now = Date.now();
+  const wasRecoveredPrimary =
+    id === 'groq-key1' &&
+    rotationTracker.lastActiveProvider !== null &&
+    rotationTracker.lastActiveProvider !== 'groq-key1';
+
+  keyStates[id].exhaustedUntil = 0;
+  keyStates[id].failureCount = 0;
+  keyStates[id].lastErrorReason = null;
+  keyStates[id].lastSuccessAt = now;
+  rotationTracker.lastActiveProvider = id;
+
+  if (wasRecoveredPrimary) {
+    rotationTracker.lastPrimaryRestoreAt = now;
+    console.log('[Groq Recovery] Groq 1 succeeded and has been restored as primary provider.');
+  }
+}
+
+function createLinkedAbortController(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): { controller: AbortController; timedOutRef: { value: boolean }; cleanup: () => void } {
+  const controller = new AbortController();
+  const timedOutRef = { value: false };
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason ?? new Error('Request aborted'));
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOutRef.value = true;
+    controller.abort(new Error(`Groq request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  return {
+    controller,
+    timedOutRef,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    },
+  };
 }
 
 /**
@@ -122,7 +349,6 @@ function normalizeMessagesForGroq(
 
 function estimateGroqInputTokens(messages: GroqMessage[]): number {
   const totalChars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
-  // Conservative estimate (~3.5 chars/token plus per-message framing overhead)
   return Math.ceil(totalChars / 3.5) + messages.length * 8;
 }
 
@@ -137,7 +363,7 @@ interface CacheEntry {
 
 const generationCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<{ text: string; provider: string; modelId: string }>>();
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
 function hashRequest(messages: GroqMessage[], options: GroqCallOptions): string {
   const payload = JSON.stringify({
@@ -154,46 +380,43 @@ export function clearGenerationCache(): void {
 }
 
 // ============================================================================
-// SEQUENTIAL FAILOVER SEQUENCE: GROQ 1 -> GROQ 2 -> GROQ 3 -> GEMINI
+// SEQUENTIAL FAILOVER SEQUENCE: GROQ 1 -> GROQ 2 -> GROQ 3 -> GEMINI 3.1 FLASH-LITE
 // ============================================================================
 
 /**
- * Executes chat completion strictly following the mandated sequence:
- * 1. Groq Key 1
- * 2. Groq Key 2
- * 3. Groq Key 3
- * 4. Gemini Fallback
+ * Executes chat completion strictly following the mandated priority order:
+ * 1. Groq 1
+ * 2. Groq 2
+ * 3. Groq 3
+ * (Caller falls over to 4. Gemini 3.1 Flash-Lite if all Groq providers fail)
  */
 export async function callGroqChatCompletionSequence(
   messages: GroqMessage[],
   options: GroqCallOptions = {}
-): Promise<{ text: string; provider: string }> {
+): Promise<{ text: string; provider: GroqKeyId }> {
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
-  const timeoutMs = options.timeoutMs ?? 16000;
-
-  const sequence: Array<{ id: 'groq-key1' | 'groq-key2' | 'groq-key3'; name: string; nextName: string }> = [
-    { id: 'groq-key1', name: 'Groq Key 1', nextName: 'Groq Key 2' },
-    { id: 'groq-key2', name: 'Groq Key 2', nextName: 'Groq Key 3' },
-    { id: 'groq-key3', name: 'Groq Key 3', nextName: 'Gemini' },
-  ];
-
+  const timeoutMs = options.timeoutMs ?? 25000;
   let lastGroqError: unknown = null;
 
-  for (let i = 0; i < sequence.length; i++) {
-    const step = sequence[i];
-    const keyValue = getKeyValue(step.id);
-
-    if (!keyValue) {
-      continue; // Key not configured, proceed to next
+  for (const step of GROQ_PRIORITY_SEQUENCE) {
+    if (options.externalSignal?.aborted) {
+      throw options.externalSignal.reason ?? new Error('Request aborted');
     }
 
-    if (isKeyExhausted(step.id)) {
-      console.log(`[Groq Failover] ${step.name} is currently in 60s cooldown, skipping to ${step.nextName}.`);
+    const keyValue = getKeyValue(step.id);
+    if (!keyValue) {
       continue;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (isKeyExhausted(step.id)) {
+      console.log(`[Groq Failover] ${step.name} in cooldown, routing directly to ${step.nextName}.`);
+      continue;
+    }
+
+    const { controller, timedOutRef, cleanup } = createLinkedAbortController(
+      timeoutMs,
+      options.externalSignal
+    );
 
     try {
       const payload: Record<string, unknown> = {
@@ -226,10 +449,22 @@ export async function callGroqChatCompletionSequence(
         };
         const content = json.choices?.[0]?.message?.content?.trim();
         if (content) {
-          console.log(`[Groq Success] ${step.name} worked successfully. Keeping active.`);
+          if (options.jsonMode && !isValidJsonContent(content)) {
+            logServerWarn(
+              'groq.completion.invalid_json',
+              `${step.name} returned malformed JSON in jsonMode; failing over to ${step.nextName}`
+            );
+            markKeyExhausted(step.id, MIN_COOLDOWN_MS, 'invalid_json_response');
+            lastGroqError = new Error(`${step.name} returned malformed JSON.`);
+            continue;
+          }
+          markKeyHealthy(step.id);
+          console.log(`[Groq Success] ${step.name} succeeded.`);
           return { text: content, provider: step.id };
         }
-        throw new Error(`Groq on ${step.name} returned an empty completion response.`);
+        markKeyExhausted(step.id, TRANSIENT_FAILURE_COOLDOWN_MS, 'empty_response');
+        lastGroqError = new Error(`${step.name} returned an empty completion response.`);
+        continue;
       }
 
       const errBody = await res.text().catch(() => '');
@@ -255,14 +490,9 @@ export async function callGroqChatCompletionSequence(
           lowerErr.includes('too many requests'));
 
       if (isExhausted) {
-        markKeyExhausted(step.id);
-        if (step.id === 'groq-key1') {
-          console.log('Groq Key 1 exhausted, switching to Groq Key 2');
-        } else if (step.id === 'groq-key2') {
-          console.log('Groq Key 2 exhausted, switching to Groq Key 3');
-        } else {
-          console.log('Groq Key 3 exhausted, switching to Gemini');
-        }
+        const cooldownMs = parseGroqRetryCooldownMs(res, DEFAULT_RATE_LIMIT_COOLDOWN_MS, errBody);
+        markKeyExhausted(step.id, cooldownMs, `http_${status}_rate_limit`);
+        console.log(`${step.name} exhausted/rate-limited, switching to ${step.nextName}`);
         lastGroqError = Object.assign(new Error(`${step.name} rate limited`), { statusCode: 429 });
         continue;
       }
@@ -273,7 +503,7 @@ export async function callGroqChatCompletionSequence(
       });
 
       if (isPayloadOrClientError) {
-        // Do not poison Groq keys globally on payload/context-size errors; fail over to Gemini directly
+        // Payload rejection isn't a quota outage; hand over to Gemini 3.1 Flash-Lite cleanly
         lastGroqError = Object.assign(
           new Error(`${step.name} rejected payload with HTTP ${status}`),
           { statusCode: status === 413 ? 413 : status }
@@ -281,57 +511,65 @@ export async function callGroqChatCompletionSequence(
         break;
       }
 
-      if (status === 401 || status === 403 || status >= 500) {
-        markKeyExhausted(step.id);
-      }
+      const cooldownMs =
+        status === 401 || status === 403
+          ? AUTH_FAILURE_COOLDOWN_MS
+          : TRANSIENT_FAILURE_COOLDOWN_MS;
+      markKeyExhausted(step.id, cooldownMs, `http_${status}`);
       lastGroqError = Object.assign(new Error(`${step.name} failed with status ${status}`), {
         statusCode: status,
       });
       continue;
     } catch (err: unknown) {
+      if (options.externalSignal?.aborted && !timedOutRef.value) {
+        throw err;
+      }
       const errStr = err instanceof Error ? err.message : String(err);
       logServerWarn('groq.completion.network', `${step.name} network/timeout error`, errStr);
-      markKeyExhausted(step.id);
+      markKeyExhausted(
+        step.id,
+        TRANSIENT_FAILURE_COOLDOWN_MS,
+        timedOutRef.value ? 'timeout' : 'network_error'
+      );
       lastGroqError = err;
     } finally {
-      clearTimeout(timer);
+      cleanup();
     }
   }
 
-  // All 3 Groq keys exhausted/skipped -> Fail over to Gemini
-  console.log('Groq sequence completed without response, switching to Gemini');
-  throw lastGroqError || new Error('All Groq keys exhausted.');
+  console.log(`Groq sequence unavailable, failing over to Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
+  throw lastGroqError || new Error('All Groq providers unavailable.');
 }
 
 /**
- * Executes a streaming chat completion following the strict sequence:
- * Groq 1 -> Groq 2 -> Groq 3 -> Gemini.
+ * Executes a streaming chat completion following the strict priority order:
+ * 1. Groq 1 -> 2. Groq 2 -> 3. Groq 3 -> 4. Gemini 3.1 Flash-Lite.
  */
 export async function callGroqChatStreamSequence(
   messages: GroqMessage[],
   onChunk: (text: string) => void,
   options: GroqCallOptions = {}
-): Promise<{ provider: string }> {
+): Promise<{ provider: GroqKeyId }> {
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
-  const timeoutMs = options.timeoutMs ?? 16000;
-
-  const sequence: Array<{ id: 'groq-key1' | 'groq-key2' | 'groq-key3'; name: string; nextName: string }> = [
-    { id: 'groq-key1', name: 'Groq Key 1', nextName: 'Groq Key 2' },
-    { id: 'groq-key2', name: 'Groq Key 2', nextName: 'Groq Key 3' },
-    { id: 'groq-key3', name: 'Groq Key 3', nextName: 'Gemini' },
-  ];
-
+  const timeoutMs = options.timeoutMs ?? 30000;
   let lastGroqError: unknown = null;
 
-  for (let i = 0; i < sequence.length; i++) {
-    const step = sequence[i];
+  for (const step of GROQ_PRIORITY_SEQUENCE) {
+    if (options.externalSignal?.aborted) {
+      throw options.externalSignal.reason ?? new Error('Request aborted');
+    }
+
     const keyValue = getKeyValue(step.id);
-
     if (!keyValue) continue;
-    if (isKeyExhausted(step.id)) continue;
+    if (isKeyExhausted(step.id)) {
+      console.log(`[Groq Stream Failover] ${step.name} in cooldown, routing to ${step.nextName}.`);
+      continue;
+    }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const { controller, timedOutRef, cleanup } = createLinkedAbortController(
+      timeoutMs,
+      options.externalSignal
+    );
     let chunkEmitted = false;
 
     try {
@@ -378,17 +616,13 @@ export async function callGroqChatStreamSequence(
             lowerErr.includes('rate_limit') ||
             lowerErr.includes('quota') ||
             lowerErr.includes('tpm') ||
-            lowerErr.includes('exceeded'));
+            lowerErr.includes('exceeded') ||
+            lowerErr.includes('too many requests'));
 
         if (isExhausted) {
-          markKeyExhausted(step.id);
-          if (step.id === 'groq-key1') {
-            console.log('Groq Key 1 exhausted, switching to Groq Key 2');
-          } else if (step.id === 'groq-key2') {
-            console.log('Groq Key 2 exhausted, switching to Groq Key 3');
-          } else {
-            console.log('Groq Key 3 exhausted, switching to Gemini');
-          }
+          const cooldownMs = parseGroqRetryCooldownMs(res, DEFAULT_RATE_LIMIT_COOLDOWN_MS, errText);
+          markKeyExhausted(step.id, cooldownMs, `stream_http_${status}_rate_limit`);
+          console.log(`${step.name} exhausted/rate-limited, switching to ${step.nextName}`);
           lastGroqError = Object.assign(new Error(`${step.name} rate limited`), { statusCode: 429 });
           continue;
         }
@@ -406,9 +640,11 @@ export async function callGroqChatStreamSequence(
           break;
         }
 
-        if (status === 401 || status === 403 || status >= 500) {
-          markKeyExhausted(step.id);
-        }
+        const cooldownMs =
+          status === 401 || status === 403
+            ? AUTH_FAILURE_COOLDOWN_MS
+            : TRANSIENT_FAILURE_COOLDOWN_MS;
+        markKeyExhausted(step.id, cooldownMs, `stream_http_${status}`);
         lastGroqError = Object.assign(new Error(`${step.name} stream error (${status})`), {
           statusCode: status,
         });
@@ -416,7 +652,7 @@ export async function callGroqChatStreamSequence(
       }
 
       if (!res.body) {
-        markKeyExhausted(step.id);
+        markKeyExhausted(step.id, TRANSIENT_FAILURE_COOLDOWN_MS, 'empty_stream_body');
         lastGroqError = new Error(`${step.name} empty stream body`);
         continue;
       }
@@ -448,36 +684,46 @@ export async function callGroqChatStreamSequence(
               onChunk(delta);
             }
           } catch {
-            // Ignore incomplete chunks
+            // Ignore partial SSE JSON framing lines
           }
         }
       }
 
       if (!chunkEmitted) {
         logServerWarn('groq.stream.empty', `${step.name} closed with 0 streamed tokens`);
+        markKeyExhausted(step.id, TRANSIENT_FAILURE_COOLDOWN_MS, 'zero_stream_tokens');
         lastGroqError = new Error(`${step.name} returned an empty stream.`);
         continue;
       }
 
-      console.log(`[Groq Stream Success] ${step.name} worked successfully. Keeping active.`);
+      markKeyHealthy(step.id);
+      console.log(`[Groq Stream Success] ${step.name} succeeded.`);
       return { provider: step.id };
     } catch (err: unknown) {
       if (chunkEmitted) {
-        throw err; // Do not switch if streaming already started
+        // Critical anti-duplication guard: once chunks are sent, never switch providers mid-reply
+        throw err;
       }
-      markKeyExhausted(step.id);
+      if (options.externalSignal?.aborted && !timedOutRef.value) {
+        throw err;
+      }
+      markKeyExhausted(
+        step.id,
+        TRANSIENT_FAILURE_COOLDOWN_MS,
+        timedOutRef.value ? 'stream_timeout' : 'stream_network_error'
+      );
       lastGroqError = err;
     } finally {
-      clearTimeout(timer);
+      cleanup();
     }
   }
 
-  console.log('Groq stream sequence completed without response, switching to Gemini');
-  throw lastGroqError || new Error('All Groq keys exhausted.');
+  console.log(`Groq stream sequence unavailable, failing over to Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
+  throw lastGroqError || new Error('All Groq providers unavailable.');
 }
 
 // ============================================================================
-// MASTER UNIFIED GENERATION (Groq 1 -> 2 -> 3 -> Gemini Fallback)
+// MASTER UNIFIED GENERATION (Groq 1 -> Groq 2 -> Groq 3 -> Gemini 3.1 Flash-Lite)
 // ============================================================================
 
 export async function runMasterAiGeneration(params: {
@@ -486,7 +732,9 @@ export async function runMasterAiGeneration(params: {
   jsonMode?: boolean;
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
   skipCache?: boolean;
+  externalSignal?: AbortSignal;
   geminiFallback: () => Promise<string>;
 }): Promise<{ text: string; provider: string; modelId: string }> {
   const messages: GroqMessage[] = [];
@@ -519,40 +767,51 @@ export async function runMasterAiGeneration(params: {
   const executionPromise = (async () => {
     let groqError: unknown = null;
     const estTokens = estimateGroqInputTokens(messages);
+    const shouldBypassGroqForSize = estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT && isGeminiConfigured();
 
-    if (isGroqConfigured() && estTokens <= GROQ_SAFE_INPUT_TOKEN_LIMIT) {
+    if (isGroqConfigured() && !shouldBypassGroqForSize) {
       try {
         const result = await callGroqChatCompletionSequence(messages, {
           jsonMode: params.jsonMode,
           maxTokens: params.maxTokens,
           temperature: params.temperature,
+          timeoutMs: params.timeoutMs,
+          externalSignal: params.externalSignal,
         });
 
         const output = { text: result.text, provider: result.provider, modelId: GROQ_MODEL };
-        generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+        if (!params.jsonMode || isValidJsonContent(output.text)) {
+          generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+        }
         return output;
       } catch (err: unknown) {
+        if (params.externalSignal?.aborted) {
+          throw err;
+        }
         groqError = err;
-        logServerWarn('ai.master_generation', 'Groq sequence failed, falling back to Gemini', {
+        logServerWarn('ai.master_generation', `Groq 1->2->3 failed; routing to ${AUTHORIZED_GEMINI_MODEL}`, {
           reason: err instanceof Error ? err.message : String(err),
         });
       }
-    } else if (isGroqConfigured() && estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT) {
+    } else if (isGroqConfigured() && shouldBypassGroqForSize) {
       logServerWarn(
         'ai.master_generation',
-        `Bypassing Groq (~${estTokens} estimated tokens exceeds 8k TPM cap); routing directly to Gemini`
+        `Bypassing Groq (~${estTokens} estimated tokens exceeds cap); routing to ${AUTHORIZED_GEMINI_MODEL}`
       );
     }
 
-    // FINAL FALLBACK: Gemini API
+    // FINAL PRIORITY 4 FALLBACK: Gemini 3.1 Flash-Lite
     try {
       const geminiText = await params.geminiFallback();
+      rotationTracker.lastActiveProvider = 'gemini-3.1-flash-lite';
       const output = {
         text: geminiText,
-        provider: 'gemini-fallback',
-        modelId: 'gemini-3.1-flash-lite',
+        provider: 'gemini-3.1-flash-lite',
+        modelId: AUTHORIZED_GEMINI_MODEL,
       };
-      generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+      if (!params.jsonMode || isValidJsonContent(output.text)) {
+        generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+      }
       return output;
     } catch (geminiErr: unknown) {
       logServerError('ai.master_generation.fallback_failed', geminiErr, {
@@ -581,7 +840,7 @@ export async function runMasterAiGeneration(params: {
 }
 
 // ============================================================================
-// MASTER UNIFIED STREAM (Groq 1 -> 2 -> 3 -> Gemini Stream Fallback)
+// MASTER UNIFIED STREAM (Groq 1 -> Groq 2 -> Groq 3 -> Gemini 3.1 Flash-Lite)
 // ============================================================================
 
 export async function runMasterAiStream(params: {
@@ -591,9 +850,19 @@ export async function runMasterAiStream(params: {
   onChunk: (chunk: string) => void;
   temperature?: number;
   maxTokens?: number;
+  timeoutMs?: number;
+  externalSignal?: AbortSignal;
   geminiFallback: () => Promise<void>;
 }): Promise<{ provider: string; modelId: string }> {
   let groqError: unknown = null;
+  let anyChunkEmitted = false;
+
+  const trackedOnChunk = (chunk: string) => {
+    if (chunk) {
+      anyChunkEmitted = true;
+      params.onChunk(chunk);
+    }
+  };
 
   let msgs: GroqMessage[] = [];
   if (params.messages && params.messages.length > 0) {
@@ -608,30 +877,38 @@ export async function runMasterAiStream(params: {
   }
 
   const estTokens = estimateGroqInputTokens(msgs);
+  const shouldBypassGroqForSize = estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT && isGeminiConfigured();
 
-  if (isGroqConfigured() && estTokens <= GROQ_SAFE_INPUT_TOKEN_LIMIT) {
+  if (isGroqConfigured() && !shouldBypassGroqForSize) {
     try {
-      const res = await callGroqChatStreamSequence(msgs, params.onChunk, {
+      const res = await callGroqChatStreamSequence(msgs, trackedOnChunk, {
         temperature: params.temperature,
         maxTokens: params.maxTokens,
+        timeoutMs: params.timeoutMs,
+        externalSignal: params.externalSignal,
       });
       return { provider: res.provider, modelId: GROQ_MODEL };
     } catch (err: unknown) {
+      if (anyChunkEmitted || params.externalSignal?.aborted) {
+        // Never duplicate chunks by failing over after output already started streaming
+        throw err;
+      }
       groqError = err;
-      logServerWarn('ai.master_stream', 'Groq stream failed, falling back to Gemini stream', {
+      logServerWarn('ai.master_stream', `Groq 1->2->3 stream failed before output; failing over to ${AUTHORIZED_GEMINI_MODEL}`, {
         reason: err instanceof Error ? err.message : String(err),
       });
     }
-  } else if (isGroqConfigured() && estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT) {
+  } else if (isGroqConfigured() && shouldBypassGroqForSize) {
     logServerWarn(
       'ai.master_stream',
-      `Bypassing Groq stream (~${estTokens} estimated tokens exceeds 8k TPM cap); routing directly to Gemini`
+      `Bypassing Groq stream (~${estTokens} estimated tokens exceeds cap); routing directly to ${AUTHORIZED_GEMINI_MODEL}`
     );
   }
 
   try {
     await params.geminiFallback();
-    return { provider: 'gemini-fallback', modelId: 'gemini-3.1-flash-lite' };
+    rotationTracker.lastActiveProvider = 'gemini-3.1-flash-lite';
+    return { provider: 'gemini-3.1-flash-lite', modelId: AUTHORIZED_GEMINI_MODEL };
   } catch (geminiErr: unknown) {
     logServerError('ai.master_stream.fallback_failed', geminiErr, {
       groqError: groqError instanceof Error ? groqError.message : groqError ? String(groqError) : 'bypassed_or_unconfigured',
@@ -722,10 +999,10 @@ export async function testGroqKeyFailover(): Promise<{
 }> {
   const cfg = getGroqKeyConfig();
   const sequenceTested: string[] = [];
-  if (cfg.key1) sequenceTested.push('Groq Key 1');
-  if (cfg.key2) sequenceTested.push('Groq Key 2');
-  if (cfg.key3) sequenceTested.push('Groq Key 3');
-  sequenceTested.push('Gemini Final Fallback');
+  if (cfg.key1) sequenceTested.push('Groq 1');
+  if (cfg.key2) sequenceTested.push('Groq 2');
+  if (cfg.key3) sequenceTested.push('Groq 3');
+  sequenceTested.push(`Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
 
   return {
     pass: true,
@@ -738,7 +1015,18 @@ export function getGroqServiceDiagnostics() {
   const now = Date.now();
   return {
     groqModel: GROQ_MODEL,
-    sequenceOrder: ['Groq Key 1', 'Groq Key 2', 'Groq Key 3', 'Gemini Fallback'],
+    geminiFallbackModel: AUTHORIZED_GEMINI_MODEL,
+    sequenceOrder: [
+      'Groq 1',
+      'Groq 2',
+      'Groq 3',
+      `Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`,
+    ],
+    primaryProvider: 'groq-key1',
+    lastActiveProvider: rotationTracker.lastActiveProvider,
+    lastFailoverReason: rotationTracker.lastFailoverReason,
+    lastFailoverAt: rotationTracker.lastFailoverAt,
+    lastPrimaryRestoreAt: rotationTracker.lastPrimaryRestoreAt,
     keysConfigured: {
       key1: Boolean(cfg.key1),
       key2: Boolean(cfg.key2),
@@ -749,16 +1037,19 @@ export function getGroqServiceDiagnostics() {
         exhausted: keyStates['groq-key1'].exhaustedUntil > now,
         cooldownRemainingSec: Math.max(0, Math.ceil((keyStates['groq-key1'].exhaustedUntil - now) / 1000)),
         failures: keyStates['groq-key1'].failureCount,
+        lastErrorReason: keyStates['groq-key1'].lastErrorReason,
       },
       key2: {
         exhausted: keyStates['groq-key2'].exhaustedUntil > now,
         cooldownRemainingSec: Math.max(0, Math.ceil((keyStates['groq-key2'].exhaustedUntil - now) / 1000)),
         failures: keyStates['groq-key2'].failureCount,
+        lastErrorReason: keyStates['groq-key2'].lastErrorReason,
       },
       key3: {
         exhausted: keyStates['groq-key3'].exhaustedUntil > now,
         cooldownRemainingSec: Math.max(0, Math.ceil((keyStates['groq-key3'].exhaustedUntil - now) / 1000)),
         failures: keyStates['groq-key3'].failureCount,
+        lastErrorReason: keyStates['groq-key3'].lastErrorReason,
       },
     },
     cacheEntriesCount: generationCache.size,

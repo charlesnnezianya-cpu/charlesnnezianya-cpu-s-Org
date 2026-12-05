@@ -1,0 +1,1210 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApiApp } from './createApiApp.ts';
+import { buildChatRagContext } from './chatRagService.ts';
+import { buildTutorRagContext } from './tutorRagService.ts';
+import { generateHybridAssessmentQuestions } from './quizEngine.ts';
+import { generateHybridSummary } from './summaryEngine.ts';
+import {
+  clearGenerationCache,
+  getGroqServiceDiagnostics,
+  resetGroqRotationState,
+  runMasterAiGeneration,
+  runMasterAiStream,
+} from './groqService.ts';
+import {
+  executeHybridAiRotation,
+  HYBRID_INTELLIGENCE_VERSION,
+  validateAndFinalizeQuizQuestions,
+  validateHybridConversationalReply,
+  validateSummaryEnhancementText,
+} from './hybridIntelligenceEngine.ts';
+import type { GeneratedQuizPayload, StructuredSummary } from '../src/types/brainstine.ts';
+
+async function startTestServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const app = createApiApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+async function runHybridEngineTests() {
+  console.log(`[HybridEngine Test Suite] Verifying ${HYBRID_INTELLIGENCE_VERSION} across all Brainstine modules...\n`);
+
+  const sampleDoc = `[Page 1]
+## Thermodynamics & First Law
+Thermodynamics is defined as the branch of physical science governing energy conservation, heat transfer, and mechanical work.
+The First Law of Thermodynamics states that internal energy change equals heat added minus work done by the system: dU = Q - W.
+Enthalpy refers to total heat content under constant pressure conditions.
+
+[Page 2]
+## Entropy & Carnot Efficiency
+Entropy is a state function measuring microscopic disorder and energy dispersal in spontaneous processes.
+The Second Law requires total entropy of an isolated system to increase or remain constant for reversible cycles.
+Carnot Efficiency: eta = 1 - (Tc / Th), where Tc is cold reservoir temperature in Kelvin and Th is hot reservoir temperature in Kelvin.
+Unlike reversible Carnot cycles, real heat engines experience friction and irreversible thermal losses.`;
+
+  // 1. Hybrid Summary Engine (Offline Deterministic Fallback & Metadata Structure)
+  const simpleSummary = await generateHybridSummary(
+    'Thermodynamics Notes',
+    'Physics',
+    sampleDoc,
+    'simple'
+  );
+  assert.ok(simpleSummary.topicOverview.length >= 20, 'Summary should produce a topicOverview');
+  assert.ok(simpleSummary.mainConcepts.length >= 2, 'Summary should preserve document mainConcepts');
+  assert.ok(simpleSummary.hybridArchitecture, 'Summary must attach hybridArchitecture metadata');
+  assert.equal(simpleSummary.hybridArchitecture?.engine, '60/40-hybrid');
+  assert.equal(
+    simpleSummary.hybridArchitecture!.deterministicShare + simpleSummary.hybridArchitecture!.aiShare,
+    100
+  );
+  assert.equal(simpleSummary.hybridArchitecture?.groundingValidated, true);
+  console.log(
+    `Test 1 [Hybrid Summarizer Offline Fallback & Metadata]: PASS (mode=${simpleSummary.generationMode}, split=${simpleSummary.hybridArchitecture?.deterministicShare}/${simpleSummary.hybridArchitecture?.aiShare})`
+  );
+
+  // 2. Independent Topic-Based Quiz & Exam Generation (zero uploaded document text)
+  const topicExam = await generateHybridAssessmentQuestions({
+    sourceMode: 'topic',
+    sourceText: '',
+    topicTitle: 'Macroeconomics Monetary Policy',
+    questionCount: 8,
+    difficulty: 'intermediate',
+    assessmentMode: 'exam',
+    useLibraryContext: false,
+    userId: 'hybrid-tester',
+    accessToken: null,
+  });
+  assert.ok(topicExam.questions.length >= 4, `Expected topic exam questions, got ${topicExam.questions.length}`);
+  assert.equal(topicExam.hybridArchitecture.engine, '60/40-hybrid');
+  assert.equal(topicExam.hybridArchitecture.groundingMode, 'topic');
+  for (const q of topicExam.questions) {
+    assert.ok(Array.isArray(q.options), `Question ${q.number} must include options`);
+    assert.equal(q.options.length, 4, `Question ${q.number} must have 4 options`);
+    assert.equal(new Set(q.options).size, 4, `Question ${q.number} options must be unique`);
+    assert.ok(
+      typeof q.correctOptionIndex === 'number' && q.correctOptionIndex >= 0 && q.correctOptionIndex <= 3,
+      `Question ${q.number} must have valid correctOptionIndex`
+    );
+    assert.equal(q.expectedAnswer, q.options[q.correctOptionIndex]);
+  }
+  console.log(
+    `Test 2 [Independent Topic Exam Generation]: PASS (${topicExam.questions.length} Qs, subject="${topicExam.subjectArea}", provider=${topicExam.hybridArchitecture.provider})`
+  );
+
+  // 3. Document-Based Hybrid Quiz Generation + Short-Doc Anti-Fabrication Cap
+  const docQuiz = await generateHybridAssessmentQuestions({
+    sourceMode: 'material',
+    sourceText: sampleDoc,
+    topicTitle: 'Thermodynamics & Entropy',
+    questionCount: 6,
+    difficulty: 'mixed',
+    assessmentMode: 'practice',
+    userId: 'hybrid-tester',
+    accessToken: null,
+  });
+  assert.ok(docQuiz.questions.length >= 4 && docQuiz.questions.length <= 6);
+  assert.equal(docQuiz.hybridArchitecture.groundingMode, 'document');
+  for (const q of docQuiz.questions) {
+    assert.ok(Array.isArray(q.options), `Question ${q.number} must include options`);
+    assert.equal(q.options.length, 4);
+    assert.equal(new Set(q.options).size, 4);
+    assert.equal(q.expectedAnswer, q.options[q.correctOptionIndex!]);
+    assert.ok(!/\bPage\s+\d+\b/i.test(q.topicTag || ''), 'topicTag must not leak Page N');
+  }
+
+  const tinyDocResult = await generateHybridAssessmentQuestions({
+    sourceMode: 'text',
+    sourceText:
+      'Osmosis moves water across a semipermeable membrane toward higher solute concentration. Turgor pressure maintains plant cell rigidity.',
+    topicTitle: 'Short Osmosis Note',
+    questionCount: 25,
+    difficulty: 'intermediate',
+    assessmentMode: 'practice',
+    userId: 'hybrid-tester',
+    accessToken: null,
+  });
+  assert.ok(
+    tinyDocResult.questions.length < 15,
+    `Short 2-sentence document must stay strictly bounded without fabrication (got ${tinyDocResult.questions.length})`
+  );
+  console.log(
+    `Test 3 [Document Hybrid Quiz & Anti-Fabrication Cap]: PASS (doc=${docQuiz.questions.length} Qs, tinyDoc=${tinyDocResult.questions.length}/25 Qs)`
+  );
+
+  // 4. Deterministic Validators (Quiz Validator + Summary Validator + Reply Validator with Markdown Newlines)
+  const validatedQuiz = validateAndFinalizeQuizQuestions({
+    questions: [
+      {
+        id: 'cand-1',
+        number: 1,
+        type: 'objective',
+        maxMarks: 1,
+        question: 'According to [Page 2], what does Entropy measure?',
+        options: ['Microscopic disorder', 'Thermal conductivity', 'Electrical charge', 'Nuclear binding'],
+        correctOptionIndex: 0,
+        expectedAnswer: 'Microscopic disorder',
+        explanation: 'See [Page 2]: Entropy measures microscopic disorder.',
+        topicTag: 'Page 2 - Entropy & Carnot Efficiency',
+        cognitiveBand: 'knowledge',
+        questionCategory: 'definition',
+      },
+      {
+        id: 'cand-2',
+        number: 2,
+        type: 'objective',
+        maxMarks: 1,
+        question: 'Unrelated completely invented astrophysics black hole Hawking radiation claim with zero overlap',
+        options: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+        correctOptionIndex: 0,
+        expectedAnswer: 'Alpha',
+        explanation: 'Unrelated',
+        topicTag: 'Astrophysics',
+        cognitiveBand: 'analysis',
+        questionCategory: 'analytical',
+      },
+    ],
+    targetCount: 5,
+    difficulty: 'intermediate',
+    groundingMode: 'document',
+    sourceCorpusTokens: new Set([
+      'entropy',
+      'measure',
+      'measures',
+      'microscopic',
+      'disorder',
+      'thermal',
+      'carnot',
+      'efficiency',
+    ]),
+    defaultTopicTag: 'Thermodynamics',
+    shuffle: false,
+    shuffleFn: (qs) => qs,
+  });
+  assert.equal(validatedQuiz.length, 1, 'Document validator must drop ungrounded out-of-corpus question');
+  assert.ok(!/\[Page 2\]/i.test(validatedQuiz[0].question), 'Must strip [Page N] artifacts from stems');
+  assert.equal(validatedQuiz[0].topicTag, 'Entropy & Carnot Efficiency', 'Must strip Page N prefix from topicTag');
+
+  assert.ok(
+    validateSummaryEnhancementText(
+      'Thermodynamics governs energy conservation and heat transfer.',
+      [sampleDoc],
+      sampleDoc.toLowerCase()
+    ).length > 0
+  );
+  assert.equal(
+    validateSummaryEnhancementText(
+      'Quantum chromodynamics describes gluon color confinement inside quarks.',
+      [sampleDoc],
+      sampleDoc.toLowerCase()
+    ),
+    ''
+  );
+
+  const cleanedGeneralReply = validateHybridConversationalReply({
+    reply:
+      '### Overview\n\nSupply and demand determine market equilibrium (Page 4).\n\n- **Equilibrium** — quantity supplied equals quantity demanded [Page 12].',
+    knowledgeSource: 'general_knowledge',
+    availablePages: [],
+  });
+  assert.ok(!cleanedGeneralReply.includes('Page 4') && !cleanedGeneralReply.includes('Page 12'));
+  assert.ok(cleanedGeneralReply.includes('### Overview\n\n'), 'Must preserve Markdown paragraph newlines!');
+  assert.ok(cleanedGeneralReply.includes('\n\n- **Equilibrium**'), 'Must preserve Markdown list newlines!');
+  console.log('Test 4 [Deterministic Anti-Hallucination & Markdown Preservation Guards]: PASS');
+
+  // 5. Shared RAG Integration & User Isolation (Chat & Tutor)
+  const chatRag = await buildChatRagContext({
+    message: 'How do you compute Carnot efficiency?',
+    history: [],
+    studyMaterials: [
+      { id: 'mat-owned', userId: 'student-a', title: 'Thermo.pdf', extractedText: sampleDoc },
+      { id: 'mat-foreign', userId: 'student-b', title: 'Secret.pdf', extractedText: 'Private foreign exam notes.' },
+    ],
+    userId: 'student-a',
+    hasImage: false,
+  });
+  assert.ok(chatRag.sources.length >= 1, 'Chat RAG should retrieve relevant Thermodynamics passage');
+  assert.ok(
+    !chatRag.documentContextPromptBlock.includes('Private foreign exam notes.'),
+    'Must isolate foreign user materials'
+  );
+
+  const tutorRag = await buildTutorRagContext({
+    message: 'Teach me about Carnot efficiency and entropy.',
+    quickAction: 'Start guided lesson',
+    currentStep: 1,
+    tutorMode: 'standard',
+    history: [],
+    studyMaterials: [{ id: 'mat-owned', userId: 'student-a', title: 'Thermo.pdf', extractedText: sampleDoc }],
+    userId: 'student-a',
+    hasImage: false,
+  });
+  assert.ok(tutorRag.sources.length >= 1, 'Tutor RAG should retrieve relevant passage via shared hybrid retriever');
+  console.log('Test 5 [Shared Chat/Tutor Hybrid RAG & User Isolation]: PASS');
+
+  // 6. Active 60/40 AI + Deterministic Hybrid Verification (Mocked Groq Provider + Live Express Endpoints)
+  const originalFetch = globalThis.fetch;
+  const originalGroqKey = process.env.GROQ_API_KEY_1;
+  process.env.GROQ_API_KEY_1 = 'gsk_test_mock_hybrid_key_123456';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('api.groq.com/openai/v1/chat/completions')) {
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+      const sysText = String(parsedBody?.messages?.[0]?.content || '');
+      const userText = String(parsedBody?.messages?.[1]?.content || '');
+      const isStream = Boolean(parsedBody?.stream);
+
+      if (isStream) {
+        const sseChunk =
+          'data: {"choices":[{"delta":{"content":"### Hybrid Answer\\n\\nMacroeconomic equilibrium equates aggregate demand and aggregate supply.\\n\\n[[CHAT_META:{\\"suggestedTitle\\":\\"Aggregate Supply Equilibrium\\",\\"subjectArea\\":\\"Economics\\"}]]"}}]}\n\n' +
+          'data: [DONE]\n\n';
+        return new Response(sseChunk, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+
+      if (sysText.includes('40% AI Synthesis Layer')) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    enhancedOverview:
+                      'Thermodynamics links internal energy conservation (dU = Q - W) and enthalpy with entropy constraints governing Carnot engine efficiency.',
+                    conceptEnhancements: [
+                      {
+                        heading: 'Thermodynamics & First Law',
+                        polishedClarification:
+                          'Energy changes inside a system balance heat input against mechanical work while enthalpy captures constant-pressure heat flow.',
+                      },
+                    ],
+                    difficultClarifications: [],
+                    enhancedTakeaways: [
+                      'The First Law tracks internal energy via dU = Q - W.',
+                      'Carnot efficiency depends strictly on reservoir Kelvin temperatures Tc and Th.',
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (
+        userText.toLowerCase().includes('requested batch count') ||
+        sysText.toLowerCase().includes('academic assessment')
+      ) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    questions: [
+                      {
+                        question: 'How does central bank open market purchasing of government bonds affect bank reserves and interest rates?',
+                        options: [
+                          'It expands bank reserves and lowers short-term policy interest rates.',
+                          'It shrinks money supply and raises commercial reserve ratios.',
+                          'It eliminates fiscal taxation across all households.',
+                          'It fixes gold exchange convertibility permanently.',
+                        ],
+                        correctOptionIndex: 0,
+                        explanation: 'Buying bonds injects reserves into commercial banks, lowering the federal funds rate.',
+                        topicTag: 'Open Market Operations',
+                        cognitiveBand: 'application',
+                        questionCategory: 'cause_effect',
+                      },
+                      {
+                        question: 'Which macroeconomic policy instrument directly adjusts the interest rate charged to commercial banks borrowing from the central bank?',
+                        options: [
+                          'The discount rate',
+                          'Corporate dividend withholding',
+                          'Tariff quota schedules',
+                          'Capital depreciation allowances',
+                        ],
+                        correctOptionIndex: 0,
+                        explanation: 'The discount rate governs direct central bank lending to commercial banks.',
+                        topicTag: 'Monetary Instruments',
+                        cognitiveBand: 'knowledge',
+                        questionCategory: 'definition',
+                      },
+                      {
+                        question: 'Why does the multiplier effect amplify an initial autonomous investment increase in Keynesian models?',
+                        options: [
+                          'Each round of household income generates further induced consumption spending.',
+                          'Central banks immediately print matching bond certificates.',
+                          'Imports exceed exports by a fixed statutory ratio.',
+                          'Marginal propensity to save equals unity.',
+                        ],
+                        correctOptionIndex: 0,
+                        explanation: 'Induced consumption passes a fraction (MPC) of each income wave back into aggregate demand.',
+                        topicTag: 'Keynesian Multiplier',
+                        cognitiveBand: 'analysis',
+                        questionCategory: 'analytical',
+                      },
+                      {
+                        question: 'What typically happens when an economy operates beyond full-employment potential GDP and monetary policy tightens?',
+                        options: [
+                          'Higher interest rates cool investment and dampen inflationary pressure.',
+                          'Lower reserve requirements double consumer credit expansion.',
+                          'Deflation accelerates velocity through zero interest rates.',
+                          'Fiscal deficits automatically vanish within one quarter.',
+                        ],
+                        correctOptionIndex: 0,
+                        explanation: 'Contractionary monetary policy raises borrowing costs to curb excess demand.',
+                        topicTag: 'Inflation Stabilization',
+                        cognitiveBand: 'comprehension',
+                        questionCategory: 'conceptual',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  suggestedTitle: 'Carnot Efficiency Explained',
+                  subjectArea: 'Physics',
+                  reply: 'Carnot efficiency equals $1 - T_c / T_h$ in Kelvin.',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  const srv = await startTestServer();
+  try {
+    // 6a: Active 60/40 Hybrid Summary
+    const aiSummary = await generateHybridSummary('Thermodynamics Notes', 'Physics', sampleDoc, 'detailed');
+    assert.equal(aiSummary.generationMode, 'ai');
+    assert.equal(aiSummary.hybridArchitecture?.deterministicShare, 60);
+    assert.equal(aiSummary.hybridArchitecture?.aiShare, 40);
+
+    // 6b: Independent Topic Quiz/Exam over HTTP (must succeed without files & strip answer keys)
+    const topicRes = await originalFetch(`${srv.baseUrl}/api/quizzes/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sourceMode: 'topic',
+        sourceText: '',
+        topicTitle: 'Macroeconomics Monetary Policy',
+        format: 'objective',
+        difficulty: 'intermediate',
+        questionCount: 5,
+        assessmentMode: 'exam',
+        timeLimitMinutes: 15,
+        useLibraryContext: false,
+      }),
+    });
+    assert.equal(topicRes.status, 200, 'Topic-mode /api/quizzes/generate must succeed with HTTP 200 without uploaded files');
+    const topicPayload = (await topicRes.json()) as GeneratedQuizPayload;
+    assert.ok(topicPayload.questions.length >= 4);
+    assert.equal(topicPayload.hybridArchitecture?.engine, '60/40-hybrid');
+    assert.equal(topicPayload.hybridArchitecture?.deterministicShare, 60);
+    assert.equal(topicPayload.hybridArchitecture?.aiShare, 40);
+    for (const q of topicPayload.questions) {
+      assert.equal(q.correctOptionIndex, undefined, 'Sealed endpoint must never leak correctOptionIndex');
+      assert.equal(q.expectedAnswer, undefined, 'Sealed endpoint must never leak expectedAnswer');
+    }
+
+    // 6c: Section-filtered Summary over HTTP
+    const secRes = await originalFetch(`${srv.baseUrl}/api/summaries/extractive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        extractedText: sampleDoc,
+        title: 'Thermodynamics Notes',
+        summaryLevel: 'detailed',
+        selectedSectionIndices: [1],
+      }),
+    });
+    assert.equal(secRes.status, 200, 'Section-filtered summary must succeed with HTTP 200');
+    const secPayload = (await secRes.json()) as StructuredSummary;
+    assert.equal(secPayload.hybridArchitecture?.engine, '60/40-hybrid');
+    assert.ok(
+      secPayload.markdown.includes('Entropy') || secPayload.markdown.includes('Carnot'),
+      'Section-filtered summary must preserve selected Entropy/Carnot section'
+    );
+
+    // 6d: Shared Hybrid Chat Stream Route emits hybridArchitecture in done payload
+    const chatStreamRes = await originalFetch(`${srv.baseUrl}/api/ai/chat/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Explain macroeconomic equilibrium',
+        needsTitle: true,
+        userId: 'hybrid-tester',
+      }),
+    });
+    assert.equal(chatStreamRes.status, 200);
+    const chatSse = await chatStreamRes.text();
+    assert.ok(chatSse.includes('event: start') && chatSse.includes('event: done'));
+    assert.ok(chatSse.includes('"engine":"60/40-hybrid"'), 'Chat SSE done must report 60/40-hybrid engine');
+
+    // 6e: Legacy /api/summaries/generate stays 404
+    const legacyRes = await originalFetch(`${srv.baseUrl}/api/summaries/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(legacyRes.status, 404, 'Legacy /api/summaries/generate must remain removed (404)');
+    console.log('Test 6 [Active 60/40 AI+Deterministic Flows & Express HTTP Endpoints]: PASS');
+  } finally {
+    await srv.close();
+    globalThis.fetch = originalFetch;
+    if (originalGroqKey === undefined) {
+      delete process.env.GROQ_API_KEY_1;
+    } else {
+      process.env.GROQ_API_KEY_1 = originalGroqKey;
+    }
+  }
+
+  // 7. Strict Priority Sequence (Groq 1 -> Groq 2 -> Groq 3 -> Gemini 3.1 Flash-Lite), Primary Restore & Anti-Duplication
+  const origEnvKeys = {
+    k1: process.env.GROQ_API_KEY_1,
+    k2: process.env.GROQ_API_KEY_2,
+    k3: process.env.GROQ_API_KEY_3,
+    gem: process.env.GEMINI_API_KEY,
+  };
+  const origNow = Date.now;
+  let timeOffsetMs = 0;
+
+  process.env.GROQ_API_KEY_1 = 'gsk_test_key_1_priority_abcdef';
+  process.env.GROQ_API_KEY_2 = 'gsk_test_key_2_failover_abcdef';
+  process.env.GROQ_API_KEY_3 = 'gsk_test_key_3_failover_abcdef';
+  process.env.GEMINI_API_KEY = 'AIzaSyTestMockGeminiFlashLiteKey_12345';
+  resetGroqRotationState();
+  clearGenerationCache();
+
+  type MockBehavior = 'ok' | 'rate_limit_5s' | 'server_error' | 'mid_stream_drop';
+  const keyBehavior: Record<'key1' | 'key2' | 'key3', MockBehavior> = {
+    key1: 'ok',
+    key2: 'ok',
+    key3: 'ok',
+  };
+  const callSequenceLog: string[] = [];
+
+  Date.now = () => origNow() + timeOffsetMs;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url.includes('api.groq.com/openai/v1/chat/completions')) {
+      const headers = new Headers(init?.headers);
+      const auth = headers.get('authorization') || '';
+      const whichKey: 'key1' | 'key2' | 'key3' = auth.includes('key_1')
+        ? 'key1'
+        : auth.includes('key_2')
+          ? 'key2'
+          : 'key3';
+      callSequenceLog.push(whichKey);
+
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+      const isStream = Boolean(parsedBody?.stream);
+      const behavior = keyBehavior[whichKey];
+
+      if (behavior === 'rate_limit_5s') {
+        return new Response(JSON.stringify({ error: { message: 'rate_limit_exceeded' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'retry-after': '5' },
+        });
+      }
+      if (behavior === 'server_error') {
+        return new Response(JSON.stringify({ error: { message: 'backend overload' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (isStream && behavior === 'mid_stream_drop') {
+        let pulled = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            const encoder = new TextEncoder();
+            if (pulled === 0) {
+              pulled += 1;
+              controller.enqueue(
+                encoder.encode('data: {"choices":[{"delta":{"content":"Partial stream chunk "}}]}\n\n')
+              );
+              return;
+            }
+            controller.error(new Error('Simulated mid-stream socket reset'));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+
+      if (isStream) {
+        const sseChunk =
+          `data: {"choices":[{"delta":{"content":"Streamed from ${whichKey}."}}]}\n\n` +
+          'data: [DONE]\n\n';
+        return new Response(sseChunk, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `Completed by ${whichKey}` } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('generativelanguage.googleapis.com')) {
+      callSequenceLog.push('gemini-3.1-flash-lite');
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [{ text: 'Completed by Gemini 3.1 Flash-Lite fallback' }],
+              },
+              finishReason: 'STOP',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    // 7a: Always tries Groq 1 first when healthy
+    callSequenceLog.length = 0;
+    const r1 = await runMasterAiGeneration({
+      userPrompt: 'Rotation test prompt 1',
+      skipCache: true,
+      geminiFallback: async () => 'unexpected',
+    });
+    assert.equal(r1.provider, 'groq-key1');
+    assert.deepEqual(callSequenceLog, ['key1']);
+
+    // 7b: Groq 1 (429 retry-after: 5s) -> Groq 2 -> Groq 3
+    keyBehavior.key1 = 'rate_limit_5s';
+    callSequenceLog.length = 0;
+    const r2 = await runMasterAiGeneration({
+      userPrompt: 'Rotation test prompt 2',
+      skipCache: true,
+      geminiFallback: async () => 'unexpected',
+    });
+    assert.equal(r2.provider, 'groq-key2');
+    assert.deepEqual(callSequenceLog, ['key1', 'key2']);
+
+    keyBehavior.key2 = 'server_error';
+    callSequenceLog.length = 0;
+    const r3 = await runMasterAiGeneration({
+      userPrompt: 'Rotation test prompt 3',
+      skipCache: true,
+      geminiFallback: async () => 'unexpected',
+    });
+    // key1 is still inside 5s cooldown, so key2 is tried then rotates to key3
+    assert.equal(r3.provider, 'groq-key3');
+    assert.deepEqual(callSequenceLog, ['key2', 'key3']);
+
+    // 7c: All 3 Groq exhausted -> Hybrid Engine automatically fails over to Gemini 3.1 Flash-Lite
+    keyBehavior.key3 = 'rate_limit_5s';
+    callSequenceLog.length = 0;
+    const r4 = await executeHybridAiRotation({
+      systemInstruction: 'You are an academic assistant.',
+      userPrompt: 'Rotation test prompt 4 (all Groq exhausted)',
+      skipCache: true,
+    });
+    assert.equal(r4.provider, 'gemini-3.1-flash-lite');
+    assert.equal(r4.modelId, 'gemini-3.1-flash-lite');
+    assert.ok(r4.text.includes('Gemini 3.1 Flash-Lite'));
+    assert.deepEqual(callSequenceLog, ['key3', 'gemini-3.1-flash-lite']);
+
+    // 7d: Advance clock past Groq 1 cooldown (21s > max(5s retry-after, 20s transient)) -> Groq 1 automatically restored as primary
+    keyBehavior.key1 = 'ok';
+    keyBehavior.key2 = 'ok';
+    keyBehavior.key3 = 'ok';
+    timeOffsetMs += 21_000;
+    callSequenceLog.length = 0;
+    const r5 = await runMasterAiGeneration({
+      userPrompt: 'Rotation test prompt 5 (primary restore)',
+      skipCache: true,
+      geminiFallback: async () => 'unexpected',
+    });
+    assert.equal(r5.provider, 'groq-key1');
+    assert.deepEqual(callSequenceLog, ['key1']);
+
+    const diag = getGroqServiceDiagnostics();
+    assert.equal(diag.primaryProvider, 'groq-key1');
+    assert.equal(diag.lastActiveProvider, 'groq-key1');
+    assert.ok(diag.lastPrimaryRestoreAt !== null, 'Diagnostics must record primary restoration timestamp');
+    assert.equal(diag.sequenceOrder[0], 'Groq 1');
+    assert.equal(diag.sequenceOrder[1], 'Groq 2');
+    assert.equal(diag.sequenceOrder[2], 'Groq 3');
+    assert.ok(diag.sequenceOrder[3].includes('gemini-3.1-flash-lite'));
+
+    // 7e: Streaming pre-chunk failover, mid-stream anti-duplication guard, & client abort guard
+    resetGroqRotationState();
+    keyBehavior.key1 = 'rate_limit_5s';
+    keyBehavior.key2 = 'ok';
+    const streamChunksFailover: string[] = [];
+    const s1 = await runMasterAiStream({
+      userPrompt: 'Stream failover before chunks',
+      onChunk: (c) => streamChunksFailover.push(c),
+      geminiFallback: async () => {
+        streamChunksFailover.push('SHOULD_NOT_CALL_GEMINI');
+      },
+    });
+    assert.equal(s1.provider, 'groq-key2');
+    assert.equal(streamChunksFailover.join(''), 'Streamed from key2.');
+
+    // Mid-stream failure AFTER partial chunk emission must NEVER invoke geminiFallback (prevents duplicate reply)
+    resetGroqRotationState();
+    keyBehavior.key1 = 'mid_stream_drop';
+    let geminiCalledAfterChunk = false;
+    const midStreamChunks: string[] = [];
+    await assert.rejects(
+      () =>
+        runMasterAiStream({
+          userPrompt: 'Mid-stream anti-duplication guard',
+          onChunk: (c) => midStreamChunks.push(c),
+          geminiFallback: async () => {
+            geminiCalledAfterChunk = true;
+          },
+        }),
+      /socket reset|aborted/i
+    );
+    assert.equal(midStreamChunks.join(''), 'Partial stream chunk ');
+    assert.equal(
+      geminiCalledAfterChunk,
+      false,
+      'Must NEVER call Gemini fallback after partial stream chunks were already emitted'
+    );
+
+    // Client external abort must NOT mark Groq 1 exhausted
+    resetGroqRotationState();
+    keyBehavior.key1 = 'ok';
+    const extAbort = new AbortController();
+    extAbort.abort(new Error('User cancelled request'));
+    await assert.rejects(() =>
+      runMasterAiGeneration({
+        userPrompt: 'Cancelled request',
+        skipCache: true,
+        externalSignal: extAbort.signal,
+        geminiFallback: async () => 'unexpected',
+      })
+    );
+    const diagAfterAbort = getGroqServiceDiagnostics();
+    assert.equal(
+      diagAfterAbort.keyStates.key1.exhausted,
+      false,
+      'Client-initiated abort must never poison Groq 1 health state'
+    );
+
+    console.log(
+      'Test 7 [AI Rotation Sequence (Groq 1->2->3->Gemini 3.1 Flash-Lite), Recovery & Anti-Duplication]: PASS'
+    );
+  } finally {
+    Date.now = origNow;
+    globalThis.fetch = originalFetch;
+    resetGroqRotationState();
+    clearGenerationCache();
+    if (origEnvKeys.k1 === undefined) delete process.env.GROQ_API_KEY_1;
+    else process.env.GROQ_API_KEY_1 = origEnvKeys.k1;
+    if (origEnvKeys.k2 === undefined) delete process.env.GROQ_API_KEY_2;
+    else process.env.GROQ_API_KEY_2 = origEnvKeys.k2;
+    if (origEnvKeys.k3 === undefined) delete process.env.GROQ_API_KEY_3;
+    else process.env.GROQ_API_KEY_3 = origEnvKeys.k3;
+    if (origEnvKeys.gem === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origEnvKeys.gem;
+  }
+
+  // 8. End-to-End Automatic Background Rotation Across Live Brainstine HTTP Features
+  {
+    const savedEnv = {
+      k1: process.env.GROQ_API_KEY_1,
+      k2: process.env.GROQ_API_KEY_2,
+      k3: process.env.GROQ_API_KEY_3,
+      gem: process.env.GEMINI_API_KEY,
+    };
+    const origDateNow = Date.now;
+    let simTimeOffsetMs = 0;
+
+    process.env.GROQ_API_KEY_1 = 'gsk_test_e2e_key_1_abcdef12345';
+    process.env.GROQ_API_KEY_2 = 'gsk_test_e2e_key_2_abcdef12345';
+    process.env.GROQ_API_KEY_3 = 'gsk_test_e2e_key_3_abcdef12345';
+    process.env.GEMINI_API_KEY = 'AIzaSyTestMockGeminiE2EKey_12345';
+    resetGroqRotationState();
+    clearGenerationCache();
+
+    type E2EBehavior = 'ok' | 'rate_limit_body_6s' | 'malformed_json' | 'rate_limit_header_5s';
+    const e2eBehavior: Record<'key1' | 'key2' | 'key3', E2EBehavior> = {
+      key1: 'ok',
+      key2: 'ok',
+      key3: 'ok',
+    };
+    const e2eCallLog: string[] = [];
+
+    Date.now = () => origDateNow() + simTimeOffsetMs;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.includes('api.groq.com/openai/v1/chat/completions')) {
+        const headers = new Headers(init?.headers);
+        const auth = headers.get('authorization') || '';
+        const whichKey: 'key1' | 'key2' | 'key3' = auth.includes('key_1')
+          ? 'key1'
+          : auth.includes('key_2')
+            ? 'key2'
+            : 'key3';
+        e2eCallLog.push(whichKey);
+
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+        const sysText = String(parsedBody?.messages?.[0]?.content || '');
+        const userText = String(parsedBody?.messages?.[1]?.content || '');
+        const isStream = Boolean(parsedBody?.stream);
+        const behavior = e2eBehavior[whichKey];
+
+        if (behavior === 'rate_limit_body_6s') {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: 'Rate limit reached for tokens per minute. Please try again in 6s.',
+                code: 'rate_limit_exceeded',
+              },
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (behavior === 'rate_limit_header_5s') {
+          return new Response(JSON.stringify({ error: { message: 'rate_limit_exceeded' } }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json', 'retry-after': '5' },
+          });
+        }
+
+        if (behavior === 'malformed_json') {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: '{ "brokenJson": [ truncated here without closing' } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (isStream) {
+          const sse =
+            `data: {"choices":[{"delta":{"content":"Automatic stream via ${whichKey}."}}]}\n\n` +
+            'data: [DONE]\n\n';
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        if (sysText.includes('40% AI Synthesis Layer')) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      enhancedOverview:
+                        'Thermodynamics connects internal energy conservation (dU = Q - W) and enthalpy with Carnot entropy bounds.',
+                      conceptEnhancements: [],
+                      difficultClarifications: [],
+                      enhancedTakeaways: ['First Law relates heat, work, and internal energy.'],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (
+          userText.toLowerCase().includes('requested batch count') ||
+          sysText.toLowerCase().includes('academic assessment')
+        ) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      questions: [
+                        {
+                          question: 'Which quantity measures energy dispersal in isolated thermodynamic systems?',
+                          options: ['Entropy', 'Viscosity', 'Refractive index', 'Capacitive reactance'],
+                          correctOptionIndex: 0,
+                          explanation: 'Entropy tracks disorder and energy dispersal.',
+                          topicTag: 'Thermodynamic Entropy',
+                          cognitiveBand: 'knowledge',
+                          questionCategory: 'definition',
+                        },
+                        {
+                          question: 'What determines the upper efficiency limit of a reversible Carnot heat engine?',
+                          options: [
+                            'Absolute reservoir temperatures Tc and Th in Kelvin',
+                            'Cylinder wall color alone',
+                            'Atmospheric barometric humidity',
+                            'Piston mass density',
+                          ],
+                          correctOptionIndex: 0,
+                          explanation: 'Carnot efficiency is 1 - Tc/Th.',
+                          topicTag: 'Carnot Cycle',
+                          cognitiveBand: 'comprehension',
+                          questionCategory: 'conceptual',
+                        },
+                        {
+                          question: 'In the First Law dU = Q - W, how does internal energy change if Q > W?',
+                          options: [
+                            'Internal energy U increases.',
+                            'Internal energy drops to zero.',
+                            'Kelvin temperature becomes negative.',
+                            'Entropy becomes negative.',
+                          ],
+                          correctOptionIndex: 0,
+                          explanation: 'Positive net heat minus work raises internal energy.',
+                          topicTag: 'First Law Balance',
+                          cognitiveBand: 'application',
+                          questionCategory: 'cause_effect',
+                        },
+                        {
+                          question: 'Why do real heat engines always achieve lower efficiency than an ideal Carnot engine?',
+                          options: [
+                            'Friction and irreversible thermal losses dissipate usable work.',
+                            'Real engines violate energy conservation.',
+                            'Ideal Carnot engines operate below absolute zero.',
+                            'Enthalpy vanishes in real gases.',
+                          ],
+                          correctOptionIndex: 0,
+                          explanation: 'Irreversibilities generate extra entropy.',
+                          topicTag: 'Real Engines',
+                          cognitiveBand: 'analysis',
+                          questionCategory: 'analytical',
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    suggestedTitle: 'Thermodynamics Overview',
+                    subjectArea: 'Physics',
+                    reply: `Chat reply automatically served by ${whichKey}.`,
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.includes('generativelanguage.googleapis.com')) {
+        e2eCallLog.push('gemini-3.1-flash-lite');
+        if (url.includes('streamGenerateContent')) {
+          const ssePayload =
+            `data: ${JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [{ text: 'Tutor lesson automatically streamed via Gemini 3.1 Flash-Lite.' }],
+                  },
+                  finishReason: 'STOP',
+                },
+              ],
+            })}\n\n`;
+          return new Response(ssePayload, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        const gemQuizJson = JSON.stringify({
+          questions: [
+            {
+              question: 'Which biological organelle generates most cellular ATP through oxidative phosphorylation?',
+              options: ['Mitochondrion', 'Golgi apparatus', 'Lysosome', 'Centriole'],
+              correctOptionIndex: 0,
+              explanation: 'Mitochondria synthesize ATP via the electron transport chain.',
+              topicTag: 'Bioenergetics',
+              cognitiveBand: 'knowledge',
+              questionCategory: 'definition',
+            },
+            {
+              question: 'Where does glycolysis take place inside eukaryotic cells?',
+              options: ['Cytosol', 'Mitochondrial matrix', 'Nucleolus', 'Thylakoid lumen'],
+              correctOptionIndex: 0,
+              explanation: 'Glycolysis converts glucose to pyruvate in the cytosol.',
+              topicTag: 'Glycolysis',
+              cognitiveBand: 'knowledge',
+              questionCategory: 'conceptual',
+            },
+            {
+              question: 'What serves as the terminal electron acceptor in aerobic cellular respiration?',
+              options: ['Molecular oxygen (O2)', 'Pyruvate kinase', 'Nitrogen gas (N2)', 'Carbon monoxide'],
+              correctOptionIndex: 0,
+              explanation: 'Oxygen accepts electrons to form water at Complex IV.',
+              topicTag: 'Electron Transport',
+              cognitiveBand: 'comprehension',
+              questionCategory: 'process',
+            },
+            {
+              question: 'Why does fermentation regenerate NAD+ when oxygen is scarce?',
+              options: [
+                'To allow glycolysis to continue producing ATP anaerobically',
+                'To halt substrate-level phosphorylation permanently',
+                'To convert mitochondria into chloroplasts',
+                'To double oxygen diffusion rate',
+              ],
+              correctOptionIndex: 0,
+              explanation: 'Glycolysis requires oxidized NAD+ to keep running.',
+              topicTag: 'Anaerobic Metabolism',
+              cognitiveBand: 'analysis',
+              questionCategory: 'cause_effect',
+            },
+            {
+              question: 'How many net ATP molecules are generated per glucose molecule during glycolysis?',
+              options: ['2 ATP', '36 ATP', '12 ATP', '18 ATP'],
+              correctOptionIndex: 0,
+              explanation: 'Glycolysis consumes 2 ATP and produces 4 ATP for a net yield of 2 ATP.',
+              topicTag: 'Glycolysis Yield',
+              cognitiveBand: 'knowledge',
+              questionCategory: 'definition',
+            },
+          ],
+        });
+
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { role: 'model', parts: [{ text: gemQuizJson }] },
+                finishReason: 'STOP',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const e2eServer = await startTestServer();
+    try {
+      // 8a: Summarizer automatic failover: Groq 1 (429 error body) -> Groq 2 (malformed JSON) -> Groq 3 (success)
+      e2eBehavior.key1 = 'rate_limit_body_6s';
+      e2eBehavior.key2 = 'malformed_json';
+      e2eBehavior.key3 = 'ok';
+      e2eCallLog.length = 0;
+
+      const sumRes = await originalFetch(`${e2eServer.baseUrl}/api/summaries/extractive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          extractedText: sampleDoc,
+          title: 'Thermodynamics Notes',
+          summaryLevel: 'detailed',
+        }),
+      });
+      assert.equal(sumRes.status, 200, 'Summarizer must succeed transparently across Groq 1->2->3');
+      const sumJson = (await sumRes.json()) as StructuredSummary;
+      assert.equal(sumJson.generationMode, 'ai');
+      assert.equal(sumJson.hybridArchitecture?.provider, 'groq-key3');
+      assert.deepEqual(e2eCallLog, ['key1', 'key2', 'key3']);
+
+      // 8b: Single-flight pending request preservation during Groq 1 -> Groq 2 failover (no duplicates!)
+      resetGroqRotationState();
+      clearGenerationCache();
+      e2eBehavior.key1 = 'rate_limit_header_5s';
+      e2eBehavior.key2 = 'ok';
+      e2eBehavior.key3 = 'ok';
+      e2eCallLog.length = 0;
+
+      const [pendingA, pendingB] = await Promise.all([
+        runMasterAiGeneration({
+          systemInstruction: 'Return JSON.',
+          userPrompt: 'Concurrent failover deduplication check',
+          jsonMode: false,
+          geminiFallback: async () => 'unexpected',
+        }),
+        runMasterAiGeneration({
+          systemInstruction: 'Return JSON.',
+          userPrompt: 'Concurrent failover deduplication check',
+          jsonMode: false,
+          geminiFallback: async () => 'unexpected',
+        }),
+      ]);
+      assert.equal(pendingA.provider, 'groq-key2');
+      assert.equal(pendingB.provider, 'groq-key2');
+      assert.equal(pendingA.text, pendingB.text);
+      assert.deepEqual(
+        e2eCallLog,
+        ['key1', 'key2'],
+        'Concurrent identical requests must share a single failover path with zero duplicate upstream generations'
+      );
+
+      // 8c: All 3 Groq unavailable -> Automatic Gemini 3.1 Flash-Lite across Quiz Maker + AI Tutor SSE Stream
+      resetGroqRotationState();
+      clearGenerationCache();
+      e2eBehavior.key1 = 'rate_limit_header_5s';
+      e2eBehavior.key2 = 'rate_limit_header_5s';
+      e2eBehavior.key3 = 'rate_limit_header_5s';
+      e2eCallLog.length = 0;
+
+      const gemQuizRes = await originalFetch(`${e2eServer.baseUrl}/api/quizzes/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceMode: 'topic',
+          sourceText: '',
+          topicTitle: 'Cellular Respiration',
+          format: 'objective',
+          difficulty: 'intermediate',
+          questionCount: 5,
+          assessmentMode: 'practice',
+          useLibraryContext: false,
+        }),
+      });
+      assert.equal(gemQuizRes.status, 200);
+      const gemQuizPayload = (await gemQuizRes.json()) as GeneratedQuizPayload;
+      assert.equal(gemQuizPayload.hybridArchitecture?.provider, 'gemini-3.1-flash-lite');
+      assert.ok(gemQuizPayload.questions.length >= 4);
+      assert.deepEqual(e2eCallLog, ['key1', 'key2', 'key3', 'gemini-3.1-flash-lite']);
+
+      e2eCallLog.length = 0;
+      const tutorSseRes = await originalFetch(`${e2eServer.baseUrl}/api/ai/tutor/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Teach me glycolysis step by step.',
+          quickAction: 'Start guided lesson',
+          currentStep: 1,
+          tutorMode: 'standard',
+          userId: 'hybrid-tester',
+        }),
+      });
+      assert.equal(tutorSseRes.status, 200);
+      const tutorSseBody = await tutorSseRes.text();
+      assert.ok(tutorSseBody.includes('event: chunk'), 'Tutor stream must deliver Gemini chunks when Groq exhausted');
+      assert.ok(tutorSseBody.includes('event: done'), 'Tutor stream must complete cleanly with done event');
+      assert.ok(tutorSseBody.includes('Gemini 3.1 Flash-Lite'));
+      assert.deepEqual(e2eCallLog, ['gemini-3.1-flash-lite']);
+
+      // 8d: Cooldown expires while key1 is STILL throttled -> seamlessly moves to key2 without losing request, then key1 recovers -> automatically restored
+      simTimeOffsetMs += 6_000;
+      e2eBehavior.key1 = 'rate_limit_header_5s';
+      e2eBehavior.key2 = 'ok';
+      e2eBehavior.key3 = 'ok';
+      e2eCallLog.length = 0;
+      clearGenerationCache();
+
+      const chatFailthroughRes = await originalFetch(`${e2eServer.baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Define enthalpy in thermodynamics.',
+          userId: 'hybrid-tester',
+        }),
+      });
+      assert.equal(chatFailthroughRes.status, 200, 'Request must still succeed if recovered key1 fails again');
+      const chatFailthroughData = (await chatFailthroughRes.json()) as { reply: string; provider?: string };
+      assert.ok(chatFailthroughData.reply.includes('key2'));
+      assert.deepEqual(e2eCallLog, ['key1', 'key2']);
+
+      // Now key1 recovers cleanly after cooldown -> next request automatically restores Groq 1
+      simTimeOffsetMs += 6_000;
+      e2eBehavior.key1 = 'ok';
+      e2eCallLog.length = 0;
+      clearGenerationCache();
+
+      const chatRestoredRes = await originalFetch(`${e2eServer.baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Explain enthalpy at constant pressure.',
+          userId: 'hybrid-tester',
+        }),
+      });
+      assert.equal(chatRestoredRes.status, 200);
+      const chatRestoredData = (await chatRestoredRes.json()) as { reply: string };
+      assert.ok(chatRestoredData.reply.includes('key1'));
+      assert.deepEqual(e2eCallLog, ['key1']);
+
+      console.log(
+        'Test 8 [E2E Zero-Intervention Auto-Rotation Across Summarizer, Quiz, Tutor SSE, Chat & Recovery]: PASS'
+      );
+    } finally {
+      await e2eServer.close();
+      Date.now = origDateNow;
+      globalThis.fetch = originalFetch;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedEnv.k1 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedEnv.k1;
+      if (savedEnv.k2 === undefined) delete process.env.GROQ_API_KEY_2;
+      else process.env.GROQ_API_KEY_2 = savedEnv.k2;
+      if (savedEnv.k3 === undefined) delete process.env.GROQ_API_KEY_3;
+      else process.env.GROQ_API_KEY_3 = savedEnv.k3;
+      if (savedEnv.gem === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = savedEnv.gem;
+    }
+  }
+
+  console.log('\nALL HYBRID ENGINE TESTS PASSED!');
+}
+
+runHybridEngineTests().catch((err) => {
+  console.error('HybridEngine Test Suite failed:', err);
+  process.exit(1);
+});
