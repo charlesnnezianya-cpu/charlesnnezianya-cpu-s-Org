@@ -866,6 +866,8 @@ async function runQaIntegrationTests() {
     let examQuizId = '';
     let originalDeadlineAtMs = 0;
     let originalQuestionsCount = 0;
+    let testQ0Id = '';
+    let testQ2Id = '';
 
     try {
       // 14. Create & Start Exam with Supabase persistence + zero plaintext answer keys stored
@@ -924,6 +926,8 @@ async function runQaIntegrationTests() {
         assert.equal(typeof started.remainingSeconds, 'number');
         originalDeadlineAtMs = started.deadlineAtMs;
         originalQuestionsCount = started.questions.length;
+        testQ0Id = started.questions[0].id;
+        testQ2Id = started.questions[2].id;
 
         // Save progress across questions 0, 1, 2 and navigate to index 3
         const progressRes = await fetch(
@@ -990,8 +994,8 @@ async function runQaIntegrationTests() {
         assert.equal(restored.status, 'active');
         assert.equal(restored.currentQuestionIndex, 3);
         assert.equal(restored.deadlineAtMs, originalDeadlineAtMs, 'Exam deadline must never reset on restart');
-        assert.equal(restored.answers['q-1']?.selectedOptionIndex, 1);
-        assert.equal(restored.answers['q-3']?.selectedOptionIndex, 2);
+        assert.equal(restored.answers[testQ0Id]?.selectedOptionIndex, 1);
+        assert.equal(restored.answers[testQ2Id]?.selectedOptionIndex, 2);
         assert.equal(restored.questions.length, originalQuestionsCount);
         assertNoLeakedAnswerKeys(restored.questions as unknown as Array<Record<string, unknown>>);
         console.log('PASS [15/20] Timed Exam survives full server restart & preserves original countdown');

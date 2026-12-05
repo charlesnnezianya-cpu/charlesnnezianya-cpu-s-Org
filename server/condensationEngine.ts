@@ -226,7 +226,7 @@ export function condenseAcademicSentence(
     if (preserveProtectedParenthetical(inner)) {
       return full;
     }
-    return level === 'comprehensive' && inner.trim().split(/\s+/).length <= 7 ? full : '';
+    return (level === 'comprehensive' || level === 'detailed') && inner.trim().split(/\s+/).length <= 7 ? full : '';
   });
 
   // 3. Concise syntactic tightening (meaning-preserving & grammatically clean)
@@ -410,7 +410,8 @@ export function fuseRelatedUnits(
 
   const usedIndices = new Set<number>();
   const fusedOutputs: string[] = [];
-  const maxMergedWords = level === 'short' ? 22 : level === 'detailed' ? 54 : 76;
+  const maxMergedWords =
+    level === 'short' ? 22 : level === 'simple' ? 34 : level === 'detailed' ? 54 : 76;
 
   for (let i = 0; i < condensedItems.length; i++) {
     if (fusedOutputs.length >= maxItems) break;
@@ -610,9 +611,11 @@ export function composeDocumentOverview(
     const scopeLine =
       level === 'short'
         ? `Key areas: ${coreThemes}.`
-        : level === 'detailed'
-          ? `Key topics include ${coreThemes}.`
-          : `Covers ${namedSections.length} core topics spanning ${coreThemes}.`;
+        : level === 'simple'
+          ? `Main topics include ${coreThemes}.`
+          : level === 'detailed'
+            ? `Key topics include ${coreThemes}.`
+            : `Covers ${namedSections.length} core topics spanning ${coreThemes}.`;
     parts.push(scopeLine);
   } else if (profile.keyPhrases.length >= 3) {
     const topPhrases = profile.keyPhrases.slice(0, 4).join(', ');
@@ -620,7 +623,7 @@ export function composeDocumentOverview(
   }
 
   // Add a distinct synthesis anchor from middle/late document when long multi-part material warrants integration
-  if (level !== 'short' && profile.units.length >= 26 && rankedProse.length >= 2) {
+  if (level !== 'short' && level !== 'simple' && profile.units.length >= 26 && rankedProse.length >= 2) {
     const leadToks = contentTokens(thesisSentence);
     const lateAnchor = rankedProse.find((u) => {
       if (usedFingerprints.includes(u.fingerprint)) return false;
@@ -638,7 +641,10 @@ export function composeDocumentOverview(
 
   const combined = sanitizeFn(parts.join(' ').replace(/\s{2,}/g, ' ').trim());
   return {
-    overview: level === 'short' ? simplifyAcademicLanguage(combined, profile.definitions) : combined,
+    overview:
+      level === 'short' || level === 'simple'
+        ? simplifyAcademicLanguage(combined, profile.definitions)
+        : combined,
     usedFingerprints,
   };
 }
@@ -684,7 +690,13 @@ export function composeFinalRecap(
 
   const isLargeDoc = profile.units.length >= 28;
   const recapTarget =
-    level === 'comprehensive' ? (isLargeDoc ? 5 : 1) : level === 'detailed' ? (isLargeDoc ? 3 : 1) : 1;
+    level === 'comprehensive'
+      ? (isLargeDoc ? 5 : 1)
+      : level === 'detailed'
+        ? (isLargeDoc ? 3 : 1)
+        : level === 'simple'
+          ? (isLargeDoc ? 2 : 1)
+          : 1;
   const recap: string[] = [];
   const excludedPool = [...keyTakeaways, ...excludedTexts];
   const excludedFps = new Set(excludedPool.map((t) => normalizedFingerprint(t)));

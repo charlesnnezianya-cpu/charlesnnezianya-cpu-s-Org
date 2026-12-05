@@ -753,9 +753,11 @@ export function AcademicHistoryView({
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                           {rec.summary.summary_level === 'short'
                             ? 'Short Summary'
-                            : rec.summary.summary_level === 'detailed'
-                              ? 'Detailed Summary'
-                              : 'Comprehensive Study Notes'}
+                            : rec.summary.summary_level === 'simple'
+                              ? 'Simple Summary'
+                              : rec.summary.summary_level === 'detailed'
+                                ? 'Detailed Summary'
+                                : 'Comprehensive Study Notes'}
                         </p>
                       )}
 

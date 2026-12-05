@@ -28,6 +28,7 @@ export interface QuizGenerationOptions {
   assessmentMode?: 'practice' | 'exam';
   title?: string;
   subjectArea?: string;
+  shuffle?: boolean;
 }
 
 type OptionSemanticKind =
@@ -2509,6 +2510,109 @@ function buildRichAcademicExplanation(
 }
 
 /**
+ * Unbiased Fisher-Yates (Knuth) in-place array shuffle.
+ */
+export function shuffleArrayFisherYates<T>(array: T[], rng: () => number = Math.random): T[] {
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const temp = array[i];
+    array[i] = array[j];
+    array[j] = temp;
+  }
+  return array;
+}
+
+/**
+ * Shuffles options for a single question while keeping the correct answer and answer key 100% synchronized.
+ * If options contain fixed-position indicators (e.g. "All of the above", "None of the above"),
+ * option order is safely preserved to prevent semantic distortion.
+ */
+export function shuffleQuestionOptions<
+  T extends {
+    options?: string[];
+    correctOptionIndex?: number;
+    expectedAnswer?: string;
+  }
+>(question: T, rng: () => number = Math.random): T {
+  if (!Array.isArray(question.options) || question.options.length < 2) {
+    return question;
+  }
+  // Detect positional options that should not be reordered
+  const hasFixedOrder = question.options.some((opt) =>
+    /^(?:all of the above|none of the above|both [a-d] and [a-d]|neither [a-d] nor [a-d]|choices? [a-d] and [a-d])\b/i.test(
+      (opt || '').trim()
+    )
+  );
+  if (hasFixedOrder) {
+    return question;
+  }
+
+  const origCorrectIdx =
+    typeof question.correctOptionIndex === 'number' &&
+    question.correctOptionIndex >= 0 &&
+    question.correctOptionIndex < question.options.length
+      ? question.correctOptionIndex
+      : 0;
+
+  const expectedAnswer = question.expectedAnswer || question.options[origCorrectIdx] || '';
+
+  // Pair each option with whether it is the correct answer
+  const indexed = question.options.map((opt, idx) => ({
+    opt,
+    isCorrect: idx === origCorrectIdx || (Boolean(expectedAnswer) && opt.trim() === expectedAnswer.trim()),
+  }));
+
+  // Shuffle the indexed options
+  shuffleArrayFisherYates(indexed, rng);
+
+  const newOptions = indexed.map((item) => item.opt);
+  let newCorrectIdx = indexed.findIndex((item) => item.isCorrect);
+  if (newCorrectIdx === -1) {
+    newCorrectIdx = 0;
+  }
+
+  return {
+    ...question,
+    options: newOptions,
+    correctOptionIndex: newCorrectIdx,
+    expectedAnswer: newOptions[newCorrectIdx],
+  };
+}
+
+/**
+ * Shuffles presentation order of questions AND independently shuffles answer options
+ * for each question, preserving all answer-key linkages, explanations, and topic metadata.
+ * Renumbers questions cleanly 1..N while preserving question IDs.
+ */
+export function shuffleAssessmentQuestions<
+  T extends {
+    id: string;
+    number?: number;
+    options?: string[];
+    correctOptionIndex?: number;
+    expectedAnswer?: string;
+  }
+>(questions: T[], rng: () => number = Math.random): T[] {
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return [];
+  }
+
+  // 1. Shuffle options for each question independently
+  const cloned = questions.map((q) => shuffleQuestionOptions({ ...q }, rng));
+
+  // 2. Shuffle question order with Fisher-Yates
+  if (cloned.length > 1) {
+    shuffleArrayFisherYates(cloned, rng);
+  }
+
+  // 3. Renumber sequentially for display while keeping original IDs intact
+  return cloned.map((q, idx) => ({
+    ...q,
+    number: idx + 1,
+  }));
+}
+
+/**
  * Generates grounded, independently verified academic multiple-choice questions
  * from extracted document intelligence and reconstructed knowledge hierarchy
  * (100% deterministic, zero external AI dependencies).
@@ -2541,7 +2645,7 @@ export function generateGroundedQuizQuestions(
     assessmentMode
   );
 
-  return chosen.map((cand, index) => {
+  const mapped: QuizQuestion[] = chosen.map((cand, index) => {
     const qNum = index + 1;
     const opts = [cand.correctAnswer, ...cand.distractors.slice(0, 3)];
     const targetIdx = deterministicHashInt(`${cand.question}|${cand.correctAnswer}`) % 4;
@@ -2566,6 +2670,12 @@ export function generateGroundedQuizQuestions(
       questionCategory: cand.questionCategory,
     };
   });
+
+  if (options?.shuffle) {
+    return shuffleAssessmentQuestions(mapped);
+  }
+
+  return mapped;
 }
 
 /**

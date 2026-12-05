@@ -2,9 +2,10 @@ import type { StructuredSummary, SummaryLevel } from '../types/brainstine';
 import { sanitizeStructuredSummary } from './summarySanitizer.ts';
 
 const LEVEL_LABELS: Record<SummaryLevel, string> = {
-  short: 'Simple Summary',
+  short: 'Short Summary',
+  simple: 'Simple Summary',
   detailed: 'Detailed Summary',
-  comprehensive: 'Comprehensive Summary',
+  comprehensive: 'Comprehensive Study Notes',
 };
 
 function sanitizeAscii(text: string): string {

@@ -65,9 +65,11 @@ export function buildDocumentSummaryMarkdown(
   const levelLabel =
     summary.summaryLevel === 'short'
       ? 'Short Summary'
-      : summary.summaryLevel === 'detailed'
-        ? 'Detailed Summary'
-        : 'Comprehensive Study Notes';
+      : summary.summaryLevel === 'simple'
+        ? 'Simple Summary'
+        : summary.summaryLevel === 'detailed'
+          ? 'Detailed Summary'
+          : 'Comprehensive Study Notes';
 
   const cleanTitle = stripSourceFilenameFromTitle(summary.title);
   const lines: string[] = [
@@ -707,6 +709,9 @@ export function generateExtractiveSummary(
 
   const sanitizeOut = (text: string) => {
     const base = formatScientificText(sanitizeSummaryText(text));
+    if (summaryLevel === 'simple') {
+      return simplifyAcademicLanguage(base, profile.definitions);
+    }
     return summaryLevel === 'short'
       ? simplifyAcademicLanguage(base, profile.definitions)
       : base;
@@ -725,27 +730,50 @@ export function generateExtractiveSummary(
   const limits =
     summaryLevel === 'short'
       ? {
-          overview: 2,
-          concepts: totalSections,
+          overview: 1,
+          concepts: Math.min(totalSections, 5),
           pointsPerConcept: 1,
           defs: Math.min(4, profile.definitions.length),
-          clsGroups: Math.min(3, profile.classifications.length),
+          clsGroups: Math.min(2, profile.classifications.length),
           charsPerType: 1,
           exPerType: 1,
-          charTopics: Math.min(4, totalSections),
+          charTopics: Math.min(3, totalSections),
           charPoints: 1,
           procGroups: Math.min(1, profile.processes.length),
-          procSteps: 4,
-          formulas: Math.min(3, profile.formulas.length),
+          procSteps: 3,
+          formulas: Math.min(2, profile.formulas.length),
           facts: 1,
           examples: 1,
           distinctions: Math.min(1, profile.distinctions.length),
-          terms: Math.min(6, profile.keyTerminology.length),
-          difficult: Math.min(1, profile.difficultConcepts.length),
+          terms: Math.min(5, profile.keyTerminology.length),
+          difficult: 0,
           tables: profile.tables.length > 0 ? 1 : 0,
           revision: 0,
-          takeaways: 3,
+          takeaways: 2,
         }
+      : summaryLevel === 'simple'
+        ? {
+            overview: 2,
+            concepts: totalSections,
+            pointsPerConcept: 2,
+            defs: Math.max(3, Math.min(8, profile.definitions.length)),
+            clsGroups: Math.min(3, profile.classifications.length),
+            charsPerType: 2,
+            exPerType: 2,
+            charTopics: Math.max(3, Math.min(6, totalSections)),
+            charPoints: 2,
+            procGroups: Math.min(2, profile.processes.length),
+            procSteps: 5,
+            formulas: Math.min(3, profile.formulas.length),
+            facts: isLargeDoc ? 3 : 2,
+            examples: Math.min(3, profile.examples.length),
+            distinctions: Math.min(2, profile.distinctions.length),
+            terms: Math.max(6, Math.min(10, profile.keyTerminology.length)),
+            difficult: Math.max(2, Math.min(6, profile.difficultConcepts.length)),
+            tables: profile.tables.length > 0 ? Math.min(2, profile.tables.length) : 0,
+            revision: 1,
+            takeaways: 3,
+          }
       : summaryLevel === 'comprehensive'
         ? {
             overview: 3,

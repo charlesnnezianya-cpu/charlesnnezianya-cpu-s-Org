@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import zlib from 'zlib';
 import { logServerError } from './errorHandler.ts';
-import { buildAssessmentBlueprint } from './quizEngine.ts';
+import { buildAssessmentBlueprint, shuffleAssessmentQuestions } from './quizEngine.ts';
 import { stripSummarySourceAndPageRefs } from '../src/lib/summarySanitizer.ts';
 import type {
   ActiveAssessmentSummary,
@@ -1046,14 +1046,15 @@ export async function createServerAssessmentSession(params: {
   sanitizedQuestions: QuizQuestion[];
 }> {
   const normalizedKeys = normalizeServerQuestionKeys(params.rawQuestions);
-  const sanitizedQuestions = stripAnswerKeysFromQuestions(normalizedKeys);
-  const sealedAnswerKey = sealAnswerKeyPayload(normalizedKeys, params.userId);
+  const shuffledKeys = shuffleAssessmentQuestions(normalizedKeys);
+  const sanitizedQuestions = stripAnswerKeysFromQuestions(shuffledKeys);
+  const sealedAnswerKey = sealAnswerKeyPayload(shuffledKeys, params.userId);
   const effectiveTimeLimit =
     params.assessmentMode === 'exam'
       ? Math.min(180, Math.max(5, Number(params.timeLimitMinutes) || 20))
       : null;
 
-  const initialQuestionStatus = computeQuestionStatusMap(normalizedKeys, {});
+  const initialQuestionStatus = computeQuestionStatusMap(shuffledKeys, {});
   const cfg = getSupabaseAssessmentConfig();
   let persistedQuizId: string | null = null;
   let sessionId: string = crypto.randomUUID();
@@ -1118,7 +1119,7 @@ export async function createServerAssessmentSession(params: {
     difficulty: params.difficulty,
     assessmentMode: params.assessmentMode,
     timeLimitMinutes: effectiveTimeLimit,
-    questions: normalizedKeys,
+    questions: shuffledKeys,
     sealedAnswerKey,
     status: 'ready',
     currentQuestionIndex: 0,
@@ -1233,7 +1234,8 @@ export async function startServerAssessmentSession(params: {
 
         const rowMode: QuizAssessmentMode =
           row.time_limit_minutes && row.time_limit_minutes > 0 ? 'exam' : 'practice';
-        const sealed = sealAnswerKeyPayload(mergedQuestions, params.userId);
+        const attemptQuestions = shuffleAssessmentQuestions(mergedQuestions);
+        const sealed = sealAnswerKeyPayload(attemptQuestions, params.userId);
         const mode: QuizAssessmentMode =
           params.assessmentMode === 'exam' || params.assessmentMode === 'practice'
             ? params.assessmentMode
@@ -1245,7 +1247,7 @@ export async function startServerAssessmentSession(params: {
         const now = Date.now();
         const deadlineAtMs =
           mode === 'exam' && effectiveTimeLimit ? now + effectiveTimeLimit * 60_000 : null;
-        const qStatus = computeQuestionStatusMap(mergedQuestions, {});
+        const qStatus = computeQuestionStatusMap(attemptQuestions, {});
 
         let newSessionId: string = crypto.randomUUID();
         let freshPersisted = false;
@@ -1260,7 +1262,7 @@ export async function startServerAssessmentSession(params: {
             format: 'objective',
             difficulty: row.difficulty || 'intermediate',
             timeLimitMinutes: effectiveTimeLimit,
-            sanitizedQuestions: stripAnswerKeysFromQuestions(mergedQuestions),
+            sanitizedQuestions: stripAnswerKeysFromQuestions(attemptQuestions),
             sealedAnswerKey: sealed,
             status: 'active',
             startedAtMs: now,
@@ -1282,7 +1284,7 @@ export async function startServerAssessmentSession(params: {
           difficulty: row.difficulty || 'intermediate',
           assessmentMode: mode,
           timeLimitMinutes: effectiveTimeLimit,
-          questions: mergedQuestions,
+          questions: attemptQuestions,
           sealedAnswerKey: sealed,
           status: 'active',
           currentQuestionIndex: 0,
@@ -1366,7 +1368,9 @@ export async function startServerAssessmentSession(params: {
       const now = Date.now();
       const deadlineAtMs =
         mode === 'exam' && effectiveTimeLimit ? now + effectiveTimeLimit * 60_000 : null;
-      const qStatus = computeQuestionStatusMap(baseSession.questions, {});
+      const retakeQuestions = shuffleAssessmentQuestions(baseSession.questions);
+      const retakeSealedKey = sealAnswerKeyPayload(retakeQuestions, params.userId);
+      const qStatus = computeQuestionStatusMap(retakeQuestions, {});
       let newSessionId: string = crypto.randomUUID();
       let clonedPersisted = false;
       if (getSupabaseAssessmentConfig() && params.accessToken) {
@@ -1381,8 +1385,8 @@ export async function startServerAssessmentSession(params: {
             format: 'objective',
             difficulty: baseSession.difficulty,
             timeLimitMinutes: effectiveTimeLimit,
-            sanitizedQuestions: stripAnswerKeysFromQuestions(baseSession.questions),
-            sealedAnswerKey: baseSession.sealedAnswerKey,
+            sanitizedQuestions: stripAnswerKeysFromQuestions(retakeQuestions),
+            sealedAnswerKey: retakeSealedKey,
             status: 'active',
             startedAtMs: now,
             deadlineAtMs,
@@ -1398,6 +1402,8 @@ export async function startServerAssessmentSession(params: {
         sessionId: newSessionId,
         assessmentMode: mode,
         timeLimitMinutes: effectiveTimeLimit,
+        questions: retakeQuestions,
+        sealedAnswerKey: retakeSealedKey,
         status: 'active',
         currentQuestionIndex: 0,
         answers: {},

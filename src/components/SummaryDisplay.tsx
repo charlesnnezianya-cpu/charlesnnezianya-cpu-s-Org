@@ -33,9 +33,10 @@ interface SummaryDisplayProps {
 }
 
 const LEVEL_LABELS: Record<SummaryLevel, string> = {
-  short: 'Simple Summary',
+  short: 'Short Summary',
+  simple: 'Simple Summary',
   detailed: 'Detailed Summary',
-  comprehensive: 'Comprehensive Summary',
+  comprehensive: 'Comprehensive Study Notes',
 };
 
 type SectionKey =

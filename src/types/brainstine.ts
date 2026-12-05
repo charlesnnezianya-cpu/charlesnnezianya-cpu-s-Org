@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export type SummaryLevel = 'short' | 'detailed' | 'comprehensive';
+export type SummaryLevel = 'short' | 'simple' | 'detailed' | 'comprehensive';
 
 export type MaterialSourceType = 'pdf' | 'image' | 'audio' | 'text';
 

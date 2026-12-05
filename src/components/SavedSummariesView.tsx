@@ -280,6 +280,7 @@ export function SavedSummariesView({
             [
               { id: 'all', label: 'All' },
               { id: 'short', label: 'Short' },
+              { id: 'simple', label: 'Simple' },
               { id: 'detailed', label: 'Detailed' },
               { id: 'comprehensive', label: 'Comprehensive' },
             ] as const
@@ -329,9 +330,11 @@ export function SavedSummariesView({
                     {item.subject_area} ·{' '}
                     {item.summary_level === 'short'
                       ? 'Short Summary'
-                      : item.summary_level === 'detailed'
-                        ? 'Detailed Summary'
-                        : 'Comprehensive Study Notes'}{' '}
+                      : item.summary_level === 'simple'
+                        ? 'Simple Summary'
+                        : item.summary_level === 'detailed'
+                          ? 'Detailed Summary'
+                          : 'Comprehensive Study Notes'}{' '}
                     · {new Date(item.created_at).toLocaleString()}
                   </p>
                   {isRenaming ? (

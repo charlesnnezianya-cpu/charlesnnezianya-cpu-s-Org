@@ -61,7 +61,8 @@ const ACCEPTED_EXTENSIONS =
   '.pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.mp3,.wav,.m4a,.webm,.ogg,.aac,.flac,.txt,.md';
 
 const STYLE_LABELS: Record<SummaryLevel, string> = {
-  short: 'Simple',
+  short: 'Short',
+  simple: 'Simple',
   detailed: 'Detailed',
   comprehensive: 'Comprehensive',
 };
@@ -73,18 +74,23 @@ const STYLE_OPTIONS: ReadonlyArray<{
 }> = [
   {
     id: 'short',
+    label: 'Short',
+    description: 'Core essentials, central concepts, and key facts',
+  },
+  {
+    id: 'simple',
     label: 'Simple',
-    description: 'Easy-to-understand explanations using straightforward language',
+    description: 'Easy-to-understand explanations with plain language and analogies',
   },
   {
     id: 'detailed',
     label: 'Detailed',
-    description: 'Thorough explanations of concepts, definitions, examples, and relationships',
+    description: 'Thorough coverage of concepts, definitions, and relationships',
   },
   {
     id: 'comprehensive',
     label: 'Comprehensive',
-    description: 'In-depth summary covering all significant details across the document',
+    description: 'In-depth academic study notes covering all sections and complex mechanisms',
   },
 ];
 
