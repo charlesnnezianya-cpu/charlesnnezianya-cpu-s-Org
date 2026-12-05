@@ -30,9 +30,11 @@ import {
   AiInvalidResponseError,
 } from './geminiService.ts';
 import {
+  createStreamingReasoningFilter,
   isGroqConfigured,
   runMasterAiGeneration,
   runMasterAiStream,
+  stripInternalReasoning,
 } from './groqService.ts';
 import { buildSafeApiError, logServerWarn } from './errorHandler.ts';
 import {
@@ -1421,7 +1423,9 @@ export function validateHybridConversationalReply(params: {
   knowledgeSource: 'study_materials' | 'general_knowledge' | 'hybrid';
   availablePages?: number[];
 }): string {
-  let clean = params.reply.trim();
+  let clean = stripInternalReasoning(params.reply || '')
+    .replace(/\[\[(?:CHAT|TUTOR)_META:[\s\S]*$/gi, '')
+    .trim();
   if (!clean) return '';
 
   // Deterministic anti-hallucination guard: if answered strictly from General Knowledge
@@ -1441,6 +1445,34 @@ export function validateHybridConversationalReply(params: {
 export interface HybridAiContentPart {
   text?: string;
   inlineData?: { mimeType: string; data: string };
+}
+
+interface GeminiCandidatePartLike {
+  text?: string;
+  thought?: boolean;
+}
+
+interface GeminiResponseLike {
+  text?: string;
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiCandidatePartLike[];
+    };
+  }>;
+}
+
+function extractCleanGeminiText(response: GeminiResponseLike | undefined, preserveJson = false): string {
+  const parts = response?.candidates?.[0]?.content?.parts;
+  let raw = '';
+  if (Array.isArray(parts) && parts.length > 0) {
+    raw = parts
+      .filter((p) => !p?.thought && typeof p?.text === 'string')
+      .map((p) => p.text ?? '')
+      .join('');
+  } else {
+    raw = response?.text ?? '';
+  }
+  return preserveJson ? raw.trim() : stripInternalReasoning(raw);
 }
 
 /**
@@ -1480,7 +1512,8 @@ export async function executeHybridAiRotation(params: {
         }),
       { maxRetries: 2, timeoutMs: 55000, externalSignal: params.externalSignal }
     );
-    return response.text ?? (params.jsonMode ? '{}' : '');
+    const extracted = extractCleanGeminiText(response as GeminiResponseLike, Boolean(params.jsonMode));
+    return extracted || (params.jsonMode ? '{}' : '');
   };
 
   if (!hasImage) {
@@ -1586,7 +1619,7 @@ function getSafeStreamEnd(fullText: string, markerPrefix: string): number {
   return fullText.length;
 }
 
-async function openStreamAndPullFirstChunk<T extends { text?: string }>(
+async function openStreamAndPullFirstChunk<T extends GeminiResponseLike>(
   createStream: (signal?: AbortSignal) => Promise<AsyncIterable<T>>,
   options: { timeoutMs: number; externalSignal: AbortSignal }
 ): Promise<{ iterator: AsyncIterator<T>; firstResult: IteratorResult<T> }> {
@@ -1605,7 +1638,7 @@ async function openStreamAndPullFirstChunk<T extends { text?: string }>(
         const stream = await createStream(combined.signal);
         const iterator = stream[Symbol.asyncIterator]();
         let firstResult = await iterator.next();
-        while (!firstResult.done && !(firstResult.value?.text ?? '')) {
+        while (!firstResult.done && !extractCleanGeminiText(firstResult.value)) {
           firstResult = await iterator.next();
         }
         if (firstResult.done) {
@@ -1685,6 +1718,7 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
     }, 4000);
 
     const metaPrefix = prep.metaPrefix;
+    const reasoningFilter = createStreamingReasoningFilter();
     let fullText = '';
     let emittedLength = 0;
     let resolvedProvider = prep.hasImage
@@ -1698,10 +1732,9 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
     const onStallAbort = () => attemptController.abort(streamReadController.signal.reason);
     streamReadController.signal.addEventListener('abort', onStallAbort, { once: true });
 
-    const onChunkCallback = (delta: string) => {
-      if (clientClosed) return;
-      resetStallTimer(45000);
-      fullText += delta;
+    const emitSafeText = (safeText: string) => {
+      if (!safeText) return;
+      fullText += safeText;
       if (metaPrefix) {
         const safeLimit = getSafeStreamEnd(fullText, metaPrefix);
         if (safeLimit > emittedLength) {
@@ -1709,9 +1742,15 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
           emittedLength = safeLimit;
         }
       } else {
-        writeHybridSseEvent(res, 'chunk', { delta });
+        writeHybridSseEvent(res, 'chunk', { delta: safeText });
         emittedLength = fullText.length;
       }
+    };
+
+    const onChunkCallback = (delta: string) => {
+      if (clientClosed || !delta) return;
+      resetStallTimer(45000);
+      emitSafeText(reasoningFilter.push(delta));
     };
 
     const runGeminiStream = async () => {
@@ -1736,7 +1775,10 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
       let step = firstResult;
       while (!step.done) {
         if (clientClosed) break;
-        onChunkCallback(step.value.text ?? '');
+        const cleanDelta = extractCleanGeminiText(step.value as GeminiResponseLike, false);
+        if (cleanDelta) {
+          onChunkCallback(cleanDelta);
+        }
         step = await iterator.next();
       }
     };
@@ -1762,6 +1804,8 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
     }
 
     if (!clientClosed) {
+      emitSafeText(reasoningFilter.flush());
+
       let cleanText = '';
       let meta: Partial<TMeta> = {};
 
@@ -1781,10 +1825,6 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
 
       if (!cleanText) {
         throw new AiInvalidResponseError(prep.emptyErrorMessage);
-      }
-
-      if (metaPrefix && cleanText.length > emittedLength) {
-        writeHybridSseEvent(res, 'chunk', { delta: cleanText.slice(emittedLength) });
       }
 
       writeHybridSseEvent(res, 'done', prep.buildDonePayload(cleanText, meta, resolvedProvider));

@@ -54,8 +54,15 @@ const SYMBOL_REPLACEMENTS: Array<[RegExp, string]> = [
 
 function sanitizeAcademicDisplayText(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
+  const withoutInternal = raw
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, '')
+    .replace(/\[THINK\][\s\S]*?\[\/THINK\]/gi, '')
+    .replace(/<(?:think|thought)\b[^>]*>[\s\S]*$/gi, '')
+    .replace(/\[\[(?:CHAT|TUTOR)_META:[\s\S]*$/gi, '')
+    .trimEnd();
   // Preserve newlines while stripping PDF Private Use Area / empty-box tofu / zero-width glyphs
-  return raw
+  return withoutInternal
     .split('\n')
     .map((line) => stripUnsupportedDisplaySymbols(line))
     .join('\n');

@@ -631,6 +631,15 @@ export function QuizExamSystem({
     return () => window.clearInterval(timer);
   }, [stage, activeQuiz, grading, serverClockOffsetMs]);
 
+  const activeFetchAbortRef = useRef<AbortController | null>(null);
+  const submitExaminationRef = useRef<(autoTriggered?: boolean) => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    return () => {
+      activeFetchAbortRef.current?.abort();
+    };
+  }, []);
+
   // Auto-submit when server countdown deadline expires
   useEffect(() => {
     if (
@@ -646,10 +655,9 @@ export function QuizExamSystem({
           : null;
 
       if (remaining !== null && remaining <= 0) {
-        submitExamination(true);
+        void submitExaminationRef.current(true);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nowMs, elapsedSeconds, stage, activeQuiz, grading]);
 
   const resolvedSource = useMemo(() => {
@@ -986,6 +994,7 @@ export function QuizExamSystem({
     setGenerating(true);
     setCloudNotice(null);
     const controller = new AbortController();
+    activeFetchAbortRef.current = controller;
     const timer = setTimeout(() => controller.abort(), 150000);
     try {
       const accessToken = await getOptionalAccessToken();
@@ -1068,6 +1077,9 @@ export function QuizExamSystem({
       );
     } finally {
       clearTimeout(timer);
+      if (activeFetchAbortRef.current === controller) {
+        activeFetchAbortRef.current = null;
+      }
       generatingRef.current = false;
       setGenerating(false);
     }
@@ -1419,6 +1431,7 @@ export function QuizExamSystem({
     setErrorMsg(null);
     setCloudNotice(null);
     const controller = new AbortController();
+    activeFetchAbortRef.current = controller;
     const timer = setTimeout(() => controller.abort(), 150000);
 
     try {
@@ -1540,10 +1553,14 @@ export function QuizExamSystem({
       );
     } finally {
       clearTimeout(timer);
+      if (activeFetchAbortRef.current === controller) {
+        activeFetchAbortRef.current = null;
+      }
       gradingRef.current = false;
       setGrading(false);
     }
   };
+  submitExaminationRef.current = submitExamination;
 
   const handleConfirmDelete = async () => {
     if (!user || !deleteTarget) return;

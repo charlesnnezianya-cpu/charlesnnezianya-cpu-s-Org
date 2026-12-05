@@ -414,7 +414,7 @@ async function buildAiChatParts(
     }
     switch (rag.questionType) {
       case 'definition':
-        return 'ADAPTIVE FORMAT (DEFINITION): Lead with a clear, precise definition (**Term** — clear definition), follow with a concise explanatory paragraph covering why/how it applies, include one concrete example or distinction if supported, and note page reference(s). Avoid bloated unnecessary sections.';
+        return 'ADAPTIVE FORMAT (DEFINITION): Lead directly with a clear, authoritative definition (**Term** — clear definition), follow with well-organized core divisions/principles or scope, include one concrete example, and cite page reference(s) ONLY when actually drawing from retrieved study documents. Avoid filler or bloated sections.';
       case 'classification':
         return 'ADAPTIVE FORMAT (CLASSIFICATION / TYPES): Give a brief opening sentence identifying the category and total count if stated, then organize EACH named type or category into its own clearly labelled subsection (`### 1. Type Name`, `### 2. Type Name`, etc.) containing its explanation, key characteristics (bulleted when multiple), and examples—never omitting any type present in the retrieved material.';
       case 'comparison':

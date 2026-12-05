@@ -153,7 +153,7 @@ export function AiTutorWorkspace({
 
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
-  const [streamingContent, setStreamingContent] = useState('');
+  const [loadingStage, setLoadingStage] = useState<'understanding' | 'processing' | 'preparing'>('understanding');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -170,16 +170,14 @@ export function AiTutorWorkspace({
   const [messageRagById, setMessageRagById] = useState<
     Record<string, { sources: ChatRetrievedSource[]; ragMeta?: TutorRagMeta }>
   >({});
-  const [streamingRag, setStreamingRag] = useState<{
-    sources: ChatRetrievedSource[];
-    ragMeta?: TutorRagMeta;
-  } | null>(null);
   const [expandedSourceKey, setExpandedSourceKey] = useState<string | null>(null);
   const [heroImageError, setHeroImageError] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const sessionEpochRef = useRef(0);
+  const pendingPersistRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     return () => {
@@ -190,6 +188,7 @@ export function AiTutorWorkspace({
   useEffect(() => {
     if (!sending) {
       setElapsedSeconds(0);
+      setLoadingStage('understanding');
       return;
     }
     const timer = setInterval(() => {
@@ -201,10 +200,12 @@ export function AiTutorWorkspace({
   // Accept incoming image handed off from AI Chat ("Teach me this topic")
   useEffect(() => {
     if (incomingImage) {
+      sessionEpochRef.current += 1;
+      pendingPersistRef.current = null;
       abortControllerRef.current?.abort();
       inFlightRef.current = false;
       setSending(false);
-      setStreamingContent('');
+      setLoadingStage('understanding');
       setActiveSessionId(null);
       setMessages([]);
       setCurrentTopic('');
@@ -278,12 +279,6 @@ export function AiTutorWorkspace({
   }, [messages, sending]);
 
   useEffect(() => {
-    if (streamingContent) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
-    }
-  }, [streamingContent]);
-
-  useEffect(() => {
     if (!isSupabaseConfigured) return;
     const pathsToResolve = messages
       .map((m) => m.image_path)
@@ -317,10 +312,13 @@ export function AiTutorWorkspace({
   }, [messages, signedImageUrls]);
 
   const handleNewSession = () => {
+    sessionEpochRef.current += 1;
+    pendingPersistRef.current = null;
     abortControllerRef.current?.abort();
     inFlightRef.current = false;
     setSending(false);
-    setStreamingContent('');
+    setLoadingStage('understanding');
+    activeSessionIdRef.current = null;
     setActiveSessionId(null);
     setMessages([]);
     setCurrentTopic('');
@@ -331,7 +329,6 @@ export function AiTutorWorkspace({
     setPendingImage(null);
     setActiveSessionImage(null);
     setMessageRagById({});
-    setStreamingRag(null);
     setExpandedSourceKey(null);
     setError(null);
     setHistoryOpen(false);
@@ -343,10 +340,12 @@ export function AiTutorWorkspace({
   }, [activeSessionId]);
 
   const handleSelectSession = useCallback(async (session: AiSessionRecord) => {
+    sessionEpochRef.current += 1;
+    pendingPersistRef.current = null;
     abortControllerRef.current?.abort();
     inFlightRef.current = false;
     setSending(false);
-    setStreamingContent('');
+    setLoadingStage('understanding');
     activeSessionIdRef.current = session.id;
     setActiveSessionId(session.id);
     setCurrentTopic(session.title);
@@ -359,7 +358,6 @@ export function AiTutorWorkspace({
     setPendingImage(null);
     setActiveSessionImage(null);
     setMessageRagById({});
-    setStreamingRag(null);
     setExpandedSourceKey(null);
     setError(null);
     setHistoryOpen(false);
@@ -488,10 +486,10 @@ export function AiTutorWorkspace({
     }
 
     inFlightRef.current = true;
+    const turnEpoch = sessionEpochRef.current;
     setError(null);
     setSending(true);
-    setStreamingContent('');
-    setStreamingRag(null);
+    setLoadingStage('understanding');
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -515,9 +513,10 @@ export function AiTutorWorkspace({
       options?.quickAction ||
       'Teach me the topic shown in this image step by step.';
 
+    const tempUserId = `local-tutor-user-${Date.now()}`;
     const tempUserMsg: AiMessageRecord = {
-      id: `local-tutor-user-${Date.now()}`,
-      session_id: activeSessionId || 'local',
+      id: tempUserId,
+      session_id: activeSessionIdRef.current || 'local',
       user_id: user?.id || 'local',
       role: 'user',
       content: displayUserContent,
@@ -539,6 +538,13 @@ export function AiTutorWorkspace({
     let latestRagMeta: TutorRagMeta | undefined;
 
     try {
+      if (pendingPersistRef.current) {
+        await pendingPersistRef.current.catch(() => {});
+        if (controller.signal.aborted || sessionEpochRef.current !== turnEpoch) {
+          return;
+        }
+      }
+
       const accessToken = isSupabaseConfigured ? await getOptionalAccessToken() : null;
       const localFallbackMaterials =
         !accessToken && !activeDocumentContext && materials.length > 0
@@ -590,17 +596,26 @@ export function AiTutorWorkspace({
           const incomingMeta = payload.ragMeta as TutorRagMeta | undefined;
           latestSources = incomingSources;
           latestRagMeta = incomingMeta;
-          setStreamingRag({ sources: incomingSources, ragMeta: incomingMeta });
+          setLoadingStage((prev) => (prev === 'preparing' ? prev : 'processing'));
         },
-        onChunk: (_delta, accumulated) => {
-          setStreamingContent(accumulated);
+        onChunk: () => {
+          setLoadingStage('preparing');
         },
       });
+
+      if (controller.signal.aborted || sessionEpochRef.current !== turnEpoch) {
+        return;
+      }
 
       const finalSources = Array.isArray(data.sources) ? data.sources : latestSources;
       const finalRagMeta = data.ragMeta ?? latestRagMeta;
 
-      const replyText: string = data.reply || '';
+      const replyText = String(data.reply || '')
+        .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
+        .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, '')
+        .replace(/\[\[TUTOR_META:[\s\S]*$/gi, '')
+        .trim();
+
       const nextTopic: string = data.topicTitle || currentTopic || 'Tutoring Session';
       const nextArea: string = data.subjectArea || subjectArea || 'General Studies';
       const nextStage: string = data.currentStageLabel || 'Guided Concept Exploration';
@@ -610,172 +625,183 @@ export function AiTutorWorkspace({
       setSubjectArea(nextArea);
       setStageLabel(nextStage);
       setTutorStep(nextStep);
-      setStreamingContent('');
-      setStreamingRag(null);
 
-      let resolvedSessionId = activeSessionId;
-      let uploadedImagePath: string | null = null;
+      const sessionSnapshotId = activeSessionIdRef.current;
+      const finalAssistantId = `tutor-ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const finalAssistantMsg: AiMessageRecord = {
+        id: finalAssistantId,
+        session_id: sessionSnapshotId || 'local',
+        user_id: user?.id || 'local',
+        role: 'assistant',
+        content: replyText,
+        image_path: null,
+        image_mime: null,
+        action_tag: effectiveMode,
+        created_at: new Date().toISOString(),
+      };
 
-      if (user && isSupabaseConfigured) {
-        try {
-          if (isNewPendingImage && outgoingImage?.file) {
-            try {
-              uploadedImagePath = await uploadSessionImageToStorage(
-                user.id,
-                outgoingImage.file
-              );
-            } catch (uploadErr) {
-              console.warn('Optional tutor image upload failed:', uploadErr);
-            }
-          }
-
-          if (!resolvedSessionId) {
-            const created = await createAiSession({
-              userId: user.id,
-              sessionType: 'tutor',
-              title: nextTopic,
-              subjectArea: nextArea,
-              tutorMode: effectiveMode,
-              tutorStep: nextStep,
-              tutorStageLabel: nextStage,
-              attachedMaterialId: selectedMaterialId,
-              attachedSummaryId: selectedSummaryId,
-              activeImagePath: uploadedImagePath,
-              activeImageMime: outgoingImage?.mimeType || null,
-            });
-            resolvedSessionId = created.id;
-            setActiveSessionId(created.id);
-            setSessions((prev) => [created, ...prev]);
-          } else {
-            await updateAiSession(user.id, resolvedSessionId, {
-              title: nextTopic,
-              subject_area: nextArea,
-              tutor_mode: effectiveMode,
-              tutor_step: nextStep,
-              tutor_stage_label: nextStage,
-              ...(uploadedImagePath
-                ? {
-                    active_image_path: uploadedImagePath,
-                    active_image_mime: outgoingImage?.mimeType || null,
-                  }
-                : {}),
-            });
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === resolvedSessionId
-                  ? {
-                      ...s,
-                      title: nextTopic,
-                      subject_area: nextArea,
-                      tutor_mode: effectiveMode,
-                      tutor_step: nextStep,
-                      tutor_stage_label: nextStage,
-                      updated_at: new Date().toISOString(),
-                    }
-                  : s
-              )
-            );
-          }
-
-          const savedUserMsg = await createAiMessage({
-            sessionId: resolvedSessionId,
-            userId: user.id,
-            role: 'user',
-            content: displayUserContent,
-            imagePath: uploadedImagePath,
-            imageMime: outgoingImage?.mimeType || null,
-            actionTag: options?.imageAction || options?.quickAction || null,
-          });
-
-          const savedAssistantMsg = await createAiMessage({
-            sessionId: resolvedSessionId,
-            userId: user.id,
-            role: 'assistant',
-            content: replyText,
-            actionTag: effectiveMode,
-          });
-
-          if (isFirstTurn) {
-            await recordStudyActivity({
-              userId: user.id,
-              activityType: 'tutor',
-              title: `Tutor: ${nextTopic}`,
-              detail: `${nextArea} · ${effectiveMode} mode`,
-              materialType: outgoingImage ? 'image' : 'text',
-            });
-            onActivityRecorded();
-          }
-
-          setMessages((prev) => [
-            ...prev.filter((m) => m.id !== tempUserMsg.id),
-            { ...savedUserMsg, localPreviewUrl: outgoingImage?.previewUrl },
-            savedAssistantMsg,
-          ]);
-          if (finalSources.length > 0 || finalRagMeta) {
-            setMessageRagById((prev) => ({
-              ...prev,
-              [savedAssistantMsg.id]: { sources: finalSources, ragMeta: finalRagMeta },
-            }));
-          }
-        } catch (persistErr: unknown) {
-          const localId = `local-tutor-ai-${Date.now()}`;
-          const localAssistantMsg: AiMessageRecord = {
-            id: localId,
-            session_id: resolvedSessionId || 'local',
-            user_id: user.id,
-            role: 'assistant',
-            content: replyText,
-            image_path: null,
-            image_mime: null,
-            action_tag: effectiveMode,
-            created_at: new Date().toISOString(),
-          };
-          setMessages((prev) => [...prev, localAssistantMsg]);
-          if (finalSources.length > 0 || finalRagMeta) {
-            setMessageRagById((prev) => ({
-              ...prev,
-              [localId]: { sources: finalSources, ragMeta: finalRagMeta },
-            }));
-          }
-          setError(
-            `Lesson step generated, but could not save to your history right now: ${sanitizeUserErrorMessage(
-              persistErr,
-              'saving your tutoring progress'
-            )}`
-          );
-        }
-      } else {
-        const localId = `local-tutor-ai-${Date.now()}`;
-        const localAssistantMsg: AiMessageRecord = {
-          id: localId,
-          session_id: 'local',
-          user_id: 'local',
-          role: 'assistant',
-          content: replyText,
-          image_path: null,
-          image_mime: null,
-          action_tag: effectiveMode,
-          created_at: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, localAssistantMsg]);
-        if (finalSources.length > 0 || finalRagMeta) {
-          setMessageRagById((prev) => ({
-            ...prev,
-            [localId]: { sources: finalSources, ragMeta: finalRagMeta },
-          }));
-        }
+      // Commit the ONE final validated answer immediately and clear loading state before persistence
+      setMessages((prev) => [...prev, finalAssistantMsg]);
+      if (finalSources.length > 0 || finalRagMeta) {
+        setMessageRagById((prev) => ({
+          ...prev,
+          [finalAssistantId]: { sources: finalSources, ragMeta: finalRagMeta },
+        }));
       }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setSending(false);
+      inFlightRef.current = false;
 
       if (replyText) {
-        notifyTutorReply(replyText, resolvedSessionId || undefined);
+        notifyTutorReply(replyText, sessionSnapshotId || undefined);
+      }
+
+      if (user && isSupabaseConfigured) {
+        const persistTask = (async () => {
+          let resolvedSessionId = sessionSnapshotId;
+          let uploadedImagePath: string | null = null;
+          try {
+            if (isNewPendingImage && outgoingImage?.file) {
+              try {
+                uploadedImagePath = await uploadSessionImageToStorage(
+                  user.id,
+                  outgoingImage.file
+                );
+              } catch (uploadErr) {
+                console.warn('Optional tutor image upload failed:', uploadErr);
+              }
+            }
+
+            if (!resolvedSessionId) {
+              const created = await createAiSession({
+                userId: user.id,
+                sessionType: 'tutor',
+                title: nextTopic,
+                subjectArea: nextArea,
+                tutorMode: effectiveMode,
+                tutorStep: nextStep,
+                tutorStageLabel: nextStage,
+                attachedMaterialId: selectedMaterialId,
+                attachedSummaryId: selectedSummaryId,
+                activeImagePath: uploadedImagePath,
+                activeImageMime: outgoingImage?.mimeType || null,
+              });
+              resolvedSessionId = created.id;
+              if (sessionEpochRef.current === turnEpoch) {
+                activeSessionIdRef.current = created.id;
+                setActiveSessionId(created.id);
+              }
+              setSessions((prev) => [created, ...prev]);
+            } else {
+              await updateAiSession(user.id, resolvedSessionId, {
+                title: nextTopic,
+                subject_area: nextArea,
+                tutor_mode: effectiveMode,
+                tutor_step: nextStep,
+                tutor_stage_label: nextStage,
+                ...(uploadedImagePath
+                  ? {
+                      active_image_path: uploadedImagePath,
+                      active_image_mime: outgoingImage?.mimeType || null,
+                    }
+                  : {}),
+              });
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === resolvedSessionId
+                    ? {
+                        ...s,
+                        title: nextTopic,
+                        subject_area: nextArea,
+                        tutor_mode: effectiveMode,
+                        tutor_step: nextStep,
+                        tutor_stage_label: nextStage,
+                        updated_at: new Date().toISOString(),
+                      }
+                    : s
+                )
+              );
+            }
+
+            const [savedUserMsg, savedAssistantMsg] = await Promise.all([
+              createAiMessage({
+                sessionId: resolvedSessionId,
+                userId: user.id,
+                role: 'user',
+                content: displayUserContent,
+                imagePath: uploadedImagePath,
+                imageMime: outgoingImage?.mimeType || null,
+                actionTag: options?.imageAction || options?.quickAction || null,
+              }),
+              createAiMessage({
+                sessionId: resolvedSessionId,
+                userId: user.id,
+                role: 'assistant',
+                content: replyText,
+                actionTag: effectiveMode,
+              }),
+            ]);
+
+            if (isFirstTurn) {
+              await recordStudyActivity({
+                userId: user.id,
+                activityType: 'tutor',
+                title: `Tutor: ${nextTopic}`,
+                detail: `${nextArea} · ${effectiveMode} mode`,
+                materialType: outgoingImage ? 'image' : 'text',
+              });
+              onActivityRecorded();
+            }
+
+            if (sessionEpochRef.current === turnEpoch) {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id === tempUserId) {
+                    return { ...savedUserMsg, localPreviewUrl: outgoingImage?.previewUrl };
+                  }
+                  if (m.id === finalAssistantId) {
+                    return savedAssistantMsg;
+                  }
+                  return m;
+                })
+              );
+              if (finalSources.length > 0 || finalRagMeta) {
+                setMessageRagById((prev) => {
+                  const next = { ...prev };
+                  delete next[finalAssistantId];
+                  next[savedAssistantMsg.id] = { sources: finalSources, ragMeta: finalRagMeta };
+                  return next;
+                });
+              }
+            }
+          } catch (persistErr: unknown) {
+            if (sessionEpochRef.current === turnEpoch) {
+              setError(
+                `Lesson step generated, but could not save to your history right now: ${sanitizeUserErrorMessage(
+                  persistErr,
+                  'saving your tutoring progress'
+                )}`
+              );
+            }
+          }
+        })();
+
+        pendingPersistRef.current = persistTask;
+        persistTask.finally(() => {
+          if (pendingPersistRef.current === persistTask) {
+            pendingPersistRef.current = null;
+          }
+        });
       }
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === 'AbortError' && controller.signal.aborted) {
-        setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
+        setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
         return;
       }
       setError(formatClientApiError(err, 'contacting Personal AI Tutor'));
-      setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
+      setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
       if (typedInputSnapshot !== null) {
         setInputText(typedInputSnapshot);
       }
@@ -786,8 +812,6 @@ export function AiTutorWorkspace({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
-        setStreamingContent('');
-        setStreamingRag(null);
         setSending(false);
         inFlightRef.current = false;
       }
@@ -1265,48 +1289,22 @@ export function AiTutorWorkspace({
                 );
               })}
 
-              {sending && streamingContent ? (
-                <div className="flex flex-col items-start">
-                  <div className="w-full max-w-full rounded-2xl border border-blue-200/80 bg-slate-50/90 px-3.5 py-3 text-slate-900 sm:max-w-[85%] sm:px-4 sm:py-3.5 dark:border-cyan-900/50 dark:bg-slate-900/60 dark:text-slate-100">
-                    <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-700 select-none dark:text-cyan-400">
-                      <span className="inline-flex items-center gap-1.5">
-                        <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Brainstine Tutor · {tutorMode.toUpperCase()}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                        <span>Streaming...</span>
-                      </span>
-                    </div>
-                    <AcademicContentRenderer content={streamingContent} />
-                    {streamingRag && streamingRag.sources.length > 0 && (
-                      <div className="mt-3 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-                        <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                          Using study references:{' '}
-                          {streamingRag.sources
-                            .map((s) =>
-                              s.pageNumber !== null
-                                ? `${s.documentTitle} (Page ${s.pageNumber})`
-                                : s.documentTitle
-                            )
-                            .join(' · ')}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : sending ? (
-                <div className="flex items-start">
+              {sending && (
+                <div className="flex items-start" role="status" aria-live="polite">
                   <div className="inline-flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-600 select-none dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-                    <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-cyan-400" />
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-cyan-400" aria-hidden="true" />
                     <span>
-                      {elapsedSeconds >= 8
-                        ? `Preparing detailed step-by-step explanation (${elapsedSeconds}s) — still working...`
-                        : 'Preparing your next guided step...'}
+                      {loadingStage === 'preparing' || elapsedSeconds >= 5
+                        ? elapsedSeconds >= 12
+                          ? `Preparing your answer (${elapsedSeconds}s)...`
+                          : 'Preparing your answer...'
+                        : loadingStage === 'processing' || elapsedSeconds >= 2
+                          ? 'Processing...'
+                          : 'Understanding your question...'}
                     </span>
                   </div>
                 </div>
-              ) : null}
+              )}
 
               <div ref={messagesEndRef} />
             </div>

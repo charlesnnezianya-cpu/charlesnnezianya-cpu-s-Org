@@ -7,10 +7,12 @@ import { generateHybridAssessmentQuestions } from './quizEngine.ts';
 import { generateHybridSummary } from './summaryEngine.ts';
 import {
   clearGenerationCache,
+  createStreamingReasoningFilter,
   getGroqServiceDiagnostics,
   resetGroqRotationState,
   runMasterAiGeneration,
   runMasterAiStream,
+  stripInternalReasoning,
 } from './groqService.ts';
 import {
   executeHybridAiRotation,
@@ -1198,6 +1200,81 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
       else process.env.GROQ_API_KEY_3 = savedEnv.k3;
       if (savedEnv.gem === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = savedEnv.gem;
+    }
+  }
+
+  // 9. Internal Reasoning Suppression & Clean Conversational Stream Output
+  {
+    const stripped = stripInternalReasoning(
+      '<think>internal step 1\nstep 2</think>\n\n**Anatomy** is the scientific study of organism structure.<thought>hidden</thought>'
+    );
+    assert.equal(stripped, '**Anatomy** is the scientific study of organism structure.');
+
+    const unclosedStripped = stripInternalReasoning(
+      'Final answer only.\n<think>trailing hidden draft never closed'
+    );
+    assert.equal(unclosedStripped, 'Final answer only.');
+
+    const streamFilter = createStreamingReasoningFilter();
+    const incomingChunks = ['<thi', 'nk>secret plan ', 'step 1</thi', 'nk>\n\n**Anatomy** ', 'studies body structure.'];
+    const filteredOut = incomingChunks.map((c) => streamFilter.push(c)).join('') + streamFilter.flush();
+    assert.equal(filteredOut, '**Anatomy** studies body structure.');
+    assert.ok(!filteredOut.includes('secret plan') && !filteredOut.includes('<think'));
+
+    const validatedReply = validateHybridConversationalReply({
+      reply: '<think>reasoning trace</think>**Anatomy** is the branch of biology.\n[[CHAT_META:{"suggestedTitle":"Anatomy Overview"}]]',
+      knowledgeSource: 'general_knowledge',
+      availablePages: [],
+    });
+    assert.equal(validatedReply, '**Anatomy** is the branch of biology.');
+
+    // End-to-end SSE verification: Groq emitting <think>...</think> must produce zero leaked reasoning in SSE events
+    const origFetch9 = globalThis.fetch;
+    const savedK1 = process.env.GROQ_API_KEY_1;
+    process.env.GROQ_API_KEY_1 = 'gsk_test_reasoning_key1_12345';
+    resetGroqRotationState();
+    clearGenerationCache();
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('api.groq.com/openai/v1/chat/completions')) {
+        const parsed = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+        assert.equal(parsed.reasoning_effort, 'low');
+        assert.equal(parsed.reasoning_format, 'hidden');
+        const sse =
+          'data: {"choices":[{"delta":{"content":"<thi"}}]}\n\n' +
+          'data: {"choices":[{"delta":{"content":"nk>Let me think privately</think>\\n\\n**Anatomy** is the study of structure."}}]}\n\n' +
+          'data: [DONE]\n\n';
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return origFetch9(input, init);
+    }) as typeof fetch;
+
+    const cleanServer = await startTestServer();
+    try {
+      const sseRes = await origFetch9(`${cleanServer.baseUrl}/api/ai/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'What is Anatomy?',
+          needsTitle: false,
+        }),
+      });
+      assert.equal(sseRes.status, 200);
+      const sseText = await sseRes.text();
+      assert.ok(!sseText.includes('<think') && !sseText.includes('Let me think privately'));
+      assert.ok(sseText.includes('**Anatomy** is the study of structure.'));
+      console.log('Test 9 [Internal Reasoning Suppression & Clean SSE Response Filtering]: PASS');
+    } finally {
+      await cleanServer.close();
+      globalThis.fetch = origFetch9;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedK1 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedK1;
     }
   }
 

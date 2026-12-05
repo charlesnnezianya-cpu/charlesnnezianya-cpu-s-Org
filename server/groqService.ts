@@ -364,6 +364,146 @@ interface CacheEntry {
 const generationCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<{ text: string; provider: string; modelId: string }>>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_GENERATION_CACHE_ENTRIES = 80;
+
+function setGenerationCacheEntry(
+  key: string,
+  entry: CacheEntry
+): void {
+  const now = Date.now();
+  for (const [k, v] of generationCache.entries()) {
+    if (v.expiresAt <= now) {
+      generationCache.delete(k);
+    }
+  }
+  if (generationCache.has(key)) {
+    generationCache.delete(key);
+  } else if (generationCache.size >= MAX_GENERATION_CACHE_ENTRIES) {
+    const oldestKey = generationCache.keys().next().value;
+    if (oldestKey !== undefined) generationCache.delete(oldestKey);
+  }
+  generationCache.set(key, entry);
+}
+
+/**
+ * Strips any hidden chain-of-thought or internal reasoning blocks (e.g. <think>...</think>,
+ * <thought>...</thought>, [THINK]...[/THINK]) so private reasoning never reaches users.
+ */
+export function stripInternalReasoning(text: string): string {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, '')
+    .replace(/\[THINK\][\s\S]*?\[\/THINK\]/gi, '')
+    .replace(/<(?:think|thought)\b[^>]*>[\s\S]*$/gi, '')
+    .replace(/<\/(?:think|thought)>/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const REASONING_OPEN_TAGS = ['<think>', '<thought>', '[THINK]'] as const;
+const REASONING_CLOSE_BY_OPEN: Record<string, string> = {
+  '<think>': '</think>',
+  '<thought>': '</thought>',
+  '[THINK]': '[/THINK]',
+};
+
+/**
+ * Stateful streaming filter that suppresses <think>...</think> / <thought>...</thought>
+ * reasoning sections across arbitrary chunk boundaries before emitting answer text.
+ */
+export function createStreamingReasoningFilter(): {
+  push: (delta: string) => string;
+  flush: () => string;
+} {
+  let inReasoning = false;
+  let activeCloseTag = '</think>';
+  let carry = '';
+  let leadingWhitespaceStripped = false;
+
+  const trimInitialNewlines = (text: string): string => {
+    if (leadingWhitespaceStripped || !text) return text;
+    const trimmed = text.replace(/^[\r\n\s]+/, '');
+    if (trimmed.length > 0) {
+      leadingWhitespaceStripped = true;
+    }
+    return trimmed;
+  };
+
+  const push = (delta: string): string => {
+    if (!delta) return '';
+    let buffer = carry + delta;
+    carry = '';
+    let output = '';
+
+    while (buffer.length > 0) {
+      if (inReasoning) {
+        const closeIdx = buffer.toLowerCase().indexOf(activeCloseTag.toLowerCase());
+        if (closeIdx !== -1) {
+          buffer = buffer.slice(closeIdx + activeCloseTag.length);
+          inReasoning = false;
+          continue;
+        }
+        const maxHold = activeCloseTag.length - 1;
+        carry = buffer.length > maxHold ? buffer.slice(-maxHold) : buffer;
+        buffer = '';
+        break;
+      }
+
+      const lower = buffer.toLowerCase();
+      let earliestIdx = -1;
+      let matchedOpen = '';
+      for (const openTag of REASONING_OPEN_TAGS) {
+        const idx = lower.indexOf(openTag.toLowerCase());
+        if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
+          earliestIdx = idx;
+          matchedOpen = openTag;
+        }
+      }
+
+      if (earliestIdx !== -1) {
+        output += trimInitialNewlines(buffer.slice(0, earliestIdx));
+        buffer = buffer.slice(earliestIdx + matchedOpen.length);
+        inReasoning = true;
+        activeCloseTag = REASONING_CLOSE_BY_OPEN[matchedOpen];
+        continue;
+      }
+
+      // Hold a short suffix if it might be a partial opening tag like "<thin" or "[THI"
+      let holdLen = 0;
+      const maxCheck = Math.min(buffer.length, 9);
+      for (let len = maxCheck; len >= 1; len--) {
+        const tailLower = buffer.slice(-len).toLowerCase();
+        if (REASONING_OPEN_TAGS.some((t) => t.toLowerCase().startsWith(tailLower))) {
+          holdLen = len;
+          break;
+        }
+      }
+
+      if (holdLen > 0) {
+        output += trimInitialNewlines(buffer.slice(0, buffer.length - holdLen));
+        carry = buffer.slice(-holdLen);
+      } else {
+        output += trimInitialNewlines(buffer);
+      }
+      buffer = '';
+    }
+
+    return output;
+  };
+
+  const flush = (): string => {
+    if (inReasoning) {
+      carry = '';
+      return '';
+    }
+    const remaining = trimInitialNewlines(carry);
+    carry = '';
+    return remaining;
+  };
+
+  return { push, flush };
+}
 
 function hashRequest(messages: GroqMessage[], options: GroqCallOptions): string {
   const payload = JSON.stringify({
@@ -419,35 +559,55 @@ export async function callGroqChatCompletionSequence(
     );
 
     try {
-      const payload: Record<string, unknown> = {
-        model: GROQ_MODEL,
-        messages: effectiveMessages,
-        temperature: options.temperature ?? 0.3,
+      const buildCompletionPayload = (includeReasoningConfig: boolean): Record<string, unknown> => {
+        const body: Record<string, unknown> = {
+          model: GROQ_MODEL,
+          messages: effectiveMessages,
+          temperature: options.temperature ?? 0.3,
+        };
+        if (options.jsonMode) {
+          body.response_format = { type: 'json_object' };
+        }
+        if (options.maxTokens) {
+          body.max_tokens = options.maxTokens;
+        }
+        if (includeReasoningConfig && GROQ_MODEL.includes('gpt-oss')) {
+          body.reasoning_effort = 'low';
+          body.reasoning_format = 'hidden';
+        }
+        return body;
       };
 
-      if (options.jsonMode) {
-        payload.response_format = { type: 'json_object' };
-      }
-      if (options.maxTokens) {
-        payload.max_tokens = options.maxTokens;
-      }
+      const sendGroqCompletion = (includeReasoningConfig: boolean) =>
+        fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${keyValue}`,
+            'Content-Type': 'application/json',
+            'User-Agent': 'aistudio-build',
+          },
+          body: JSON.stringify(buildCompletionPayload(includeReasoningConfig)),
+          signal: controller.signal,
+        });
 
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${keyValue}`,
-          'Content-Type': 'application/json',
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+      let res = await sendGroqCompletion(true);
+      let errBody = '';
+
+      if (res.status === 400 && GROQ_MODEL.includes('gpt-oss')) {
+        errBody = await res.text().catch(() => '');
+        const lowerFirstErr = errBody.toLowerCase();
+        if (lowerFirstErr.includes('reasoning_format') || lowerFirstErr.includes('reasoning_effort')) {
+          res = await sendGroqCompletion(false);
+          errBody = '';
+        }
+      }
 
       if (res.ok) {
         const json = (await res.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
         };
-        const content = json.choices?.[0]?.message?.content?.trim();
+        const rawContent = json.choices?.[0]?.message?.content?.trim() || '';
+        const content = stripInternalReasoning(rawContent);
         if (content) {
           if (options.jsonMode && !isValidJsonContent(content)) {
             logServerWarn(
@@ -467,7 +627,9 @@ export async function callGroqChatCompletionSequence(
         continue;
       }
 
-      const errBody = await res.text().catch(() => '');
+      if (!errBody) {
+        errBody = await res.text().catch(() => '');
+      }
       const status = res.status;
       const lowerErr = errBody.toLowerCase();
 
@@ -573,31 +735,52 @@ export async function callGroqChatStreamSequence(
     let chunkEmitted = false;
 
     try {
-      const payload: Record<string, unknown> = {
-        model: GROQ_MODEL,
-        messages: effectiveMessages,
-        temperature: options.temperature ?? 0.4,
-        stream: true,
+      const buildStreamPayload = (includeReasoningConfig: boolean): Record<string, unknown> => {
+        const body: Record<string, unknown> = {
+          model: GROQ_MODEL,
+          messages: effectiveMessages,
+          temperature: options.temperature ?? 0.4,
+          stream: true,
+        };
+        if (options.maxTokens) {
+          body.max_tokens = options.maxTokens;
+        }
+        if (includeReasoningConfig && GROQ_MODEL.includes('gpt-oss')) {
+          body.reasoning_effort = 'low';
+          body.reasoning_format = 'hidden';
+        }
+        return body;
       };
 
-      if (options.maxTokens) {
-        payload.max_tokens = options.maxTokens;
+      const sendGroqStream = (includeReasoningConfig: boolean) =>
+        fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${keyValue}`,
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'User-Agent': 'aistudio-build',
+          },
+          body: JSON.stringify(buildStreamPayload(includeReasoningConfig)),
+          signal: controller.signal,
+        });
+
+      let res = await sendGroqStream(true);
+      let errText = '';
+
+      if (res.status === 400 && GROQ_MODEL.includes('gpt-oss')) {
+        errText = await res.text().catch(() => '');
+        const lowerFirstErr = errText.toLowerCase();
+        if (lowerFirstErr.includes('reasoning_format') || lowerFirstErr.includes('reasoning_effort')) {
+          res = await sendGroqStream(false);
+          errText = '';
+        }
       }
 
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${keyValue}`,
-          'Content-Type': 'application/json',
-          'Accept': 'text/event-stream',
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
+        if (!errText) {
+          errText = await res.text().catch(() => '');
+        }
         const status = res.status;
         const lowerErr = errText.toLowerCase();
 
@@ -659,6 +842,7 @@ export async function callGroqChatStreamSequence(
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      const reasoningFilter = createStreamingReasoningFilter();
       let buffer = '';
 
       while (true) {
@@ -678,15 +862,24 @@ export async function callGroqChatStreamSequence(
             const parsed = JSON.parse(dataStr) as {
               choices?: Array<{ delta?: { content?: string } }>;
             };
-            const delta = parsed.choices?.[0]?.delta?.content ?? '';
-            if (delta) {
-              chunkEmitted = true;
-              onChunk(delta);
+            const rawDelta = parsed.choices?.[0]?.delta?.content ?? '';
+            if (rawDelta) {
+              const filteredDelta = reasoningFilter.push(rawDelta);
+              if (filteredDelta) {
+                chunkEmitted = true;
+                onChunk(filteredDelta);
+              }
             }
           } catch {
             // Ignore partial SSE JSON framing lines
           }
         }
+      }
+
+      const tail = reasoningFilter.flush();
+      if (tail) {
+        chunkEmitted = true;
+        onChunk(tail);
       }
 
       if (!chunkEmitted) {
@@ -781,7 +974,7 @@ export async function runMasterAiGeneration(params: {
 
         const output = { text: result.text, provider: result.provider, modelId: GROQ_MODEL };
         if (!params.jsonMode || isValidJsonContent(output.text)) {
-          generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+          setGenerationCacheEntry(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
         }
         return output;
       } catch (err: unknown) {
@@ -802,7 +995,8 @@ export async function runMasterAiGeneration(params: {
 
     // FINAL PRIORITY 4 FALLBACK: Gemini 3.1 Flash-Lite
     try {
-      const geminiText = await params.geminiFallback();
+      const geminiRawText = await params.geminiFallback();
+      const geminiText = params.jsonMode ? geminiRawText.trim() : stripInternalReasoning(geminiRawText);
       rotationTracker.lastActiveProvider = 'gemini-3.1-flash-lite';
       const output = {
         text: geminiText,
@@ -810,7 +1004,7 @@ export async function runMasterAiGeneration(params: {
         modelId: AUTHORIZED_GEMINI_MODEL,
       };
       if (!params.jsonMode || isValidJsonContent(output.text)) {
-        generationCache.set(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+        setGenerationCacheEntry(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
       }
       return output;
     } catch (geminiErr: unknown) {
@@ -962,8 +1156,11 @@ export async function probeIndividualGroqKey(
       body: JSON.stringify({
         model: GROQ_MODEL,
         messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
-        max_tokens: 5,
+        max_tokens: 8,
         temperature: 0,
+        ...(GROQ_MODEL.includes('gpt-oss')
+          ? { reasoning_effort: 'low', reasoning_format: 'hidden' }
+          : {}),
       }),
       signal: controller.signal,
     });

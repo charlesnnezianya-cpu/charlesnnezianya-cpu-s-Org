@@ -220,6 +220,14 @@ export function StudySummarizer({
   const bufferedBufferRef = useRef<ArrayBuffer | null>(null);
   const stagedStoragePathRef = useRef<string | null>(null);
   const documentSessionSeqRef = useRef(0);
+  const activeOpAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeOpAbortRef.current?.abort();
+      bufferedBufferRef.current = null;
+    };
+  }, []);
 
   // Sync sections when user edits raw text in the optional drawer
   const activeSections = useMemo(() => {
@@ -613,6 +621,7 @@ export function StudySummarizer({
           setUploadProgress(70);
 
           const controller = new AbortController();
+          activeOpAbortRef.current = controller;
           const timer = setTimeout(() => controller.abort(), 120000);
           try {
             const extractRes = await fetch(resolveApiUrl('/api/materials/extract'), {
@@ -676,6 +685,7 @@ export function StudySummarizer({
         setExtractionStatus('Extracting topics and sections...');
         setUploadProgress(50);
         const controller = new AbortController();
+        activeOpAbortRef.current = controller;
         const timer = setTimeout(() => controller.abort(), 75000);
         try {
           const res = await fetch(resolveApiUrl('/api/materials/extract'), {
@@ -774,6 +784,8 @@ export function StudySummarizer({
       );
       setUploadProgress(0);
     } finally {
+      bufferedBufferRef.current = null;
+      activeOpAbortRef.current = null;
       extractingRef.current = false;
       setExtracting(false);
       setExtractionStatus('');
@@ -809,6 +821,7 @@ export function StudySummarizer({
     setSummarySaved(false);
 
     const controller = new AbortController();
+    activeOpAbortRef.current = controller;
     const timer = setTimeout(() => controller.abort(), 60000);
     try {
       const cleanRequestTitle = stripSourceFilenameFromTitle(
@@ -914,6 +927,9 @@ export function StudySummarizer({
       );
     } finally {
       clearTimeout(timer);
+      if (activeOpAbortRef.current) {
+        activeOpAbortRef.current = null;
+      }
       generatingRef.current = false;
       setGenerating(false);
     }
