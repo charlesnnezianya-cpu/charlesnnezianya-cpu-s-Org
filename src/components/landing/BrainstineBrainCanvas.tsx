@@ -293,8 +293,15 @@ export default function BrainstineBrainCanvas({
       elapsed += delta;
 
       const currentPhase = phaseRef.current;
-      // Keep full brain + orbital rings + pedestal neatly framed even on narrow portrait containers
-      const portraitDistanceBoost = currentAspect < 0.92 ? 1.25 : currentAspect < 1.18 ? 0.85 : 0;
+      // Keep full brain + orbital rings + pedestal neatly framed across portrait and compact mobile containers
+      const portraitDistanceBoost =
+        currentAspect < 0.92
+          ? 1.25
+          : currentAspect < 1.18
+            ? 0.85
+            : currentAspect < 1.38
+              ? 0.45
+              : 0;
 
       if (currentPhase === 'intro' || currentPhase === 'transitioning') {
         // Dramatic close-up over cortical folds (0s–1.1s) -> majestic pull-back & orbit (1.1s–3.6s)
