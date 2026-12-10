@@ -33,7 +33,7 @@ export function BrainFallbackVisual({ className = '', compact = false }: BrainFa
         viewBox="0 0 460 470"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className={`relative z-10 ${compact ? 'h-60 w-60 sm:h-76 sm:w-76' : 'h-full max-h-[15.5rem] w-auto min-[390px]:max-h-[17rem] sm:max-h-[24rem] md:max-h-[28rem] lg:h-[32rem] lg:max-h-none lg:w-[32rem]'}`}
+        className={`relative z-10 ${compact ? 'h-60 w-60 sm:h-76 sm:w-76' : 'h-full max-h-full w-auto max-w-full lg:h-[32rem] lg:max-h-none lg:w-[32rem]'}`}
       >
         <defs>
           <radialGradient id={glowId} cx="50%" cy="46%" r="50%">

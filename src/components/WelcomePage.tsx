@@ -457,10 +457,10 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
           </svg>
 
           {/* Desktop Full-Bleed Centered 3D Brain Stage (prevents any bounding-box clipping of rings or pedestal) */}
-          <div className="relative z-10 mx-auto grid w-full max-w-[1440px] grid-cols-1 items-center gap-2.5 px-4 pt-1 pb-8 sm:gap-5 sm:px-6 sm:pt-6 sm:pb-12 lg:min-h-[680px] lg:grid-cols-[1fr_1.35fr_1fr] lg:gap-4 lg:px-10 lg:py-10">
+          <div className="relative z-10 mx-auto grid w-full max-w-[1440px] grid-cols-1 items-center gap-3 px-4 pt-1.5 pb-10 min-[390px]:gap-4 min-[390px]:pt-2.5 sm:gap-5 sm:px-6 sm:pt-6 sm:pb-12 lg:min-h-[680px] lg:grid-cols-[1fr_1.35fr_1fr] lg:gap-4 lg:px-10 lg:py-10">
             {/* CENTER (Desktop full-bleed layer centered at 50%/50%, Mobile 1st element edge-to-edge) */}
             <div className="order-1 -mx-4 flex items-center justify-center sm:mx-0 lg:pointer-events-auto lg:absolute lg:inset-0 lg:z-0 lg:mx-0">
-              <div className="relative mx-auto flex h-[236px] w-full items-center justify-center min-[390px]:h-[256px] sm:h-[380px] md:h-[450px] lg:h-full lg:w-full">
+              <div className="relative mx-auto flex h-[clamp(245px,40svh,345px)] w-full items-center justify-center sm:h-[410px] md:h-[460px] lg:h-full lg:w-full">
                 {/* Fallback / initial render keeps composition balanced immediately */}
                 <div
                   className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ${
@@ -492,9 +492,9 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
 
             {/* BOTTOM LEFT (Desktop) / 2nd on Mobile: Intro Headline, Copy & CTAs */}
             <div className="relative z-10 order-2 flex flex-col justify-end lg:order-1 lg:col-start-1 lg:h-full lg:self-end lg:pb-6">
-              <div className="max-w-md">
+              <div className="w-full max-w-md">
                 <h1
-                  className="font-display font-bold tracking-tight text-white academic-selectable text-[1.95rem] leading-[1.06] min-[390px]:text-[2.15rem] sm:text-[2.75rem] lg:text-[clamp(2.35rem,3.65vw,3.65rem)] lg:leading-[1.07]"
+                  className="font-display font-bold tracking-tight text-white academic-selectable text-[2rem] leading-[1.07] min-[350px]:text-[2.25rem] lg:text-[clamp(2.25rem,3.65vw,3.65rem)] lg:leading-[1.07]"
                 >
                   <span className="block">Study Smarter.</span>
                   <span className="block">Learn Better.</span>
@@ -503,15 +503,15 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                   </span>
                 </h1>
 
-                <p className="mt-2.5 max-w-md text-[13.5px] leading-snug text-slate-300 min-[390px]:text-sm sm:mt-4 sm:max-w-sm sm:text-base sm:leading-relaxed academic-selectable">
+                <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-slate-300 min-[390px]:mt-3 sm:mt-4 sm:text-base academic-selectable">
                   Your AI-powered study companion for summaries, quizzes, exams and more.
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
+                <div className="mt-4 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap min-[390px]:mt-5 sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
                   <button
                     type="button"
                     onClick={() => onOpenAuth('signup')}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(79,70,229,0.45)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 min-[420px]:flex-none sm:px-6 sm:py-3"
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-3.5 py-2.5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(79,70,229,0.45)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-6 sm:py-3"
                   >
                     <span>Get Started Free</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -520,7 +520,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                   <button
                     type="button"
                     onClick={handleWatchShowcase}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-blue-400/35 bg-[#0B1739]/85 px-4 py-2.5 text-sm font-semibold text-slate-100 shadow-[inset_0_1px_0_rgba(147,197,253,0.16)] transition-colors hover:border-sky-400/60 hover:bg-[#11214F] whitespace-nowrap shrink-0 min-[420px]:flex-none sm:px-5 sm:py-3"
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl border border-blue-400/35 bg-[#0B1739]/85 px-3.5 py-2.5 text-sm font-semibold text-slate-100 shadow-[inset_0_1px_0_rgba(147,197,253,0.16)] transition-colors hover:border-sky-400/60 hover:bg-[#11214F] whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-5 sm:py-3"
                   >
                     <Play className="h-3.5 w-3.5 fill-current text-sky-300" aria-hidden="true" />
                     <span>Watch Demo</span>
@@ -530,7 +530,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
             </div>
 
             {/* RIGHT SIDE (Desktop) / 3rd on Mobile: Four Vertically Arranged Glassmorphic Feature Cards */}
-            <div className="relative z-10 order-3 mt-3 flex flex-col justify-center sm:mt-0 lg:order-3 lg:col-start-3 lg:items-end">
+            <div className="relative z-10 order-3 mt-5 flex flex-col justify-center sm:mt-0 lg:order-3 lg:col-start-3 lg:items-end">
               <div className="grid w-full grid-cols-1 gap-3.5 sm:grid-cols-2 lg:flex lg:w-full lg:max-w-[300px] lg:flex-col">
                 {HERO_FEATURE_CARDS.map((card) => {
                   const accent = cardAccentStyles[card.accent];
