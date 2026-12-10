@@ -61,7 +61,10 @@ function formatFriendlyStorageOrDbError(
     return 'You do not have permission for this action. Please sign out, sign back in, and try again.';
   }
   if (lower.includes('failed to fetch') || lower.includes('network')) {
-    return 'Network connection error. Please check your internet connection and try again.';
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    return offline
+      ? 'Network connection error. Please check your internet connection and try again.'
+      : 'Unable to reach our cloud database right now. Please try again in a moment.';
   }
   if (lower.includes('object exceeded the maximum allowed size') || lower.includes('payload too large')) {
     return 'This file exceeds the maximum upload size limit. Please upload a smaller file.';
@@ -473,7 +476,7 @@ export async function saveStudySummaryRecord(input: {
   summary: StructuredSummary;
 }): Promise<StudySummaryRecord> {
   const client = requireSupabase();
-  const { data, error } = await client
+  let { data, error } = await client
     .from('study_summaries')
     .insert({
       user_id: input.userId,
@@ -487,6 +490,28 @@ export async function saveStudySummaryRecord(input: {
     .select()
     .single();
 
+  if (
+    error &&
+    input.summary.summaryLevel === 'simple' &&
+    (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
+  ) {
+    const retry = await client
+      .from('study_summaries')
+      .insert({
+        user_id: input.userId,
+        material_id: input.materialId,
+        title: input.summary.title,
+        subject_area: input.summary.subjectArea,
+        summary_level: 'short',
+        structured_content: input.summary,
+        markdown_content: input.summary.markdown,
+      })
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) {
     throw new Error(
       formatFriendlyStorageOrDbError(
@@ -495,7 +520,11 @@ export async function saveStudySummaryRecord(input: {
       )
     );
   }
-  return data as StudySummaryRecord;
+  const saved = data as StudySummaryRecord;
+  return {
+    ...saved,
+    summary_level: saved.structured_content?.summaryLevel || saved.summary_level,
+  };
 }
 
 export async function listStudySummaries(userId: string): Promise<StudySummaryRecord[]> {
@@ -514,7 +543,10 @@ export async function listStudySummaries(userId: string): Promise<StudySummaryRe
       )
     );
   }
-  return (data ?? []) as StudySummaryRecord[];
+  return ((data ?? []) as StudySummaryRecord[]).map((row) => ({
+    ...row,
+    summary_level: row.structured_content?.summaryLevel || row.summary_level,
+  }));
 }
 
 export async function renameStudySummary(
@@ -632,7 +664,7 @@ export async function recordStudyActivity(input: {
   summaryLevel?: SummaryLevel | null;
 }): Promise<void> {
   const client = requireSupabase();
-  const { error } = await client.from('study_activities').insert({
+  let { error } = await client.from('study_activities').insert({
     user_id: input.userId,
     activity_type: input.activityType,
     title: input.title,
@@ -640,6 +672,22 @@ export async function recordStudyActivity(input: {
     material_type: input.materialType,
     summary_level: input.summaryLevel ?? null,
   });
+
+  if (
+    error &&
+    input.summaryLevel === 'simple' &&
+    (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
+  ) {
+    const retry = await client.from('study_activities').insert({
+      user_id: input.userId,
+      activity_type: input.activityType,
+      title: input.title,
+      detail: input.detail,
+      material_type: input.materialType,
+      summary_level: 'short',
+    });
+    error = retry.error;
+  }
 
   if (error) {
     console.warn('Activity log insert warning:', error.message);

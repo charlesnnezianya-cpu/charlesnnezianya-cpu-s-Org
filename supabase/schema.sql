@@ -156,7 +156,7 @@ create table if not exists public.study_summaries (
   material_id uuid references public.study_materials (id) on delete set null,
   title text not null,
   subject_area text not null default 'General Studies',
-  summary_level text not null check (summary_level in ('short', 'detailed', 'comprehensive')),
+  summary_level text not null check (summary_level in ('short', 'simple', 'detailed', 'comprehensive')),
   structured_content jsonb not null,
   markdown_content text not null,
   created_at timestamptz not null default now(),
@@ -197,7 +197,7 @@ create table if not exists public.study_activities (
   title text not null,
   detail text not null,
   material_type text not null check (material_type in ('pdf', 'image', 'audio', 'text')),
-  summary_level text check (summary_level in ('short', 'detailed', 'comprehensive')),
+  summary_level text check (summary_level in ('short', 'simple', 'detailed', 'comprehensive')),
   created_at timestamptz not null default now()
 );
 
@@ -481,3 +481,18 @@ create policy "Users can delete their own material files"
     bucket_id = 'study-materials'
     and auth.uid()::text = (storage.foldername(name))[1]
   );
+
+-- 10. Idempotent migrations for 'simple' summary_level check constraints
+do $$
+begin
+  alter table public.study_summaries drop constraint if exists study_summaries_summary_level_check;
+  alter table public.study_summaries
+    add constraint study_summaries_summary_level_check
+    check (summary_level in ('short', 'simple', 'detailed', 'comprehensive'));
+
+  alter table public.study_activities drop constraint if exists study_activities_summary_level_check;
+  alter table public.study_activities
+    add constraint study_activities_summary_level_check
+    check (summary_level in ('short', 'simple', 'detailed', 'comprehensive'));
+end $$;
+

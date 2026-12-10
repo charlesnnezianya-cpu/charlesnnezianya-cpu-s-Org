@@ -57,6 +57,7 @@ import {
 import {
   analyzeDocumentIntelligence,
   buildExtractedDocumentSections,
+  getSupabaseServerConfig,
   setBoundedCacheEntry,
 } from './documentEngine.ts';
 import { generateHybridAssessmentQuestions } from './quizEngine.ts';
@@ -755,9 +756,10 @@ export function createApiApp() {
     const geminiConfigured = isGeminiConfigured();
     const aiConfigured = groqConfigured || geminiConfigured;
 
-    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-    const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-    const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+    const sbCfg = getSupabaseServerConfig();
+    const supabaseUrl = sbCfg?.url || '';
+    const supabaseAnonKey = sbCfg?.anonKey || '';
+    const supabaseConfigured = Boolean(sbCfg);
     const configuredEnvModel = getConfiguredGeminiModel();
 
     if (geminiConfigured && !getResolvedModelState()) {
@@ -967,146 +969,517 @@ export function createApiApp() {
     }
   });
 
-  app.get('/api/auth/oauth-status', async (req: Request, res: Response) => {
-    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
+  const fetchWithTimeout = async (
+    url: string,
+    init: RequestInit = {},
+    timeoutMs = 4500
+  ): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const authRateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+  const checkAuthRateLimit = (
+    req: Request,
+    bucket: string,
+    maxRequests = 40,
+    windowMs = 5 * 60 * 1000
+  ): { allowed: boolean; retryAfterSeconds: number } => {
+    const ip =
+      (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ||
+      req.ip ||
+      'unknown';
+    const key = `${bucket}:${ip}`;
+    const now = Date.now();
+    const existing = authRateLimitBuckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      if (authRateLimitBuckets.size >= 2000) {
+        const firstKey = authRateLimitBuckets.keys().next().value;
+        if (firstKey !== undefined) authRateLimitBuckets.delete(firstKey);
+      }
+      authRateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    if (existing.count >= maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
+      };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSeconds: 0 };
+  };
+
+  const resolveSafeAuthRedirectTo = (rawRedirectTo: unknown, req: Request): string => {
+    if (typeof rawRedirectTo === 'string' && rawRedirectTo.trim()) {
+      const candidate = rawRedirectTo.trim();
+      if (isOriginAllowed(candidate, req)) {
+        try {
+          return new URL(candidate).origin;
+        } catch {
+          // fall through to request origin
+        }
+      }
+    }
+    const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)
+      ?.split(',')[0]
+      ?.trim();
+    const forwardedHost = (req.headers['x-forwarded-host'] as string | undefined)
+      ?.split(',')[0]
+      ?.trim();
+    const host = forwardedHost || req.get('host') || 'localhost:3000';
+    const proto = forwardedProto || req.protocol || 'https';
+    return `${proto}://${host}`;
+  };
+
+  const mapSupabaseAuthErrorPayload = (
+    status: number,
+    rawBody: string
+  ): { status: number; code: string; message: string } => {
+    let parsed: Record<string, unknown> = {};
+    if (rawBody.trim()) {
+      try {
+        parsed = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+    }
+    const code = String(
+      parsed.error_code || parsed.code || parsed.error || ''
+    )
       .trim()
-      .replace(/\/$/, '');
-    const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-    if (!supabaseUrl || !supabaseAnonKey) {
-      return res.json({
-        supabaseConfigured: false,
-        googleEnabled: false,
+      .toLowerCase();
+    const rawMsg = String(
+      parsed.msg || parsed.error_description || parsed.message || parsed.error || ''
+    ).trim();
+    const lower = `${code} ${rawMsg}`.toLowerCase();
+
+    if (lower.includes('invalid login credentials') || lower.includes('invalid_credentials')) {
+      return {
+        status: 400,
+        code: 'invalid_credentials',
+        message: 'Incorrect email or password. Please check your details and try again.',
+      };
+    }
+    if (lower.includes('email not confirmed') || lower.includes('email_not_confirmed')) {
+      return {
+        status: 400,
+        code: 'email_not_confirmed',
+        message: 'Please verify your email address from your inbox before signing in.',
+      };
+    }
+    if (
+      lower.includes('user_already_exists') ||
+      lower.includes('email_exists') ||
+      lower.includes('already registered') ||
+      lower.includes('already exists')
+    ) {
+      return {
+        status: 400,
+        code: 'user_already_exists',
+        message: 'An account with this email already exists. Please sign in instead.',
+      };
+    }
+    if (lower.includes('weak_password') || (lower.includes('password') && lower.includes('at least'))) {
+      return {
+        status: 422,
+        code: 'weak_password',
+        message: 'Password must be at least 8 characters long and include a stronger mix of characters.',
+      };
+    }
+    if (
+      status === 429 ||
+      lower.includes('rate limit') ||
+      lower.includes('too many requests') ||
+      lower.includes('over_email_send_rate_limit') ||
+      lower.includes('over_request_rate_limit')
+    ) {
+      return {
+        status: 429,
+        code: 'over_request_rate_limit',
+        message: 'Too many attempts. Please wait a moment and try again.',
+      };
+    }
+    if (lower.includes('user_banned')) {
+      return {
+        status: 403,
+        code: 'user_banned',
+        message: 'This account has been temporarily restricted. Please contact support for assistance.',
+      };
+    }
+    if (lower.includes('otp_expired') || lower.includes('token has expired')) {
+      return {
+        status: 400,
+        code: 'otp_expired',
+        message: 'That verification link or code has expired. Please request a new one.',
+      };
+    }
+    if (lower.includes('invalid api key') || status === 401 || status === 403) {
+      return {
+        status: 503,
+        code: 'auth_service_misconfigured',
+        message: 'Authentication service is temporarily unavailable. Please try again shortly.',
+      };
+    }
+    if (status >= 500 || status === 0) {
+      return {
+        status: 503,
+        code: 'auth_upstream_unavailable',
+        message: 'Authentication service is temporarily unavailable. Please try again in a moment.',
+      };
+    }
+    const safeMsg =
+      rawMsg &&
+      rawMsg.length <= 220 &&
+      !/supabase|gotrue|postgres|postgrest|http|api[_-]?key|service_role/i.test(rawMsg)
+        ? rawMsg
+        : 'Unable to complete authentication right now. Please try again.';
+    return {
+      status: status >= 400 && status < 500 ? status : 400,
+      code: code || 'auth_failed',
+      message: safeMsg,
+    };
+  };
+
+
+
+  app.post('/api/auth/signin', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'signin');
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many sign-in attempts. Please wait a moment and try again.',
+        code: 'over_request_rate_limit',
+      });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg) {
+      return res.status(503).json({
+        error: 'Authentication service is temporarily unavailable. Please try again shortly.',
+        code: 'auth_not_configured',
+      });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+        code: 'invalid_email',
+      });
+    }
+    if (!password || password.length > 512) {
+      return res.status(400).json({
+        error: 'Please enter your password.',
+        code: 'invalid_password',
       });
     }
 
     try {
-      const settingsRes = await fetch(`${supabaseUrl}/auth/v1/settings`, {
-        headers: { apikey: supabaseAnonKey },
-      });
-      const settingsJson = settingsRes.ok
-        ? ((await settingsRes.json()) as {
-            external?: Record<string, boolean>;
-            disable_signup?: boolean;
-          })
-        : null;
-
-      const googleEnabled = Boolean(settingsJson?.external?.google);
-      const rawRedirectTo =
-        typeof req.query.redirectTo === 'string' ? req.query.redirectTo.trim() : '';
-      const originParam =
-        rawRedirectTo && isOriginAllowed(rawRedirectTo, req)
-          ? rawRedirectTo
-          : `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
-
-      const authRes = await fetch(
-        `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(originParam)}`,
-        { redirect: 'manual' }
+      const upstreamRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/token?grant_type=password`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email, password }),
+        },
+        12000
       );
 
-      const location = authRes.headers.get('location') || '';
-      if (!location && !authRes.ok) {
-        const rawErr = await authRes.text().catch(() => '');
-        logServerWarn('auth.oauth_status', 'OAuth authorize probe failed', {
-          status: authRes.status,
-          body: rawErr.slice(0, 300),
+      const rawText = await upstreamRes.text().catch(() => '');
+      if (!upstreamRes.ok) {
+        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
+        return res.status(mapped.status).json({
+          error: mapped.message,
+          code: mapped.code,
         });
       }
 
-      let hasClientId = false;
-      let callbackMatchesSupabase = false;
-      let googleErrorType: string | null = null;
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        return res.status(503).json({
+          error: 'Authentication service is temporarily unavailable. Please try again in a moment.',
+          code: 'auth_upstream_invalid_json',
+        });
+      }
 
-      if (location) {
-        try {
-          const parsedLoc = new URL(location);
-          const supabaseHost = new URL(supabaseUrl).host;
-          const isSafeOAuthHost =
-            parsedLoc.protocol === 'https:' &&
-            (parsedLoc.hostname === 'accounts.google.com' || parsedLoc.host === supabaseHost);
-
-          const clientIdParam = parsedLoc.searchParams.get('client_id') || '';
-          hasClientId = Boolean(clientIdParam.trim());
-          const cbUri = parsedLoc.searchParams.get('redirect_uri') || '';
-          callbackMatchesSupabase = cbUri === `${supabaseUrl}/auth/v1/callback`;
-
-          if (isSafeOAuthHost) {
-            const gRes = await fetch(parsedLoc.toString(), { redirect: 'manual' });
-            const gLoc = gRes.headers.get('location');
-            if (gLoc) {
-              try {
-                const gLocUrl = new URL(gLoc, 'https://accounts.google.com');
-                const explicitErr =
-                  gLocUrl.searchParams.get('error') || gLocUrl.searchParams.get('errorCode') || '';
-                const authErrorB64 = gLocUrl.searchParams.get('authError') || '';
-                let decodedAuthError = '';
-                if (authErrorB64) {
-                  try {
-                    decodedAuthError = Buffer.from(authErrorB64, 'base64').toString('utf8');
-                  } catch {
-                    decodedAuthError = '';
-                  }
-                }
-
-                let googleErrorDetail = '';
-                const isSafeGoogleErrorHost =
-                  gLocUrl.protocol === 'https:' && gLocUrl.hostname === 'accounts.google.com';
-                if (isSafeGoogleErrorHost && gLocUrl.pathname.includes('/signin/oauth/error')) {
-                  const errPageRes = await fetch(gLocUrl.toString(), {
-                    headers: { 'Accept-Language': 'en-US,en;q=0.9' },
-                  });
-                const html = await errPageRes.text().catch(() => '');
-                const cleaned = html
-                  .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-                  .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-                  .replace(/<[^>]+>/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim();
-                const match = cleaned.match(
-                  /(Access blocked[^.]{0,220}|Error\s+40\d[^.]{0,220})/i
-                );
-                googleErrorDetail = (match ? match[0] : '').trim();
-              }
-
-                const combinedHint = `${explicitErr} ${decodedAuthError} ${googleErrorDetail}`.toLowerCase();
-                if (combinedHint.includes('redirect_uri_mismatch')) {
-                  googleErrorType = 'redirect_uri_mismatch';
-                } else if (combinedHint.includes('org_internal')) {
-                  googleErrorType = 'org_internal';
-                } else if (combinedHint.includes('access_denied')) {
-                  googleErrorType = 'access_denied';
-                } else if (combinedHint.includes('deleted_client')) {
-                  googleErrorType = 'deleted_client';
-                } else if (combinedHint.includes('invalid_client')) {
-                  googleErrorType = 'invalid_client';
-                } else if (combinedHint.includes('disallowed_useragent')) {
-                  googleErrorType = 'disallowed_useragent';
-                } else if (gLocUrl.pathname.includes('/signin/oauth/error')) {
-                  googleErrorType = 'oauth_configuration_error';
-                }
-              } catch {
-                // ignore malformed redirect URL
-              }
-            }
-          }
-        } catch {
-          // ignore URL parse error
-        }
+      const accessToken = typeof payload.access_token === 'string' ? payload.access_token : '';
+      const refreshToken = typeof payload.refresh_token === 'string' ? payload.refresh_token : '';
+      if (!accessToken || !refreshToken) {
+        return res.status(503).json({
+          error: 'Authentication service returned an incomplete session. Please try again.',
+          code: 'auth_incomplete_session',
+        });
       }
 
       return res.json({
-        supabaseConfigured: true,
-        googleEnabled,
-        hasClientId,
-        callbackMatchesSupabase,
-        googleErrorType,
+        session: {
+          access_token: accessToken,
+          refresh_token: refreshToken,
+          expires_in: typeof payload.expires_in === 'number' ? payload.expires_in : 3600,
+          expires_at: typeof payload.expires_at === 'number' ? payload.expires_at : undefined,
+          token_type: typeof payload.token_type === 'string' ? payload.token_type : 'bearer',
+          user: payload.user ?? null,
+        },
+        user: payload.user ?? null,
       });
     } catch (err: unknown) {
-      const refId = logServerError('auth.oauth_status', err);
-      return res.status(500).json({
-        supabaseConfigured: true,
-        googleEnabled: false,
-        error: 'Unable to check sign-in availability right now.',
-        referenceId: refId,
+      logServerWarn('auth.signin_proxy', 'Upstream sign-in proxy request failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({
+        error: 'Authentication service is temporarily unavailable. Please try again in a moment.',
+        code: 'auth_upstream_unavailable',
+      });
+    }
+  });
+
+  app.post('/api/auth/signup', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'signup');
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many account creation attempts. Please wait a moment and try again.',
+        code: 'over_request_rate_limit',
+      });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg) {
+      return res.status(503).json({
+        error: 'Account creation is temporarily unavailable. Please try again shortly.',
+        code: 'auth_not_configured',
+      });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+        code: 'invalid_email',
+      });
+    }
+    if (!password || password.length < 8 || password.length > 512) {
+      return res.status(400).json({
+        error: 'Password must be at least 8 characters long.',
+        code: 'weak_password',
+      });
+    }
+
+    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
+    const metadata: Record<string, string> = {};
+    if (displayName) metadata.display_name = displayName.slice(0, 120);
+    if (phone) metadata.phone = phone.slice(0, 32);
+
+    try {
+      const upstreamRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/signup?redirect_to=${encodeURIComponent(safeRedirectTo)}`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email,
+            password,
+            data: metadata,
+          }),
+        },
+        12000
+      );
+
+      const rawText = await upstreamRes.text().catch(() => '');
+      if (!upstreamRes.ok) {
+        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
+        return res.status(mapped.status).json({
+          error: mapped.message,
+          code: mapped.code,
+        });
+      }
+
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        return res.status(503).json({
+          error: 'Account creation service is temporarily unavailable. Please try again.',
+          code: 'auth_upstream_invalid_json',
+        });
+      }
+
+      const accessToken = typeof payload.access_token === 'string' ? payload.access_token : '';
+      const refreshToken = typeof payload.refresh_token === 'string' ? payload.refresh_token : '';
+      const sessionObj =
+        accessToken && refreshToken
+          ? {
+              access_token: accessToken,
+              refresh_token: refreshToken,
+              expires_in: typeof payload.expires_in === 'number' ? payload.expires_in : 3600,
+              expires_at: typeof payload.expires_at === 'number' ? payload.expires_at : undefined,
+              token_type: typeof payload.token_type === 'string' ? payload.token_type : 'bearer',
+              user: payload.user ?? null,
+            }
+          : ((payload.session as Record<string, unknown> | null) ?? null);
+      const userObj =
+        (payload.user as Record<string, unknown> | null) ??
+        (typeof payload.id === 'string' ? payload : null);
+
+      return res.json({
+        user: userObj,
+        session: sessionObj,
+      });
+    } catch (err: unknown) {
+      logServerWarn('auth.signup_proxy', 'Upstream sign-up proxy request failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({
+        error: 'Account creation service is temporarily unavailable. Please try again in a moment.',
+        code: 'auth_upstream_unavailable',
+      });
+    }
+  });
+
+  app.post('/api/auth/magic-link', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'magic_link', 20);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many sign-in link requests. Please wait a moment and try again.',
+        code: 'over_request_rate_limit',
+      });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg) {
+      return res.status(503).json({
+        error: 'Magic link sign-in is temporarily unavailable. Please try again shortly.',
+        code: 'auth_not_configured',
+      });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+        code: 'invalid_email',
+      });
+    }
+
+    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
+
+    try {
+      const upstreamRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/otp?redirect_to=${encodeURIComponent(safeRedirectTo)}`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email,
+            create_user: true,
+          }),
+        },
+        12000
+      );
+
+      const rawText = await upstreamRes.text().catch(() => '');
+      if (!upstreamRes.ok) {
+        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
+        return res.status(mapped.status).json({
+          error: mapped.message,
+          code: mapped.code,
+        });
+      }
+
+      return res.json({ ok: true });
+    } catch (err: unknown) {
+      logServerWarn('auth.magic_link_proxy', 'Upstream magic-link proxy request failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({
+        error: 'Unable to send the sign-in magic link right now. Please try again in a moment.',
+        code: 'auth_upstream_unavailable',
+      });
+    }
+  });
+
+  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'reset_password', 20);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many reset requests. Please wait a moment and try again.',
+        code: 'over_request_rate_limit',
+      });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg) {
+      return res.status(503).json({
+        error: 'Password reset is temporarily unavailable. Please try again shortly.',
+        code: 'auth_not_configured',
+      });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+        code: 'invalid_email',
+      });
+    }
+
+    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
+
+    try {
+      const upstreamRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/recover?redirect_to=${encodeURIComponent(safeRedirectTo)}`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email }),
+        },
+        12000
+      );
+
+      const rawText = await upstreamRes.text().catch(() => '');
+      if (!upstreamRes.ok) {
+        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
+        return res.status(mapped.status).json({
+          error: mapped.message,
+          code: mapped.code,
+        });
+      }
+
+      return res.json({ ok: true });
+    } catch (err: unknown) {
+      logServerWarn('auth.reset_password_proxy', 'Upstream reset-password proxy request failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({
+        error: 'Unable to send the password reset email right now. Please try again in a moment.',
+        code: 'auth_upstream_unavailable',
       });
     }
   });

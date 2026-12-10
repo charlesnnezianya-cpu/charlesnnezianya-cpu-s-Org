@@ -146,12 +146,11 @@ export function PrivacyPolicyPage({
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900/50">
                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                  Account &amp; Google Sign-In Details
+                  Account Details
                 </h3>
                 <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                   <li>Your full name or chosen display name.</li>
                   <li>Your email address or phone number used to sign in and verify your account.</li>
-                  <li>Your Google profile photo (avatar image URL) when you choose to sign in with Google OAuth.</li>
                 </ul>
               </div>
 

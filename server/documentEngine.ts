@@ -486,13 +486,38 @@ export function setBoundedCacheEntry<K, V>(
   map.set(key, value);
 }
 
+function stripEnvWrappingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getSupabaseServerConfig(): { url: string; anonKey: string } | null {
-  const url = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
-    .trim()
-    .replace(/\/$/, '');
-  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-  if (!url || !anonKey) return null;
-  return { url, anonKey };
+  const rawUrl = stripEnvWrappingQuotes(
+    process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || ''
+  ).replace(/\/+$/, '');
+  const anonKey = stripEnvWrappingQuotes(
+    process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || ''
+  );
+  if (!rawUrl || !anonKey) return null;
+  if (rawUrl.includes('your-project-id') || anonKey.includes('your-supabase-anon-key')) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return { url: rawUrl, anonKey };
 }
 
 export function extractBearerToken(authHeader?: string | string[]): string | null {

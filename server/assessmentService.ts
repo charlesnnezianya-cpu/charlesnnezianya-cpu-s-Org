@@ -117,7 +117,7 @@ export function getSupabaseAssessmentConfig(): { url: string; anonKey: string } 
   const url = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
     .trim()
     .replace(/\/$/, '');
-  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
   if (!url || !anonKey) return null;
   if (url.includes('your-project-id') || anonKey.includes('your-supabase-anon-key')) return null;
   return { url, anonKey };

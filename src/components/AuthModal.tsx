@@ -14,8 +14,8 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { sanitizeUserErrorMessage } from '../lib/apiClient';
+import { AuthDisplayError, useAuth } from '../contexts/AuthContext';
+import { isBrowserOffline, sanitizeUserErrorMessage } from '../lib/apiClient';
 import { BrandLogo } from './BrandLogo';
 import { getAllCountries, validateAndFormatInternationalPhone, type CountryOption } from '../lib/phoneUtils';
 
@@ -31,19 +31,15 @@ interface AuthModalProps {
 export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const {
     isConfigured,
-    oauthError,
-    pendingOauthUrl,
     signInWithEmail,
     signUpWithEmail,
     signUpWithPhone,
     signInWithPhoneMagicLink,
-    signInWithGoogle,
     requestPasswordReset,
     updatePassword,
     clearPasswordRecovery,
-    clearOauthError,
-    clearPendingOauthUrl,
   } = useAuth();
+
 
   const countries = getAllCountries();
   const [selectedCountry, setSelectedCountry] = useState<CountryOption>(
@@ -67,8 +63,18 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const [sentLinkType, setSentLinkType] = useState<'verification' | 'magiclink'>('verification');
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
   const [recoveryComplete, setRecoveryComplete] = useState(false);
+  const submitLockRef = useRef(false);
+
+  const formatModalAuthError = (err: unknown): string => {
+    if (err instanceof AuthDisplayError) {
+      return err.message;
+    }
+    return sanitizeUserErrorMessage(err, 'sign in');
+  };
 
   useEffect(() => {
+    submitLockRef.current = false;
+    setSubmitting(false);
     setMode(initialMode);
     setChannel('email');
     setErrorMsg(null);
@@ -89,14 +95,12 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         if (mode === 'recovery') {
           clearPasswordRecovery();
         }
-        clearOauthError();
-        clearPendingOauthUrl();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, mode, clearPasswordRecovery, clearOauthError, clearPendingOauthUrl, onClose]);
+  }, [isOpen, mode, clearPasswordRecovery, onClose]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -111,10 +115,9 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   if (!isOpen) return null;
 
   const switchMode = (next: AuthModalMode) => {
+    submitLockRef.current = false;
     setMode(next);
     setErrorMsg(null);
-    clearOauthError();
-    clearPendingOauthUrl();
     setVerificationSentTo(null);
     setResetSentTo(null);
   };
@@ -122,17 +125,21 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const switchChannel = (next: CredentialChannel) => {
     setChannel(next);
     setErrorMsg(null);
-    clearOauthError();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     setErrorMsg(null);
 
     if (!isConfigured) {
       setErrorMsg(
         'Account sign-in is temporarily unavailable. Please try again shortly.'
       );
+      return;
+    }
+    if (isBrowserOffline()) {
+      setErrorMsg('Network connection error. Please check your internet connection and try again.');
       return;
     }
 
@@ -159,6 +166,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         return;
       }
 
+      submitLockRef.current = true;
       setSubmitting(true);
       try {
         const result = await signUpWithPhone({
@@ -174,8 +182,9 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
           onClose();
         }
       } catch (err: unknown) {
-        setErrorMsg(sanitizeUserErrorMessage(err, 'sign in'));
+        setErrorMsg(formatModalAuthError(err));
       } finally {
+        submitLockRef.current = false;
         setSubmitting(false);
       }
       return;
@@ -192,14 +201,16 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         return;
       }
 
+      submitLockRef.current = true;
       setSubmitting(true);
       try {
         await signInWithPhoneMagicLink({ email: email.trim() });
         setSentLinkType('magiclink');
         setVerificationSentTo(email.trim());
       } catch (err: unknown) {
-        setErrorMsg(sanitizeUserErrorMessage(err, 'sign in'));
+        setErrorMsg(formatModalAuthError(err));
       } finally {
+        submitLockRef.current = false;
         setSubmitting(false);
       }
       return;
@@ -235,6 +246,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
       }
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       if (mode === 'signin') {
@@ -260,25 +272,9 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         setRecoveryComplete(true);
       }
     } catch (err: unknown) {
-      setErrorMsg(sanitizeUserErrorMessage(err, 'sign in'));
+      setErrorMsg(formatModalAuthError(err));
     } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setErrorMsg(null);
-    clearOauthError();
-    if (!isConfigured) {
-      setErrorMsg('Google Sign-In is temporarily unavailable. Please try again shortly.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await signInWithGoogle();
-    } catch (err: unknown) {
-      setErrorMsg(sanitizeUserErrorMessage(err, 'sign in'));
-    } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -287,8 +283,6 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
     if (mode === 'recovery') {
       clearPasswordRecovery();
     }
-    clearOauthError();
-    clearPendingOauthUrl();
     onClose();
   };
 
@@ -350,31 +344,13 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
           </div>
         )}
 
-        {(errorMsg || oauthError) && (
+        {errorMsg && (
           <div
             role="alert"
             className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
-            <span>{errorMsg || oauthError}</span>
-          </div>
-        )}
-
-        {pendingOauthUrl && (
-          <div className="mb-5 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-slate-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-slate-200">
-            <p className="leading-relaxed">
-              Google Sign-In cannot open inside an embedded preview frame. Open Google Sign-In in a full browser tab to continue:
-            </p>
-            <a
-              href={pendingOauthUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => clearPendingOauthUrl()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F1E3D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#192F5D] dark:bg-blue-600 dark:hover:bg-blue-500"
-            >
-              <span>Continue to Google Sign-In</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </a>
+            <span>{errorMsg}</span>
           </div>
         )}
 
@@ -454,44 +430,6 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
           <>
             {(mode === 'signin' || mode === 'signup') && (
               <>
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  disabled={submitting}
-                  className="flex min-h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 select-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-                >
-                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
-                </button>
-                <p className="mt-2 text-center text-[11px] text-slate-500 select-none dark:text-slate-400">
-                  Secured by Brainstine authentication
-                </p>
-
-                <div className="my-5 flex items-center gap-3 select-none">
-                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                  <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
-                    or continue with
-                  </span>
-                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                </div>
-
                 <div
                   role="tablist"
                   aria-label="Sign-in method"

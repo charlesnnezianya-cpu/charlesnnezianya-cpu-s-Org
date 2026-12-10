@@ -84,6 +84,39 @@ function appendReferenceId(message: string, referenceId?: string): string {
   return `${message} (Ref: ${referenceId.trim()})`;
 }
 
+export function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+export function isDirectTransportError(rawInput: unknown): boolean {
+  if (rawInput && typeof rawInput === 'object') {
+    const errObj = rawInput as { name?: unknown; status?: unknown; code?: unknown; message?: unknown };
+    if (errObj.name === 'AuthRetryableFetchError') {
+      return true;
+    }
+    if (typeof errObj.status === 'number' && (errObj.status === 0 || errObj.status >= 500)) {
+      return true;
+    }
+  }
+  const raw =
+    rawInput instanceof Error
+      ? rawInput.message.trim()
+      : typeof rawInput === 'string'
+        ? rawInput.trim()
+        : String(rawInput ?? '').trim();
+  const lower = raw.toLowerCase();
+  return (
+    lower === 'failed to fetch' ||
+    lower === 'load failed' ||
+    lower.includes('networkerror when attempting to fetch') ||
+    lower.includes('network request failed') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('econn') ||
+    lower.includes('enotfound') ||
+    lower.includes('err_network')
+  );
+}
+
 export function sanitizeUserErrorMessage(
   rawInput: unknown,
   contextAction?: string,
@@ -98,18 +131,32 @@ export function sanitizeUserErrorMessage(
   const lower = raw.toLowerCase();
 
   if (
-    lower === 'failed to fetch' ||
-    lower === 'load failed' ||
-    lower.includes('networkerror when attempting to fetch') ||
-    lower.includes('network request failed') ||
-    lower.includes('network connection error') ||
-    lower.includes('internet connection') ||
+    lower.includes('you appear to be offline') ||
     lower.includes('offline') ||
-    lower.includes('econn') ||
-    lower.includes('enotfound')
+    lower.includes('internet connection') ||
+    lower.includes('network connection error')
   ) {
+    if (isBrowserOffline() || lower.includes('offline') || lower.includes('internet connection')) {
+      return appendReferenceId(
+        'Network connection error. Please check your internet connection and try again.',
+        referenceId
+      );
+    }
     return appendReferenceId(
-      'Network connection error. Please check your internet connection and try again.',
+      'Unable to reach our servers right now. Please try again in a moment.',
+      referenceId
+    );
+  }
+
+  if (isDirectTransportError(rawInput)) {
+    if (isBrowserOffline()) {
+      return appendReferenceId(
+        'Network connection error. Please check your internet connection and try again.',
+        referenceId
+      );
+    }
+    return appendReferenceId(
+      'Unable to reach our servers right now. Please try again in a moment.',
       referenceId
     );
   }
@@ -258,9 +305,9 @@ export function extractErrorFromHttpBody(
     );
   }
 
-  if (status === 502) {
+  if (status === 502 || status === 503) {
     return appendReferenceId(
-      'Network connection error. Please check your internet connection and try again.',
+      'Brainstine is temporarily unavailable right now. Please try again in a moment.',
       refId
     );
   }
@@ -268,13 +315,6 @@ export function extractErrorFromHttpBody(
   if (status === 504) {
     return appendReferenceId(
       'This request took too long to complete. Your input has been preserved—please try again.',
-      refId
-    );
-  }
-
-  if (status === 503) {
-    return appendReferenceId(
-      'Brainstine is temporarily unavailable. Please try again shortly.',
       refId
     );
   }

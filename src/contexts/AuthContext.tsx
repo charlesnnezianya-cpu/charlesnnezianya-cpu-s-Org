@@ -7,7 +7,11 @@ import {
   supabase,
   upsertUserProfile,
 } from '../lib/supabase';
-import { sanitizeUserErrorMessage } from '../lib/apiClient';
+import {
+  isBrowserOffline,
+  isDirectTransportError,
+  sanitizeUserErrorMessage,
+} from '../lib/apiClient';
 import type { UserProfile } from '../types/brainstine';
 
 type WelcomeAuthEvent =
@@ -25,11 +29,7 @@ interface AuthContextValue {
   loading: boolean;
   isConfigured: boolean;
   isPasswordRecovery: boolean;
-  oauthError: string | null;
-  pendingOauthUrl: string | null;
   clearPasswordRecovery: () => void;
-  clearOauthError: () => void;
-  clearPendingOauthUrl: () => void;
   signUpWithEmail: (params: {
     email: string;
     password: string;
@@ -43,7 +43,6 @@ interface AuthContextValue {
     displayName: string;
   }) => Promise<{ needsEmailVerification: boolean }>;
   signInWithPhoneMagicLink: (params: { email: string }) => Promise<void>;
-  signInWithGoogle: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
@@ -51,16 +50,82 @@ interface AuthContextValue {
   refreshProfile: () => Promise<void>;
 }
 
-function formatFriendlyAuthError(rawMessage: string, fallback: string): string {
-  const lower = rawMessage.toLowerCase();
-  if (lower.includes('invalid login credentials') || lower.includes('invalid_credentials')) {
+export class AuthDisplayError extends Error {
+  readonly isAuthDisplayError = true;
+  readonly code?: string;
+  readonly status?: number;
+
+  constructor(message: string, opts?: { code?: string; status?: number }) {
+    super(message);
+    this.name = 'AuthDisplayError';
+    this.code = opts?.code;
+    this.status = opts?.status;
+  }
+}
+
+interface AuthErrorLike {
+  message?: string;
+  code?: string;
+  status?: number;
+  name?: string;
+}
+
+function toAuthErrorLike(input: unknown): AuthErrorLike {
+  if (input && typeof input === 'object') {
+    const o = input as Record<string, unknown>;
+    return {
+      message: typeof o.message === 'string' ? o.message : input instanceof Error ? input.message : '',
+      code: typeof o.code === 'string' ? o.code : undefined,
+      status: typeof o.status === 'number' ? o.status : undefined,
+      name: typeof o.name === 'string' ? o.name : undefined,
+    };
+  }
+  return {
+    message: typeof input === 'string' ? input : String(input ?? ''),
+  };
+}
+
+function shouldUseAuthProxyFallback(errInput: unknown): boolean {
+  if (isBrowserOffline()) return false;
+  const err = toAuthErrorLike(errInput);
+  if (err.name === 'AuthRetryableFetchError') return true;
+  if (typeof err.status === 'number' && (err.status === 0 || err.status >= 500)) return true;
+  return isDirectTransportError(errInput);
+}
+
+function formatFriendlyAuthError(rawInput: unknown, fallback: string): string {
+  if (rawInput instanceof AuthDisplayError) {
+    return rawInput.message;
+  }
+
+  const err = toAuthErrorLike(rawInput);
+  const rawMessage = (err.message || '').trim();
+  const code = (err.code || '').trim().toLowerCase();
+  const status = err.status;
+  const lower = `${code} ${rawMessage}`.toLowerCase();
+
+  if (isBrowserOffline()) {
+    return 'Network connection error. Please check your internet connection and try again.';
+  }
+  if (code === 'invalid_credentials' || lower.includes('invalid login credentials') || lower.includes('invalid_credentials')) {
     return 'Incorrect email or password. Please check your details and try again.';
   }
-  if (lower.includes('email not confirmed')) {
+  if (code === 'email_not_confirmed' || lower.includes('email not confirmed')) {
     return 'Please verify your email address from your inbox before signing in.';
   }
-  if (lower.includes('already registered') || lower.includes('already exists')) {
+  if (
+    code === 'user_already_exists' ||
+    code === 'email_exists' ||
+    lower.includes('already registered') ||
+    lower.includes('already exists')
+  ) {
     return 'An account with these details already exists. Please sign in instead.';
+  }
+  if (code === 'user_banned') {
+    return 'This account has been temporarily restricted. Please contact support for assistance.';
+  }
+  if (code === 'weak_password' || (lower.includes('password') && lower.includes('at least'))) {
+    return rawMessage || 'Password must be at least 8 characters long.';
   }
   if (lower.includes('phone') && lower.includes('provider') && lower.includes('not enabled')) {
     return 'Phone sign-in is temporarily unavailable. Please sign in with email or Google.';
@@ -68,95 +133,55 @@ function formatFriendlyAuthError(rawMessage: string, fallback: string): string {
   if (lower.includes('invalid phone number') || lower.includes('unable to validate phone')) {
     return 'Please enter a valid phone number including country code (e.g. +14155552671).';
   }
-  if (lower.includes('token has expired') || lower.includes('otp_expired') || lower.includes('invalid token')) {
-    return 'That verification code is invalid or has expired. Please request a new code.';
+  if (
+    code === 'otp_expired' ||
+    lower.includes('token has expired') ||
+    lower.includes('otp_expired') ||
+    lower.includes('invalid token')
+  ) {
+    return 'That verification code or link is invalid or has expired. Please request a new one.';
   }
-  if (lower.includes('password') && lower.includes('at least')) {
-    return rawMessage;
-  }
-  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+  if (
+    status === 429 ||
+    code === 'over_request_rate_limit' ||
+    code === 'over_email_send_rate_limit' ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests')
+  ) {
     return 'Too many attempts. Please wait a moment and try again.';
   }
+  if (err.name === 'AbortError' || lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Sign-in took too long to respond. Please try again.';
+  }
+  if (isDirectTransportError(rawInput) || (typeof status === 'number' && (status === 0 || status >= 500))) {
+    return 'Unable to reach our sign-in server right now. Please try again in a moment.';
+  }
+  if (status === 401 || status === 403) {
+    return 'Authentication could not be verified right now. Please try again shortly.';
+  }
   const safe = sanitizeUserErrorMessage(rawMessage, 'sign in');
-  return safe === 'Something went wrong. Please try again.' ? fallback : safe;
+  return safe === "We couldn't sign you in right now. Please try again." ? fallback : safe;
 }
 
-function formatReadableOAuthError(
-  errorCode: string,
-  errorSubCode: string,
-  errorDescription: string
-): string {
-  const combined = `${errorCode} ${errorSubCode} ${errorDescription}`.toLowerCase();
-
-  if (
-    combined.includes('otp_expired') ||
-    combined.includes('email link') ||
-    combined.includes('expired') ||
-    combined.includes('token') ||
-    combined.includes('invalid_grant') ||
-    combined.includes('otp_disabled')
-  ) {
-    return 'That sign-in or verification link has expired or is invalid. Please request a new link.';
-  }
-  if (
-    combined.includes('redirect_uri_mismatch') ||
-    combined.includes('deleted_client') ||
-    combined.includes('invalid_client') ||
-    combined.includes('org_internal')
-  ) {
-    return 'Google Sign-In is temporarily unavailable. Please sign in with your email and password or try again shortly.';
-  }
-  if (combined.includes('access_denied') || combined.includes('403')) {
-    return 'Google Sign-In was cancelled or could not be completed. Please try again or use your email and password.';
-  }
-  if (
-    combined.includes('unable to exchange external code') ||
-    combined.includes('server_error') ||
-    combined.includes('bad_oauth_state') ||
-    combined.includes('invalid_request')
-  ) {
-    return 'Your Google Sign-In session could not be verified. Please try again or use your email and password.';
-  }
-  const cleanDesc = errorDescription.replace(/\+/g, ' ').trim();
-  if (cleanDesc) {
-    return sanitizeUserErrorMessage(cleanDesc, 'sign in');
-  }
-  return 'Google Sign-In could not be completed. Please try again or use your email and password.';
-}
-
-function consumeUrlOAuthError(): string | null {
+function clearCorruptLocalAuthTokens(): void {
   try {
-    const searchParams = new URLSearchParams(window.location.search);
-    const hashRaw = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const hashParams = new URLSearchParams(hashRaw);
-
-    const err = searchParams.get('error') || hashParams.get('error') || '';
-    const errCode = searchParams.get('error_code') || hashParams.get('error_code') || '';
-    const errDesc =
-      searchParams.get('error_description') || hashParams.get('error_description') || '';
-
-    if (!err && !errCode && !errDesc) {
-      return null;
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+        keysToRemove.push(k);
+      }
     }
-
-    const message = formatReadableOAuthError(err, errCode, errDesc);
-
-    for (const key of ['error', 'error_code', 'error_description']) {
-      searchParams.delete(key);
-      hashParams.delete(key);
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
     }
-    const nextSearch = searchParams.toString();
-    const nextHash = hashParams.toString();
-    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${nextHash ? `#${nextHash}` : ''}`;
-    window.history.replaceState(null, '', cleanUrl);
-
-    return message;
   } catch {
-    return null;
+    // ignore storage access errors
   }
 }
+
+
 
 function normalizePhoneE164(raw: string): string {
   const trimmed = raw.trim();
@@ -195,9 +220,72 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
-  const [oauthError, setOauthError] = useState<string | null>(() => consumeUrlOAuthError());
-  const [pendingOauthUrl, setPendingOauthUrl] = useState<string | null>(null);
   const welcomeAttemptedKeysRef = useRef<Set<string>>(new Set());
+  const profileSyncInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  const callAuthProxyFallback = async <T,>(
+    endpoint: string,
+    payload: Record<string, unknown>,
+    fallbackMessage: string
+  ): Promise<T> => {
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
+      );
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch (fetchErr: unknown) {
+      if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
+        throw new AuthDisplayError('Sign-in took too long to respond. Please try again.');
+      }
+      throw new AuthDisplayError(
+        isBrowserOffline()
+          ? 'Network connection error. Please check your internet connection and try again.'
+          : 'Unable to reach our sign-in server right now. Please try again in a moment.'
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const bodyText = await res.text().catch(() => '');
+    let parsed: Record<string, unknown> = {};
+    if (bodyText.trim()) {
+      try {
+        parsed = JSON.parse(bodyText) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+    }
+
+    if (!res.ok) {
+      const msg = formatFriendlyAuthError(
+        {
+          message: typeof parsed.error === 'string' ? parsed.error : bodyText,
+          code: typeof parsed.code === 'string' ? parsed.code : undefined,
+          status: res.status,
+        },
+        fallbackMessage
+      );
+      throw new AuthDisplayError(msg, {
+        code: typeof parsed.code === 'string' ? parsed.code : undefined,
+        status: res.status,
+      });
+    }
+
+    return parsed as T;
+  };
 
   const triggerWelcomeEmailNonBlocking = (
     activeSession: Session | null | undefined,
@@ -237,41 +325,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       triggerWelcomeEmailNonBlocking(activeSession, authEvent);
     }
 
-    try {
-      const existing = await fetchUserProfile(authUser.id);
-      if (existing) {
-        setProfile(existing);
-        return;
-      }
-      const fallbackName =
-        (authUser.user_metadata?.display_name as string | undefined) ||
-        (authUser.user_metadata?.full_name as string | undefined) ||
-        (authUser.user_metadata?.name as string | undefined) ||
-        authUser.email?.split('@')[0] ||
-        'Learner';
-
-      const created = await upsertUserProfile({
-        id: authUser.id,
-        email: authUser.email || '',
-        phone: authUser.phone || (authUser.user_metadata?.phone as string | undefined) || null,
-        display_name: fallbackName,
-      });
-      setProfile(created);
-    } catch (err) {
-      console.warn('Profile sync warning:', err);
-      const fallbackName =
-        (authUser.user_metadata?.display_name as string | undefined) ||
-        (authUser.user_metadata?.full_name as string | undefined) ||
-        (authUser.user_metadata?.name as string | undefined) ||
-        authUser.email?.split('@')[0] ||
-        'Learner';
-      setProfile({
-        id: authUser.id,
-        email: authUser.email || '',
-        phone: authUser.phone || null,
-        display_name: fallbackName,
-      });
+    const existingPromise = profileSyncInFlightRef.current.get(authUser.id);
+    if (existingPromise) {
+      return existingPromise;
     }
+
+    const runSync = (async () => {
+      try {
+        const existing = await fetchUserProfile(authUser.id);
+        if (existing) {
+          setProfile(existing);
+          return;
+        }
+        const fallbackName =
+          (authUser.user_metadata?.display_name as string | undefined) ||
+          (authUser.user_metadata?.full_name as string | undefined) ||
+          (authUser.user_metadata?.name as string | undefined) ||
+          authUser.email?.split('@')[0] ||
+          'Learner';
+
+        const created = await upsertUserProfile({
+          id: authUser.id,
+          email: authUser.email || '',
+          phone: authUser.phone || (authUser.user_metadata?.phone as string | undefined) || null,
+          display_name: fallbackName,
+        });
+        setProfile(created);
+      } catch (err) {
+        console.warn('Profile sync warning:', err);
+        const fallbackName =
+          (authUser.user_metadata?.display_name as string | undefined) ||
+          (authUser.user_metadata?.full_name as string | undefined) ||
+          (authUser.user_metadata?.name as string | undefined) ||
+          authUser.email?.split('@')[0] ||
+          'Learner';
+        setProfile({
+          id: authUser.id,
+          email: authUser.email || '',
+          phone: authUser.phone || null,
+          display_name: fallbackName,
+        });
+      } finally {
+        profileSyncInFlightRef.current.delete(authUser.id);
+      }
+    })();
+
+    profileSyncInFlightRef.current.set(authUser.id, runSync);
+    return runSync;
   };
 
   useEffect(() => {
@@ -289,16 +389,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     supabase.auth
       .getSession()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (!mounted) return;
+        if (error) {
+          const errMsg = (error.message || '').toLowerCase();
+          if (
+            errMsg.includes('refresh_token') ||
+            errMsg.includes('invalid refresh token') ||
+            errMsg.includes('session_not_found')
+          ) {
+            clearCorruptLocalAuthTokens();
+          }
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          clearTimeout(safetyTimer);
+          setLoading(false);
+          return;
+        }
         setSession(data.session ?? null);
         setUser(data.session?.user ?? null);
         if (data.session?.user) {
-          setPendingOauthUrl(null);
-          setOauthError(null);
-          const provider = data.session.user.app_metadata?.provider;
-          const initialEvent: WelcomeAuthEvent =
-            provider === 'google' ? 'oauth_callback' : 'session_check';
+          const initialEvent: WelcomeAuthEvent = 'session_check';
           loadOrCreateProfile(data.session.user, data.session, initialEvent).finally(() => {
             if (mounted) {
               clearTimeout(safetyTimer);
@@ -327,17 +439,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(nextSession ?? null);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
-        setPendingOauthUrl(null);
-        setOauthError(null);
-        const provider = nextSession.user.app_metadata?.provider;
         const welcomeEvent: WelcomeAuthEvent =
           event === 'USER_UPDATED' && nextSession.user.phone && nextSession.user.email
             ? 'email_linked_after_phone_signup'
-            : provider === 'google'
-              ? 'oauth_callback'
-              : event === 'SIGNED_IN'
-                ? 'email_verified'
-                : 'session_check';
+            : event === 'SIGNED_IN'
+              ? 'email_verified'
+              : 'session_check';
         loadOrCreateProfile(nextSession.user, nextSession, welcomeEvent);
       } else {
         setProfile(null);
@@ -361,31 +468,98 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     displayName: string;
   }) => {
     const client = requireSupabase();
-    const redirectTo = window.location.origin;
-    const { data, error } = await client.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        emailRedirectTo: redirectTo,
-        data: {
-          display_name: displayName.trim(),
-        },
-      },
-    });
-
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(error.message, 'We could not create your account right now. Please try again.')
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
       );
     }
 
-    // Account with empty identities indicates existing registration
-    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-      throw new Error('An account with this email already exists. Please sign in instead.');
+    const redirectTo = window.location.origin;
+    const trimmedEmail = email.trim();
+    const trimmedName = displayName.trim();
+    const fallbackMsg = 'We could not create your account right now. Please try again.';
+
+    let directData: { user: User | null; session: Session | null } | null = null;
+    let directError: unknown = null;
+    try {
+      const result = await client.auth.signUp({
+        email: trimmedEmail,
+        password,
+        options: {
+          emailRedirectTo: redirectTo,
+          data: {
+            display_name: trimmedName,
+          },
+        },
+      });
+      directData = result.data;
+      directError = result.error;
+    } catch (caught: unknown) {
+      directError = caught;
     }
 
-    if (data.session?.user) {
-      await loadOrCreateProfile(data.session.user, data.session, 'signup');
+    if (directError && !shouldUseAuthProxyFallback(directError)) {
+      throw new AuthDisplayError(formatFriendlyAuthError(directError, fallbackMsg));
+    }
+
+    if (directError && shouldUseAuthProxyFallback(directError)) {
+      const proxied = await callAuthProxyFallback<{
+        user?: User | null;
+        session?: { access_token?: string; refresh_token?: string } | null;
+      }>(
+        '/api/auth/signup',
+        {
+          email: trimmedEmail,
+          password,
+          displayName: trimmedName,
+          redirectTo,
+        },
+        fallbackMsg
+      );
+
+      if (
+        proxied.user &&
+        Array.isArray(proxied.user.identities) &&
+        proxied.user.identities.length === 0
+      ) {
+        throw new AuthDisplayError(
+          'An account with this email already exists. Please sign in instead.'
+        );
+      }
+
+      if (proxied.session?.access_token && proxied.session?.refresh_token) {
+        const { data: setSessData, error: setSessErr } = await client.auth.setSession({
+          access_token: proxied.session.access_token,
+          refresh_token: proxied.session.refresh_token,
+        });
+        if (setSessErr) {
+          throw new AuthDisplayError(formatFriendlyAuthError(setSessErr, fallbackMsg));
+        }
+        const activeUser = setSessData.session?.user ?? setSessData.user ?? proxied.user ?? null;
+        if (activeUser && setSessData.session) {
+          setSession(setSessData.session);
+          setUser(activeUser);
+          await loadOrCreateProfile(activeUser, setSessData.session, 'signup');
+          return { needsEmailVerification: false };
+        }
+      }
+
+      return { needsEmailVerification: true };
+    }
+
+    // Account with empty identities indicates existing registration
+    if (
+      directData?.user &&
+      Array.isArray(directData.user.identities) &&
+      directData.user.identities.length === 0
+    ) {
+      throw new AuthDisplayError(
+        'An account with this email already exists. Please sign in instead.'
+      );
+    }
+
+    if (directData?.session?.user) {
+      await loadOrCreateProfile(directData.session.user, directData.session, 'signup');
       return { needsEmailVerification: false };
     }
 
@@ -400,17 +574,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string;
   }) => {
     const client = requireSupabase();
-    const { data, error } = await client.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(error.message, 'We could not sign you in right now. Please try again.')
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
       );
     }
-    if (data.user) {
-      await loadOrCreateProfile(data.user, data.session, 'session_check');
+
+    const trimmedEmail = email.trim();
+    const fallbackMsg = 'We could not sign you in right now. Please try again.';
+
+    let directData: { user: User | null; session: Session | null } | null = null;
+    let directError: unknown = null;
+    try {
+      const result = await client.auth.signInWithPassword({
+        email: trimmedEmail,
+        password,
+      });
+      directData = result.data;
+      directError = result.error;
+    } catch (caught: unknown) {
+      directError = caught;
+    }
+
+    if (directError && !shouldUseAuthProxyFallback(directError)) {
+      throw new AuthDisplayError(formatFriendlyAuthError(directError, fallbackMsg));
+    }
+
+    if (directError && shouldUseAuthProxyFallback(directError)) {
+      const proxied = await callAuthProxyFallback<{
+        session?: { access_token?: string; refresh_token?: string } | null;
+        user?: User | null;
+      }>(
+        '/api/auth/signin',
+        { email: trimmedEmail, password },
+        fallbackMsg
+      );
+
+      if (!proxied.session?.access_token || !proxied.session?.refresh_token) {
+        throw new AuthDisplayError(fallbackMsg);
+      }
+
+      const { data: setSessData, error: setSessErr } = await client.auth.setSession({
+        access_token: proxied.session.access_token,
+        refresh_token: proxied.session.refresh_token,
+      });
+      if (setSessErr) {
+        throw new AuthDisplayError(formatFriendlyAuthError(setSessErr, fallbackMsg));
+      }
+      const activeUser = setSessData.session?.user ?? setSessData.user ?? proxied.user ?? null;
+      if (setSessData.session) {
+        setSession(setSessData.session);
+      }
+      if (activeUser) {
+        setUser(activeUser);
+        await loadOrCreateProfile(activeUser, setSessData.session, 'session_check');
+      }
+      return;
+    }
+
+    if (directData?.user) {
+      await loadOrCreateProfile(directData.user, directData.session, 'session_check');
     }
   };
 
@@ -426,34 +649,100 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     displayName: string;
   }) => {
     const client = requireSupabase();
-    const redirectTo = window.location.origin;
-    const { data, error } = await client.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        emailRedirectTo: redirectTo,
-        data: {
-          display_name: displayName.trim(),
-          phone: phone.trim(),
-        },
-      },
-    });
-
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(
-          error.message,
-          'We could not create your account right now. Please try again.'
-        )
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
       );
     }
 
-    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-      throw new Error('An account with this email already exists. Please sign in instead.');
+    const redirectTo = window.location.origin;
+    const trimmedEmail = email.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedName = displayName.trim();
+    const fallbackMsg = 'We could not create your account right now. Please try again.';
+
+    let directData: { user: User | null; session: Session | null } | null = null;
+    let directError: unknown = null;
+    try {
+      const result = await client.auth.signUp({
+        email: trimmedEmail,
+        password,
+        options: {
+          emailRedirectTo: redirectTo,
+          data: {
+            display_name: trimmedName,
+            phone: trimmedPhone,
+          },
+        },
+      });
+      directData = result.data;
+      directError = result.error;
+    } catch (caught: unknown) {
+      directError = caught;
     }
 
-    if (data.session?.user) {
-      await loadOrCreateProfile(data.session.user, data.session, 'signup');
+    if (directError && !shouldUseAuthProxyFallback(directError)) {
+      throw new AuthDisplayError(formatFriendlyAuthError(directError, fallbackMsg));
+    }
+
+    if (directError && shouldUseAuthProxyFallback(directError)) {
+      const proxied = await callAuthProxyFallback<{
+        user?: User | null;
+        session?: { access_token?: string; refresh_token?: string } | null;
+      }>(
+        '/api/auth/signup',
+        {
+          email: trimmedEmail,
+          phone: trimmedPhone,
+          password,
+          displayName: trimmedName,
+          redirectTo,
+        },
+        fallbackMsg
+      );
+
+      if (
+        proxied.user &&
+        Array.isArray(proxied.user.identities) &&
+        proxied.user.identities.length === 0
+      ) {
+        throw new AuthDisplayError(
+          'An account with this email already exists. Please sign in instead.'
+        );
+      }
+
+      if (proxied.session?.access_token && proxied.session?.refresh_token) {
+        const { data: setSessData, error: setSessErr } = await client.auth.setSession({
+          access_token: proxied.session.access_token,
+          refresh_token: proxied.session.refresh_token,
+        });
+        if (setSessErr) {
+          throw new AuthDisplayError(formatFriendlyAuthError(setSessErr, fallbackMsg));
+        }
+        const activeUser = setSessData.session?.user ?? setSessData.user ?? proxied.user ?? null;
+        if (activeUser && setSessData.session) {
+          setSession(setSessData.session);
+          setUser(activeUser);
+          await loadOrCreateProfile(activeUser, setSessData.session, 'signup');
+          return { needsEmailVerification: false };
+        }
+      }
+
+      return { needsEmailVerification: true };
+    }
+
+    if (
+      directData?.user &&
+      Array.isArray(directData.user.identities) &&
+      directData.user.identities.length === 0
+    ) {
+      throw new AuthDisplayError(
+        'An account with this email already exists. Please sign in instead.'
+      );
+    }
+
+    if (directData?.session?.user) {
+      await loadOrCreateProfile(directData.session.user, directData.session, 'signup');
       return { needsEmailVerification: false };
     }
 
@@ -462,114 +751,75 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithPhoneMagicLink = async ({ email }: { email: string }) => {
     const client = requireSupabase();
-    const redirectTo = window.location.origin;
-    const { error } = await client.auth.signInWithOtp({
-      email: email.trim(),
-      options: {
-        emailRedirectTo: redirectTo,
-      },
-    });
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(
-          error.message,
-          'We could not send the sign-in magic link. Please check your email address and try again.'
-        )
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
       );
     }
-  };
 
-  const signInWithGoogle = async () => {
-    const client = requireSupabase();
-    setOauthError(null);
-    setPendingOauthUrl(null);
+    const redirectTo = window.location.origin;
+    const trimmedEmail = email.trim();
+    const fallbackMsg =
+      'We could not send the sign-in magic link. Please check your email address and try again.';
 
+    let directError: unknown = null;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2000);
-      const statusRes = await fetch(
-        `/api/auth/oauth-status?redirectTo=${encodeURIComponent(window.location.origin)}`,
-        { signal: controller.signal }
-      ).finally(() => clearTimeout(timer));
-
-      if (statusRes.ok) {
-        const status = (await statusRes.json()) as {
-          supabaseConfigured?: boolean;
-          googleEnabled?: boolean;
-          hasClientId?: boolean;
-          googleErrorType?: string | null;
-        };
-
-        if (status.supabaseConfigured && (!status.googleEnabled || !status.hasClientId)) {
-          throw new Error(
-            'Google Sign-In is temporarily unavailable. Please sign in with your email and password.'
-          );
-        }
-        if (status.googleErrorType) {
-          throw new Error(formatReadableOAuthError(status.googleErrorType, '', ''));
-        }
-      }
-    } catch (preflightErr: unknown) {
-      if (
-        preflightErr instanceof Error &&
-        preflightErr.name !== 'AbortError' &&
-        preflightErr.message.includes('Google Sign-In')
-      ) {
-        throw preflightErr;
-      }
+      const result = await client.auth.signInWithOtp({
+        email: trimmedEmail,
+        options: {
+          emailRedirectTo: redirectTo,
+        },
+      });
+      directError = result.error;
+    } catch (caught: unknown) {
+      directError = caught;
     }
 
-    const inIframe = (() => {
-      try {
-        return window.self !== window.top;
-      } catch {
-        return true;
-      }
-    })();
+    if (directError && !shouldUseAuthProxyFallback(directError)) {
+      throw new AuthDisplayError(formatFriendlyAuthError(directError, fallbackMsg));
+    }
 
-    const redirectTo = window.location.origin;
-
-    const { data, error } = await client.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo,
-        skipBrowserRedirect: inIframe,
-      },
-    });
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(
-          error.message,
-          'Google Sign-In could not be started right now. Please try again or use your email and password.'
-        )
+    if (directError && shouldUseAuthProxyFallback(directError)) {
+      await callAuthProxyFallback(
+        '/api/auth/magic-link',
+        { email: trimmedEmail, redirectTo },
+        fallbackMsg
       );
-    }
-
-    if (data?.url && data.url.includes('google.com/url')) {
-      throw new Error(
-        'Google Sign-In is temporarily unavailable. Please sign in with your email and password.'
-      );
-    }
-
-    if (inIframe) {
-      if (data?.url) {
-        setPendingOauthUrl(data.url);
-      } else {
-        throw new Error(
-          'Google Sign-In could not open inside this embedded window. Please open Brainstine in a full browser tab or sign in with your email and password.'
-        );
-      }
     }
   };
+
+
 
   const requestPasswordReset = async (email: string) => {
     const client = requireSupabase();
-    const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: window.location.origin,
-    });
-    if (error) {
-      throw new Error(
-        formatFriendlyAuthError(error.message, 'We could not send the password reset email. Please try again.')
+    if (isBrowserOffline()) {
+      throw new AuthDisplayError(
+        'Network connection error. Please check your internet connection and try again.'
+      );
+    }
+    const trimmedEmail = email.trim();
+    const redirectTo = window.location.origin;
+    const fallbackMsg = 'We could not send the password reset email. Please try again.';
+
+    let directError: unknown = null;
+    try {
+      const result = await client.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo,
+      });
+      directError = result.error;
+    } catch (caught: unknown) {
+      directError = caught;
+    }
+
+    if (directError && !shouldUseAuthProxyFallback(directError)) {
+      throw new AuthDisplayError(formatFriendlyAuthError(directError, fallbackMsg));
+    }
+
+    if (directError && shouldUseAuthProxyFallback(directError)) {
+      await callAuthProxyFallback(
+        '/api/auth/reset-password',
+        { email: trimmedEmail, redirectTo },
+        fallbackMsg
       );
     }
   };
@@ -578,8 +828,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const client = requireSupabase();
     const { error } = await client.auth.updateUser({ password: newPassword });
     if (error) {
-      throw new Error(
-        formatFriendlyAuthError(error.message, 'We could not update your password right now. Please try again.')
+      throw new AuthDisplayError(
+        formatFriendlyAuthError(error, 'We could not update your password right now. Please try again.')
       );
     }
     setIsPasswordRecovery(false);
@@ -595,8 +845,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       data: { display_name: trimmed },
     });
     if (authErr) {
-      throw new Error(
-        formatFriendlyAuthError(authErr.message, 'We could not update your profile right now. Please try again.')
+      throw new AuthDisplayError(
+        formatFriendlyAuthError(authErr, 'We could not update your profile right now. Please try again.')
       );
     }
 
@@ -612,9 +862,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const client = requireSupabase();
     const { error } = await client.auth.signOut();
     if (error) {
-      throw new Error(
-        formatFriendlyAuthError(error.message, 'We could not sign you out right now. Please try again.')
-      );
+      clearCorruptLocalAuthTokens();
     }
     setSession(null);
     setUser(null);
@@ -636,16 +884,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         isConfigured: isSupabaseConfigured,
         isPasswordRecovery,
-        oauthError,
-        pendingOauthUrl,
         clearPasswordRecovery: () => setIsPasswordRecovery(false),
-        clearOauthError: () => setOauthError(null),
-        clearPendingOauthUrl: () => setPendingOauthUrl(null),
         signUpWithEmail,
         signInWithEmail,
         signUpWithPhone,
         signInWithPhoneMagicLink,
-        signInWithGoogle,
         requestPasswordReset,
         updatePassword,
         updateDisplayName,

@@ -97,7 +97,7 @@ function hasEmailLinkCallbackParams(): boolean {
 }
 
 function BrainstineRoot() {
-  const { user, profile, loading, isPasswordRecovery, oauthError } = useAuth();
+  const { user, profile, loading, isPasswordRecovery } = useAuth();
   const { theme, setTheme } = useTheme();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthModalMode>('signin');
@@ -155,13 +155,7 @@ function BrainstineRoot() {
     }
   }, [isPasswordRecovery]);
 
-  useEffect(() => {
-    if (oauthError && !user) {
-      const isRecoveryError = oauthError.toLowerCase().includes('recovery') || oauthError.toLowerCase().includes('link');
-      setAuthMode(isRecoveryError ? 'forgot' : 'signin');
-      setAuthModalOpen(true);
-    }
-  }, [oauthError, user]);
+
 
   const handleOpenAuth = useCallback(
     (mode: AuthModalMode, targetSection?: DashboardSection) => {
@@ -209,9 +203,7 @@ function BrainstineRoot() {
         <p className="mt-4 text-xs font-medium text-slate-500 select-none dark:text-slate-400">
           {hasEmailLinkCallbackParams()
             ? 'Verifying your email link...'
-            : hasOAuthCallbackParams()
-              ? 'Completing Google Sign-In...'
-              : 'Restoring your study workspace...'}
+            : 'Restoring your study workspace...'}
         </p>
       </div>
     );
