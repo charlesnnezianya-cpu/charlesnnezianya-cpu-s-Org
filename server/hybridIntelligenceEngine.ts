@@ -56,7 +56,7 @@ import type {
 export { extractBearerToken, resolveAuthorizedUserFromBearer };
 
 // ============================================================================
-// 60% DETERMINISTIC SYSTEM INTELLIGENCE PRIMITIVES
+// 50% DETERMINISTIC DOCUMENT-LEARNING ENGINE PRIMITIVES
 // ============================================================================
 
 const GENERIC_CROSS_DISCIPLINE_TERMS = new Set([
@@ -106,9 +106,9 @@ export function buildHybridArchitectureMeta(params: {
   groundingValidated?: boolean;
 }): HybridArchitectureMeta {
   return {
-    engine: '60/40-hybrid',
-    deterministicShare: params.aiApplied ? 60 : 100,
-    aiShare: params.aiApplied ? 40 : 0,
+    engine: '50/50-hybrid',
+    deterministicShare: params.aiApplied ? 50 : 100,
+    aiShare: params.aiApplied ? 50 : 0,
     provider: params.provider,
     groundingMode: params.groundingMode,
     groundingValidated: params.groundingValidated ?? true,
@@ -126,7 +126,7 @@ function stemTokenDeterministic(raw: string): string {
 }
 
 /**
- * Shared 60% deterministic study-material loader & user-isolation boundary.
+ * Shared 50% deterministic study-material loader & user/source isolation boundary.
  * Used across Chat, AI Tutor, Summarizer, and Topic+Library Quiz/Exam pipelines.
  */
 export async function loadAuthorizedStudyContext(params: {
@@ -135,6 +135,7 @@ export async function loadAuthorizedStudyContext(params: {
   attachedDocumentId?: string | null;
   userId?: string | null;
   authHeader?: string | string[];
+  onlyExplicitDocument?: boolean;
 }): Promise<SharedLoadedContext> {
   const verifiedAuth = await resolveAuthorizedUserFromBearer(params.authHeader);
   const effectiveUserId =
@@ -143,24 +144,46 @@ export async function loadAuthorizedStudyContext(params: {
       ? params.userId.trim()
       : 'local-user');
 
-  const docsMap = new Map<string, IndexedDocumentRecord>();
-
   const hasAttachedDocument = Boolean(
     params.documentContext &&
       typeof params.documentContext.content === 'string' &&
       params.documentContext.content.trim().length > 0
   );
+  const explicitAttachedId =
+    typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()
+      ? params.attachedDocumentId.trim()
+      : '';
+  const hasExplicitDoc = hasAttachedDocument || Boolean(explicitAttachedId);
+
+  // Strict General Mode isolation: when onlyExplicitDocument is true and no document is attached,
+  // never load stored user study materials or fallback library arrays.
+  if (params.onlyExplicitDocument && !hasExplicitDoc) {
+    return {
+      effectiveUserId,
+      accessToken: verifiedAuth?.accessToken || null,
+      attachedDocId: undefined,
+      hasAttachedDocument: false,
+      allDocs: [],
+      docTitleById: new Map(),
+      docById: new Map(),
+      allChunks: [],
+      totalRawDocumentChars: 0,
+    };
+  }
+
+  const docsMap = new Map<string, IndexedDocumentRecord>();
 
   // 1. Load authenticated user's uploaded study_materials from Supabase under RLS
-  if (verifiedAuth) {
+  // (Skip DB lookup if full documentContext is already explicitly provided unless we need to resolve another ID)
+  if (verifiedAuth && !(params.onlyExplicitDocument && hasAttachedDocument)) {
     let dbMaterials = await fetchAuthorizedUserMaterials(
       verifiedAuth.accessToken,
       verifiedAuth.userId
     );
     if (
-      params.attachedDocumentId &&
+      explicitAttachedId &&
       !hasAttachedDocument &&
-      !dbMaterials.some((doc) => doc.id === params.attachedDocumentId)
+      !dbMaterials.some((doc) => doc.id === explicitAttachedId)
     ) {
       dbMaterials = await fetchAuthorizedUserMaterials(
         verifiedAuth.accessToken,
@@ -175,7 +198,11 @@ export async function loadAuthorizedStudyContext(params: {
 
   // 2. Include caller-supplied studyMaterials only when authorized or in offline preview mode
   const allowCallerMaterials = !getSupabaseServerConfig() || Boolean(verifiedAuth);
-  if (allowCallerMaterials && Array.isArray(params.studyMaterials)) {
+  if (
+    allowCallerMaterials &&
+    Array.isArray(params.studyMaterials) &&
+    !(params.onlyExplicitDocument && hasAttachedDocument)
+  ) {
     for (const mat of params.studyMaterials) {
       if (
         !mat ||
@@ -208,7 +235,7 @@ export async function loadAuthorizedStudyContext(params: {
   if (hasAttachedDocument && params.documentContext) {
     attachedDocId =
       (typeof params.documentContext.id === 'string' && params.documentContext.id.trim()) ||
-      (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) ||
+      explicitAttachedId ||
       `attached-${crypto
         .createHash('sha256')
         .update(params.documentContext.title || 'doc')
@@ -222,14 +249,22 @@ export async function loadAuthorizedStudyContext(params: {
       type: params.documentContext.type || 'Attached Study Material',
       extractedText: params.documentContext.content,
     });
-  } else if (typeof params.attachedDocumentId === 'string' && params.attachedDocumentId.trim()) {
-    const candidateId = params.attachedDocumentId.trim();
-    if (docsMap.has(candidateId)) {
-      attachedDocId = candidateId;
+  } else if (explicitAttachedId) {
+    if (docsMap.has(explicitAttachedId)) {
+      attachedDocId = explicitAttachedId;
     }
   }
 
-  const allDocs = Array.from(docsMap.values());
+  // Strictly isolate to the explicitly attached document when one was requested or provided
+  let allDocs: IndexedDocumentRecord[];
+  if (attachedDocId && docsMap.has(attachedDocId)) {
+    allDocs = [docsMap.get(attachedDocId)!];
+  } else if (params.onlyExplicitDocument && explicitAttachedId) {
+    allDocs = [];
+  } else {
+    allDocs = Array.from(docsMap.values());
+  }
+
   const allChunks: DocumentChunk[] = [];
   const docTitleById = new Map<string, string>();
   const docById = new Map<string, IndexedDocumentRecord>();
@@ -456,7 +491,7 @@ export function runHybridPassageRetrieval(params: {
 }
 
 // ============================================================================
-// 60/40 HYBRID SUMMARIZATION ORCHESTRATOR
+// 50/50 HYBRID SUMMARIZATION ORCHESTRATOR
 // ============================================================================
 
 export function validateSummaryEnhancementText(
@@ -503,7 +538,7 @@ export async function executeHybridSummaryGeneration(params: {
 }): Promise<
   Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'createdAt' | 'updatedAt'>
 > {
-  // Stage 1 (60% Deterministic Engine): Full extraction, hierarchy reconstruction,
+  // Stage 1 (50% Deterministic Document-Learning Engine): Full extraction, hierarchy reconstruction,
   // definitions, formulas, classifications, processes, distinctions, tables, & validation.
   const baseSummary = params.buildDeterministicSummary(
     params.title,
@@ -541,35 +576,40 @@ export async function executeHybridSummaryGeneration(params: {
   try {
     const levelInstruction =
       params.summaryLevel === 'short'
-        ? 'Mode: SHORT — Keep enhancements razor-sharp (1-2 sentence overview, 1 concise clarification per top concept, max 3 key takeaways).'
+        ? 'Mode: SHORT / SIMPLE — Write a crisp 2-sentence overview and 1-sentence clarifying note per key heading with max 3 key takeaways.'
         : params.summaryLevel === 'simple'
-          ? 'Mode: SIMPLE — Rewrite clarifications in plain, beginner-friendly academic language with concrete analogies where appropriate while remaining strictly accurate.'
+          ? 'Mode: SIMPLE — Write accessible, easy-to-follow academic study notes in plain English, explaining core principles clearly with concrete everyday intuition without sacrificing accuracy.'
           : params.summaryLevel === 'comprehensive'
-            ? 'Mode: COMPREHENSIVE — Provide deep university-level conceptual syntheses connecting mechanisms, definitions, classifications, and distinctions across sections.'
-            : 'Mode: DETAILED — Provide thorough, clear academic clarifications connecting cause-and-effect and core relationships.';
+            ? 'Mode: COMPREHENSIVE — Deliver university-level academic study notes connecting mechanisms, equations, classifications, cause-and-effect, and cross-section relationships thoroughly across every heading.'
+            : 'Mode: DETAILED — Deliver clear, well-structured academic study notes synthesizing core explanations, relationships, classifications, and practical applications cleanly.';
 
-    const aiSystemPrompt = `You are Brainstine's 40% AI Synthesis Layer working on top of Brainstine's 60% Deterministic Document Intelligence Engine for a student studying ${baseSummary.subjectArea}.
+    const briefTopicInstruction = baseSummary.sourceNotice
+      ? '\n- Note: Some topics in this outline are brief. Where a heading only lists labels or short notes, add accurate, concise clarifying context prefixed naturally as "Conceptual context: ..." while keeping every source heading and item intact.'
+      : '';
+
+    const aiSystemPrompt = `You are Brainstine's 50% AI Reasoning & Synthesis Layer working alongside Brainstine's 50% Deterministic Document-Learning Engine for a student studying ${baseSummary.subjectArea}.
 ${levelInstruction}
-Strict Rules:
-- Understand the relationships across main topics, subtopics, classifications, definitions, and processes in the extracted document structure.
-- Improve readability, conceptual flow, and clarity without inventing any unsupported fact, formula, statistic, or heading.
-- Never mention "PDF", "document", "page number", filenames, or "AI".
+Subject & Writing Rules:
+- Write natural, cohesive academic study notes adapted to ${baseSummary.subjectArea} (highlighting laws, variables, and equations cleanly in STEM; systems and pathways in Biology/Medicine; theorems in Math; frameworks, arguments, and classifications in Humanities/Social Sciences).
+- Connect related subtopics, classifications, processes, definitions, and formulas with clear explanatory prose rather than fragmented filler.
+- NEVER omit, skip, or invent major extracted headings, classification categories, formulas, or unsupported statistics.${briefTopicInstruction}
+- Never mention "PDF", "document", "page number", filenames, "AI Clarification", or "AI".
 Return a valid JSON object:
 {
-  "enhancedOverview": "Cohesive 2-4 sentence academic overview synthesized from all sections.",
+  "enhancedOverview": "Cohesive 2-4 sentence academic overview synthesizing all major themes across the document.",
   "conceptEnhancements": [
     {
       "heading": "Exact heading matching one in mainConcepts",
-      "polishedClarification": "Clear conceptual synthesis linking the points under this topic."
+      "polishedClarification": "Connected 2-3 sentence academic prose synthesis unifying the subtopics, rules, and logic under this heading."
     }
   ],
   "difficultClarifications": [
     {
       "concept": "Exact concept matching difficultConceptExplanations",
-      "plainExplanation": "Intuitive plain-language explanation grounded in source context."
+      "plainExplanation": "Intuitive, accurate academic explanation grounded in the material."
     }
   ],
-  "enhancedTakeaways": ["Concise synthesized takeaway 1", "Takeaway 2", "Takeaway 3"]
+  "enhancedTakeaways": ["High-yield synthesized takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"]
 }`;
 
     const structuredOutline = JSON.stringify({
@@ -577,7 +617,7 @@ Return a valid JSON object:
       subject: baseSummary.subjectArea,
       summaryLevel: baseSummary.summaryLevel,
       overview: baseSummary.topicOverview,
-      headings: baseSummary.mainConcepts.slice(0, 14).map((c) => ({
+      headings: baseSummary.mainConcepts.slice(0, 28).map((c) => ({
         heading: c.heading,
         points: c.sourcePoints.slice(0, 6),
         subsections: (c.subsections || []).slice(0, 6).map((s) => ({
@@ -586,23 +626,33 @@ Return a valid JSON object:
         })),
       })),
       definitions: baseSummary.importantDefinitions
-        .slice(0, 12)
+        .slice(0, 18)
         .map((d) => ({ term: d.term, def: d.definition })),
       difficultConcepts: baseSummary.difficultConceptExplanations
-        .slice(0, 6)
+        .slice(0, 8)
         .map((d) => ({ concept: d.concept, sourceContext: d.sourceContext })),
       classifications: (baseSummary.classificationsAndTypes || [])
-        .slice(0, 6)
-        .map((cl) => ({ topic: cl.topic, types: cl.types.map((t) => t.name) })),
-      takeaways: baseSummary.keyTakeaways.slice(0, 6),
+        .slice(0, 12)
+        .map((cl) => ({
+          topic: cl.topic,
+          overview: cl.overviewStatement,
+          types: cl.types.map((t) => ({ name: t.name, detail: t.explanation })),
+        })),
+      formulas: (baseSummary.formulasOrFrameworks || [])
+        .slice(0, 12)
+        .map((f) => ({ name: f.name, expression: f.expressionOrStructure, usage: f.usage })),
+      processes: (baseSummary.processesAndMechanisms || [])
+        .slice(0, 8)
+        .map((p) => ({ heading: p.heading, steps: p.steps.slice(0, 6) })),
+      takeaways: baseSummary.keyTakeaways.slice(0, 8),
     });
 
-    const userPrompt = `Synthesize and clarify the following validated 60% document structure without adding unsupported claims:\n${structuredOutline}`;
+    const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading or classification:\n${structuredOutline}`;
     const aiResult = await executeHybridAiRotation({
       systemInstruction: aiSystemPrompt,
       userPrompt,
       jsonMode: true,
-      maxTokens: params.summaryLevel === 'comprehensive' ? 2800 : 2200,
+      maxTokens: params.summaryLevel === 'comprehensive' ? 3200 : 2400,
       temperature: 0.2,
     });
 
@@ -613,11 +663,18 @@ Return a valid JSON object:
       enhancedTakeaways?: string[];
     }>(aiResult.text, 'hybrid_summary_synthesis');
 
-    // Stage 3 (60% Deterministic Anti-Hallucination Validation Gate):
+    // Stage 3 (50% Deterministic Anti-Hallucination & Completeness Audit Gate):
     const docOverviewPool = [
       baseSummary.topicOverview,
       ...baseSummary.mainConcepts.flatMap((c) => [c.heading, ...c.sourcePoints]),
       ...baseSummary.importantDefinitions.map((d) => `${d.term} ${d.definition}`),
+      ...(baseSummary.classificationsAndTypes?.flatMap((cl) => [
+        cl.topic,
+        ...cl.types.map((t) => `${t.name} ${t.explanation}`),
+      ]) || []),
+      ...(baseSummary.formulasOrFrameworks?.map(
+        (f) => `${f.name} ${f.expressionOrStructure} ${f.usage}`
+      ) || []),
     ]
       .join(' ')
       .toLowerCase();
@@ -632,10 +689,13 @@ Return a valid JSON object:
         : baseSummary.topicOverview;
 
     const enhancedMainConcepts = baseSummary.mainConcepts.map((concept) => {
+      const targetHeadingLower = concept.heading.trim().toLowerCase();
       const match = parsed.conceptEnhancements?.find(
         (ce) =>
           typeof ce?.heading === 'string' &&
-          ce.heading.trim().toLowerCase() === concept.heading.trim().toLowerCase()
+          (ce.heading.trim().toLowerCase() === targetHeadingLower ||
+            ce.heading.trim().toLowerCase().includes(targetHeadingLower) ||
+            targetHeadingLower.includes(ce.heading.trim().toLowerCase()))
       );
       const rawClarification = match?.polishedClarification || '';
       const sourceTextPool = [
@@ -647,8 +707,8 @@ Return a valid JSON object:
         .toLowerCase();
       const validatedClarification = validateSummaryEnhancementText(
         rawClarification,
-        concept.sourcePoints,
-        sourceTextPool
+        [concept.heading, ...concept.sourcePoints],
+        `${sourceTextPool} ${docOverviewPool}`
       );
       return {
         ...concept,
@@ -684,6 +744,16 @@ Return a valid JSON object:
     const finalTakeaways =
       validatedTakeaways.length > 0 ? validatedTakeaways : baseSummary.keyTakeaways;
 
+    // Completeness Repair Gate: guarantee every original mainConcept heading and classification survives
+    const preservedHeadingSet = new Set(
+      enhancedMainConcepts.map((c) => c.heading.trim().toLowerCase())
+    );
+    for (const origConcept of baseSummary.mainConcepts) {
+      if (!preservedHeadingSet.has(origConcept.heading.trim().toLowerCase())) {
+        enhancedMainConcepts.push(origConcept);
+      }
+    }
+
     const preMarkdown = {
       ...baseSummary,
       topicOverview: validatedOverview,
@@ -714,7 +784,7 @@ Return a valid JSON object:
   } catch (err) {
     logServerWarn(
       'summaries.hybrid.fallback',
-      'AI synthesis failed; returning validated 60% deterministic extractive summary',
+      'AI synthesis failed; returning validated 50% deterministic document-learning summary',
       { error: err instanceof Error ? err.message : String(err) }
     );
     return {
@@ -731,7 +801,7 @@ Return a valid JSON object:
 }
 
 // ============================================================================
-// 60/40 HYBRID QUIZ & EXAM GENERATION (DOCUMENT + INDEPENDENT TOPIC MODES)
+// 50/50 HYBRID QUIZ & EXAM GENERATION (DOCUMENT + INDEPENDENT TOPIC MODES)
 // ============================================================================
 
 const COGNITIVE_BAND_SET = new Set<QuizCognitiveBand>([
@@ -765,9 +835,52 @@ interface RawAiQuizItem {
   questionCategory?: unknown;
 }
 
+const USER_RECENT_QUESTION_HISTORY = new Map<string, string[]>();
+const MAX_RECENT_STEMS_PER_USER = 60;
+
+function normalizeQuestionStemFp(stem: string): string {
+  return stripSummarySourceAndPageRefs(stem)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function getRecentUserQuestionFps(userId?: string): Set<string> {
+  const key = (userId || '').trim();
+  if (!key) return new Set();
+  return new Set(USER_RECENT_QUESTION_HISTORY.get(key) || []);
+}
+
+function recordUserQuestionFps(userId: string | undefined, questions: QuizQuestion[]): void {
+  const key = (userId || '').trim();
+  if (!key || questions.length === 0) return;
+  const existing = USER_RECENT_QUESTION_HISTORY.get(key) || [];
+  const next = [...existing];
+  for (const q of questions) {
+    const fp = normalizeQuestionStemFp(q.question);
+    if (fp && !next.includes(fp)) {
+      next.push(fp);
+    }
+  }
+  USER_RECENT_QUESTION_HISTORY.set(key, next.slice(-MAX_RECENT_STEMS_PER_USER));
+}
+
+function buildBalancedFullDocumentExcerpt(text: string, maxChars = 11200): string {
+  const len = text.length;
+  if (len <= maxChars) return text;
+  const slices = 5;
+  const sliceLen = Math.floor(maxChars / slices);
+  const anchors = [0, 0.22, 0.45, 0.68, Math.max(0, (len - sliceLen) / len)];
+  const parts: string[] = [];
+  for (let i = 0; i < anchors.length; i++) {
+    const start = Math.min(Math.max(0, Math.floor(len * anchors[i])), Math.max(0, len - sliceLen));
+    parts.push(text.slice(start, start + sliceLen).trim());
+  }
+  return parts.filter(Boolean).join('\n\n---\n\n');
+}
+
 /**
- * 60% Deterministic Validation, Anti-Hallucination Filtering, Answer Sync,
- * Cognitive Balancing, and Fisher-Yates Shuffling for ANY candidate questions.
+ * 50% Deterministic Validation, Anti-Hallucination Filtering, Answer Sync,
+ * Per-User Variation Filtering, Cognitive Balancing, and Fisher-Yates Shuffling.
  */
 export function validateAndFinalizeQuizQuestions(params: {
   questions: QuizQuestion[];
@@ -777,6 +890,7 @@ export function validateAndFinalizeQuizQuestions(params: {
   sourceCorpusTokens?: Set<string>;
   defaultTopicTag: string;
   shuffle: boolean;
+  excludeStemFingerprints?: Set<string>;
   shuffleFn?: <T extends {
     id: string;
     number?: number;
@@ -789,7 +903,8 @@ export function validateAndFinalizeQuizQuestions(params: {
 }): QuizQuestion[] {
   const seenStemFingerprints = new Set<string>();
   const seenStemTokens: Set<string>[] = [];
-  const validated: QuizQuestion[] = [];
+  const freshValidated: QuizQuestion[] = [];
+  const repeatValidated: QuizQuestion[] = [];
 
   for (let i = 0; i < params.questions.length; i++) {
     const raw = params.questions[i];
@@ -873,9 +988,9 @@ export function validateAndFinalizeQuizQuestions(params: {
       String(raw.explanation || `The correct answer is ${cleanOptsRaw[correctIdx]}.`)
     ).trim();
 
-    validated.push({
-      id: raw.id || `q-${validated.length + 1}`,
-      number: validated.length + 1,
+    const formatted: QuizQuestion = {
+      id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
+      number: freshValidated.length + repeatValidated.length + 1,
       type: 'objective',
       question: cleanStem,
       options: cleanOptsRaw,
@@ -886,10 +1001,21 @@ export function validateAndFinalizeQuizQuestions(params: {
       topicTag,
       cognitiveBand: band,
       questionCategory: category,
-    });
+    };
+
+    if (params.excludeStemFingerprints?.has(stemFp)) {
+      repeatValidated.push(formatted);
+    } else {
+      freshValidated.push(formatted);
+    }
   }
 
-  const bounded = validated.slice(0, params.targetCount);
+  const combined =
+    freshValidated.length >= params.targetCount
+      ? freshValidated
+      : [...freshValidated, ...repeatValidated];
+
+  const bounded = combined.slice(0, params.targetCount);
   const finalOrdered =
     params.shuffle && params.shuffleFn ? params.shuffleFn(bounded) : bounded;
 
@@ -971,10 +1097,12 @@ async function generateAiTopicQuestionsBatched(params: {
   difficulty: QuizDifficulty;
   assessmentMode: 'practice' | 'exam';
   optionalContextExcerpt?: string;
+  excludeStems?: string[];
+  variationSeed?: string;
 }): Promise<{ questions: QuizQuestion[]; provider: string }> {
   const BATCH_SIZE = 20;
   const collected: QuizQuestion[] = [];
-  const usedStems: string[] = [];
+  const usedStems: string[] = [...(params.excludeStems || [])];
   let lastProvider = 'groq-key1';
 
   const difficultyGuidance =
@@ -998,7 +1126,7 @@ async function generateAiTopicQuestionsBatched(params: {
     const remaining = params.questionCount - collected.length;
     const askCount = Math.min(BATCH_SIZE, remaining + (remaining <= 5 ? 0 : 2));
 
-    const sysPrompt = `You are Brainstine's 40% Academic Assessment AI Generator collaborating with our 60% deterministic validation, blueprint, and Fisher-Yates randomization engine.
+    const sysPrompt = `You are Brainstine's 50% Academic Assessment AI Generator collaborating with our 50% deterministic validation, blueprint, and Fisher-Yates randomization engine.
 Generate exactly ${askCount} rigorous, accurate, unique multiple-choice questions on the academic topic "${params.topicTitle}" (Subject: ${params.subjectArea}).
 Mode: ${params.assessmentMode === 'exam' ? 'Timed University Examination (cover multiple distinct subtopics cleanly)' : 'Interactive Practice Quiz'}.
 ${difficultyGuidance}
@@ -1006,7 +1134,7 @@ ${difficultyGuidance}
 CRITICAL QUALITY RULES:
 1. Every question MUST be academically accurate, unambiguous, self-contained, and have exactly 4 plausible, distinct options.
 2. NEVER use "All of the above" or "None of the above" unless strictly necessary, and NEVER repeat the same question stem or test the identical fact twice.
-3. Spread correct answers naturally across option indices 0, 1, 2, and 3 (our 60% engine also applies Fisher-Yates shuffling).
+3. Spread correct answers naturally across option indices 0, 1, 2, and 3 (our 50% engine also applies Fisher-Yates shuffling).
 4. Include a clear educational "explanation" explaining WHY the correct option is right and why key distractors are wrong.
 5. Tag each question with a concise academic subtopic in "topicTag" (2-5 words, never "Page 1"), "cognitiveBand" ("knowledge"|"comprehension"|"application"|"analysis"), and "questionCategory" ("definition"|"conceptual"|"application"|"scenario"|"analytical"|"comparison"|"cause_effect"|"problem_solving"|"process"|"classification").
 Return strict JSON:
@@ -1035,15 +1163,16 @@ Return strict JSON:
       ? `\n\nStudent Study Reference Context (incorporate where helpful alongside curriculum knowledge):\n${params.optionalContextExcerpt.slice(0, 3500)}`
       : '';
 
-    const userPrompt = `Topic: "${params.topicTitle}"\nRequested batch count: ${askCount} unique MCQs.${contextBlock}${avoidBlock}`;
+    const seedNote = params.variationSeed ? ` [Attempt Variant: ${params.variationSeed}]` : '';
+    const userPrompt = `Topic: "${params.topicTitle}"\nRequested batch count: ${askCount} unique MCQs.${seedNote}${contextBlock}${avoidBlock}`;
 
     const res = await executeHybridAiRotation({
       systemInstruction: sysPrompt,
       userPrompt,
       jsonMode: true,
       maxTokens: 3600,
-      temperature: 0.35,
-      skipCache: b > 0,
+      temperature: 0.38,
+      skipCache: true,
     });
 
     lastProvider = res.provider;
@@ -1071,6 +1200,7 @@ async function generateAiDocumentQuestions(params: {
   difficulty: QuizDifficulty;
   assessmentMode: 'practice' | 'exam';
   existingStems: string[];
+  variationSeed?: string;
 }): Promise<{ questions: QuizQuestion[]; provider: string }> {
   const BATCH_SIZE = 18;
   const askCount = Math.min(BATCH_SIZE, Math.max(2, params.needCount));
@@ -1081,14 +1211,14 @@ async function generateAiDocumentQuestions(params: {
         ? 'analysis'
         : 'comprehension';
 
-  const sysPrompt = `You are Brainstine's 40% Document-Grounded AI Assessment Engine working alongside our 60% deterministic extractor, solver, and anti-hallucination verifier.
+  const sysPrompt = `You are Brainstine's 50% Document-Grounded AI Assessment Engine working alongside our 50% deterministic extractor, solver, and anti-hallucination verifier.
 Generate up to ${askCount} high-yield academic multiple-choice questions for "${params.title}" (${params.subjectArea}, difficulty: ${params.difficulty}, mode: ${params.assessmentMode}).
 
 STRICT DOCUMENT GROUNDING RULES:
-1. Every question, correct option, and explanation MUST be strictly supported by the provided study document text. NEVER invent external facts, numbers, or concepts absent from the excerpt.
+1. Every question, correct option, and explanation MUST be strictly supported by the provided study document text across ALL sections (early, middle, and late passages). NEVER invent external facts, numbers, or concepts absent from the excerpt.
 2. Focus on rich conceptual scenarios, cause-and-effect, comparisons, applications, and mechanism synthesis that complement direct factual recall.
 3. Provide exactly 4 unique plausible options, accurate "correctOptionIndex" (0..3), concise educational "explanation", clean subtopic "topicTag" (NEVER use "Page N" or filenames), valid "cognitiveBand", and valid "questionCategory".
-4. Do NOT duplicate any of the existing questions listed below.
+4. Do NOT duplicate or paraphrase any of the existing questions listed below.
 Return valid JSON:
 {
   "questions": [
@@ -1107,18 +1237,20 @@ Return valid JSON:
   const existingBlock =
     params.existingStems.length > 0
       ? `\n\nExisting questions (do NOT duplicate or paraphrase):\n- ${params.existingStems
-          .slice(0, 25)
+          .slice(-28)
           .join('\n- ')}`
       : '';
 
-  const userPrompt = `Study Material Excerpt:\n${params.sourceExcerpt.slice(0, 9000)}${existingBlock}`;
+  const seedNote = params.variationSeed ? `\nAssessment Variation Key: ${params.variationSeed}` : '';
+  const userPrompt = `Study Material Excerpt:${seedNote}\n${params.sourceExcerpt.slice(0, 11200)}${existingBlock}`;
 
   const res = await executeHybridAiRotation({
     systemInstruction: sysPrompt,
     userPrompt,
     jsonMode: true,
     maxTokens: 3200,
-    temperature: 0.25,
+    temperature: 0.3,
+    skipCache: true,
   });
 
   return {
@@ -1140,12 +1272,21 @@ export async function executeHybridAssessmentGeneration(params: {
   assessmentMode: 'practice' | 'exam';
   useLibraryContext?: boolean;
   userId?: string;
+  variationSeed?: string;
   accessToken?: string | null;
   deterministicGenerate: (
     text: string,
     count: number,
     difficulty: QuizDifficulty,
-    options?: { assessmentMode?: 'practice' | 'exam'; title?: string; subjectArea?: string; shuffle?: boolean }
+    options?: {
+      assessmentMode?: 'practice' | 'exam';
+      title?: string;
+      subjectArea?: string;
+      shuffle?: boolean;
+      userId?: string;
+      variationSeed?: string;
+      excludeStemFingerprints?: Set<string>;
+    }
   ) => QuizQuestion[];
   buildBlueprint: (questions: QuizQuestion[]) => AssessmentBlueprint;
   shuffleQuestions: <T extends {
@@ -1167,16 +1308,19 @@ export async function executeHybridAssessmentGeneration(params: {
   const cleanTitle = stripSourceFilenameFromTitle(params.topicTitle || 'Academic Assessment') || 'Academic Assessment';
   const cleanSource = normalizeText(params.sourceText || '');
   const aiAvailable = isGroqConfigured() || isGeminiConfigured();
+  const effectiveUid = (params.userId || '').trim() || undefined;
+  const variationSeed = params.variationSeed || crypto.randomUUID().slice(0, 8);
+  const recentStemsSet = getRecentUserQuestionFps(effectiveUid);
 
-  // Branch A: Topic-Based Generation Independent of Uploaded Documents
-  if (params.sourceMode === 'topic' && cleanSource.length < 60) {
+  // Branch A: Topic-Based Generation Strictly Independent of Uploaded Documents
+  if (params.sourceMode === 'topic' && (cleanSource.length < 60 || !params.useLibraryContext)) {
     let optionalLibraryExcerpt = '';
-    if (params.useLibraryContext && params.accessToken && params.userId) {
+    if (params.useLibraryContext && params.accessToken && effectiveUid) {
       try {
-        const userDocs = await fetchAuthorizedUserMaterials(params.accessToken, params.userId);
+        const userDocs = await fetchAuthorizedUserMaterials(params.accessToken, effectiveUid);
         if (userDocs.length > 0) {
           const chunks = userDocs.flatMap((d) => getOrBuildDocumentChunks(d));
-          const hits = retrieveRelevantPassages(cleanTitle, chunks, params.userId, undefined, 6);
+          const hits = retrieveRelevantPassages(cleanTitle, chunks, effectiveUid, undefined, 6);
           if (hits.length > 0) {
             optionalLibraryExcerpt = hits
               .map((h) => h.chunk.originalText)
@@ -1203,21 +1347,25 @@ export async function executeHybridAssessmentGeneration(params: {
           difficulty: params.difficulty,
           assessmentMode: params.assessmentMode,
           optionalContextExcerpt: optionalLibraryExcerpt || undefined,
+          variationSeed,
         });
 
         let candidatePool = [...aiResult.questions];
 
-        // If user opted into library grounding, weave verified deterministic document questions in (60/40 blend)
+        // If user opted into library grounding, blend verified deterministic document questions (50/50)
         if (optionalLibraryExcerpt.length >= 80) {
           const detFromLib = params.deterministicGenerate(
             optionalLibraryExcerpt,
-            Math.max(2, Math.floor(params.questionCount * 0.4)),
+            Math.max(2, Math.floor(params.questionCount * 0.5)),
             params.difficulty,
             {
               assessmentMode: params.assessmentMode,
               title: cleanTitle,
               subjectArea,
               shuffle: false,
+              userId: effectiveUid,
+              variationSeed,
+              excludeStemFingerprints: recentStemsSet,
             }
           );
           candidatePool = [...detFromLib, ...candidatePool];
@@ -1230,10 +1378,12 @@ export async function executeHybridAssessmentGeneration(params: {
           groundingMode: 'topic',
           defaultTopicTag: cleanTitle,
           shuffle: true,
+          excludeStemFingerprints: recentStemsSet,
           shuffleFn: params.shuffleQuestions,
         });
 
         if (finalized.length > 0) {
+          recordUserQuestionFps(effectiveUid, finalized);
           return {
             questions: finalized,
             subjectArea,
@@ -1265,6 +1415,9 @@ export async function executeHybridAssessmentGeneration(params: {
         title: cleanTitle,
         subjectArea,
         shuffle: true,
+        userId: effectiveUid,
+        variationSeed,
+        excludeStemFingerprints: recentStemsSet,
       }
     );
 
@@ -1275,8 +1428,11 @@ export async function executeHybridAssessmentGeneration(params: {
       groundingMode: 'topic',
       defaultTopicTag: cleanTitle,
       shuffle: false,
+      excludeStemFingerprints: recentStemsSet,
       shuffleFn: params.shuffleQuestions,
     });
+
+    recordUserQuestionFps(effectiveUid, finalizedFallback);
 
     return {
       questions: finalizedFallback,
@@ -1291,12 +1447,12 @@ export async function executeHybridAssessmentGeneration(params: {
     };
   }
 
-  // Branch B: Document-Based 60/40 Hybrid Generation (Material, Summary, Upload, Pasted Text, or explicit Topic text)
+  // Branch B: Document-Based 50/50 Hybrid Generation (Material, Summary, Upload, Pasted Text)
   const effectiveDocText = cleanSource || params.getTopicPrimer(cleanTitle);
   const profile = analyzeDocumentIntelligence(effectiveDocText, { title: cleanTitle });
   const subjectArea = profile.subjectArea || 'General Studies';
 
-  // Stage 1 (60% Deterministic Engine): Build grounded definition, calculation, table, causal, & process questions
+  // Stage 1 (50% Deterministic Document-Learning Engine): Build grounded definition, calculation, table, causal, & process questions
   const deterministicQuestions = params.deterministicGenerate(
     effectiveDocText,
     params.questionCount,
@@ -1306,6 +1462,9 @@ export async function executeHybridAssessmentGeneration(params: {
       title: cleanTitle,
       subjectArea,
       shuffle: false,
+      userId: effectiveUid,
+      variationSeed,
+      excludeStemFingerprints: recentStemsSet,
     }
   );
 
@@ -1332,25 +1491,17 @@ export async function executeHybridAssessmentGeneration(params: {
 
   if (shouldInvokeAiSupplement) {
     try {
-      // Sample representative passages across the whole document so AI covers early, middle, and late sections
-      const docLen = effectiveDocText.length;
-      const docExcerpt =
-        docLen <= 8500
-          ? effectiveDocText
-          : [
-              effectiveDocText.slice(0, 3200),
-              effectiveDocText.slice(Math.floor(docLen * 0.45), Math.floor(docLen * 0.45) + 2800),
-              effectiveDocText.slice(docLen - 2500),
-            ].join('\n\n---\n\n');
+      // Sample evenly across the entire document so AI covers early, middle, and closing sections
+      const docExcerpt = buildBalancedFullDocumentExcerpt(effectiveDocText, 11200);
 
-      // Blend ~60% deterministic + ~40% AI reasoning/application questions
+      // Blend ~50% deterministic + ~50% AI reasoning/application questions
       const desiredAiShare = Math.max(
         params.questionCount - deterministicQuestions.length,
-        Math.min(18, Math.round(params.questionCount * 0.4))
+        Math.min(18, Math.round(params.questionCount * 0.5))
       );
       const boundedAiAsk = Math.min(
         desiredAiShare,
-        Math.max(0, maxGroundedQuestionsForDoc - Math.floor(deterministicQuestions.length * 0.6))
+        Math.max(0, maxGroundedQuestionsForDoc - Math.floor(deterministicQuestions.length * 0.5))
       );
 
       if (boundedAiAsk >= 2) {
@@ -1362,17 +1513,18 @@ export async function executeHybridAssessmentGeneration(params: {
           difficulty: params.difficulty,
           assessmentMode: params.assessmentMode,
           existingStems: deterministicQuestions.map((q) => q.question),
+          variationSeed,
         });
 
         if (aiOut.questions.length > 0) {
           aiApplied = true;
           aiProvider = aiOut.provider;
-          // Interleave: keep ~60% deterministic anchor + validated AI questions up to cap
+          // Interleave: keep ~50% deterministic anchor + validated AI questions up to cap
           const detTarget = Math.min(
             deterministicQuestions.length,
             Math.max(
               params.questionCount - aiOut.questions.length,
-              Math.ceil(params.questionCount * 0.6)
+              Math.ceil(params.questionCount * 0.5)
             )
           );
           mergedPool = [...deterministicQuestions.slice(0, detTarget), ...aiOut.questions];
@@ -1381,7 +1533,7 @@ export async function executeHybridAssessmentGeneration(params: {
     } catch (err) {
       logServerWarn(
         'quizzes.hybrid.doc_ai_fallback',
-        'AI document question supplement failed; preserving 60% deterministic questions',
+        'AI document question supplement failed; preserving 50% deterministic questions',
         { error: err instanceof Error ? err.message : String(err) }
       );
     }
@@ -1398,8 +1550,11 @@ export async function executeHybridAssessmentGeneration(params: {
     sourceCorpusTokens: corpusTokens,
     defaultTopicTag: cleanTitle,
     shuffle: true,
+    excludeStemFingerprints: recentStemsSet,
     shuffleFn: params.shuffleQuestions,
   });
+
+  recordUserQuestionFps(effectiveUid, finalized);
 
   return {
     questions: finalized,
@@ -1851,5 +2006,5 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
   }
 }
 
-export const HYBRID_INTELLIGENCE_VERSION = '60/40-unified-v1';
+export const HYBRID_INTELLIGENCE_VERSION = '50/50-unified-v1';
 export const CONVERSATION_SCHEMA_TYPE = Type;

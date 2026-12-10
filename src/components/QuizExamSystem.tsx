@@ -427,16 +427,24 @@ export function QuizExamSystem({
   useEffect(() => {
     if (materials.length === 0) {
       if (selectedMaterialId) setSelectedMaterialId('');
-    } else if (!selectedMaterialId || !materials.some((m) => m.id === selectedMaterialId)) {
-      setSelectedMaterialId(materials[0].id);
+    } else if (materials.length === 1) {
+      if (!selectedMaterialId || !materials.some((m) => m.id === selectedMaterialId)) {
+        setSelectedMaterialId(materials[0].id);
+      }
+    } else if (selectedMaterialId && !materials.some((m) => m.id === selectedMaterialId)) {
+      setSelectedMaterialId('');
     }
   }, [materials, selectedMaterialId]);
 
   useEffect(() => {
     if (summaries.length === 0) {
       if (selectedSummaryId) setSelectedSummaryId('');
-    } else if (!selectedSummaryId || !summaries.some((s) => s.id === selectedSummaryId)) {
-      setSelectedSummaryId(summaries[0].id);
+    } else if (summaries.length === 1) {
+      if (!selectedSummaryId || !summaries.some((s) => s.id === selectedSummaryId)) {
+        setSelectedSummaryId(summaries[0].id);
+      }
+    } else if (selectedSummaryId && !summaries.some((s) => s.id === selectedSummaryId)) {
+      setSelectedSummaryId('');
     }
   }, [summaries, selectedSummaryId]);
 
@@ -3387,6 +3395,9 @@ export function QuizExamSystem({
                         onChange={(e) => setSelectedMaterialId(e.target.value)}
                         className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
+                        {materials.length > 1 && (
+                          <option value="">Select a study material...</option>
+                        )}
                         {materials.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.title} ({m.material_type.toUpperCase()} · {m.word_count.toLocaleString()} words)
@@ -3410,6 +3421,9 @@ export function QuizExamSystem({
                         onChange={(e) => setSelectedSummaryId(e.target.value)}
                         className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
+                        {summaries.length > 1 && (
+                          <option value="">Select a saved summary...</option>
+                        )}
                         {summaries.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.title} ({s.subject_area} · {s.summary_level})

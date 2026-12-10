@@ -1025,9 +1025,13 @@ export async function runMasterAiGeneration(params: {
 
   if (!params.skipCache) {
     inFlightRequests.set(reqHash, executionPromise);
-    executionPromise.finally(() => {
-      inFlightRequests.delete(reqHash);
-    });
+    executionPromise
+      .finally(() => {
+        inFlightRequests.delete(reqHash);
+      })
+      .catch(() => {
+        // Rejection is propagated cleanly via the returned executionPromise
+      });
   }
 
   return executionPromise;

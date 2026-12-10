@@ -366,6 +366,7 @@ export async function buildTutorRagContext(params: {
   userId?: string | null;
   authHeader?: string | string[];
   hasImage: boolean;
+  onlyExplicitDocument?: boolean;
 }): Promise<TutorRagContextResult> {
   const ctx = await loadAuthorizedStudyContext({
     documentContext: params.documentContext,
@@ -373,6 +374,7 @@ export async function buildTutorRagContext(params: {
     attachedDocumentId: params.attachedDocumentId,
     userId: params.userId,
     authHeader: params.authHeader,
+    onlyExplicitDocument: params.onlyExplicitDocument,
   });
 
   const {
@@ -396,6 +398,7 @@ export async function buildTutorRagContext(params: {
         mode: params.tutorMode,
         hist: params.history.slice(-3),
         attachedDocId: attachedDocId || '',
+        explicitOnly: Boolean(params.onlyExplicitDocument),
         hasImg: params.hasImage,
         docs: allDocs.map((d) => `${d.id}:${d.extractedText.length}:${d.extractedText.slice(0, 64)}`),
       })
@@ -475,7 +478,7 @@ export async function buildTutorRagContext(params: {
     topicKeywords: analysis.topicKeywords,
     relevanceFilter: (r) => isTutorPassageRelevant(r, analysis.topicKeywords),
     candidatePoolSize: 6,
-    allowCrossDocFallback: true,
+    allowCrossDocFallback: ctx.attachedDocId ? false : !params.onlyExplicitDocument,
     allowStemFallback: true,
     stemMaxResults: 3,
     stemScoreBase: 2.0,

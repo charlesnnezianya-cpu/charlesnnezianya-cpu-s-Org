@@ -330,6 +330,9 @@ export function AiChatWorkspace({
     setMessageRagById({});
     activeSessionIdRef.current = null;
     setActiveSessionId(null);
+    setSelectedMaterialId(null);
+    setSelectedSummaryId(null);
+    setContextPickerOpen(false);
     setMessages([]);
     setInputText('');
     setPendingImage(null);
@@ -478,16 +481,6 @@ export function AiChatWorkspace({
       }
 
       const accessToken = isSupabaseConfigured ? await getOptionalAccessToken() : null;
-      const fallbackLocalMaterials =
-        !accessToken && !activeDocumentContext && materials.length > 0
-          ? materials.slice(0, 10).map((m) => ({
-              id: m.id,
-              userId: m.user_id,
-              title: m.title,
-              materialType: m.material_type,
-              extractedText: m.extracted_text,
-            }))
-          : undefined;
 
       const data = await postSseStream<{
         reply: string;
@@ -504,7 +497,6 @@ export function AiChatWorkspace({
           documentContext: activeDocumentContext,
           attachedDocumentId: selectedMaterialId || selectedSummaryId || null,
           userId: user?.id || null,
-          ...(fallbackLocalMaterials ? { studyMaterials: fallbackLocalMaterials } : {}),
           image: imageToSend
             ? { data: imageToSend.base64, mimeType: imageToSend.mimeType }
             : null,

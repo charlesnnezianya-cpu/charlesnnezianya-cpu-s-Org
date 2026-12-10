@@ -32,6 +32,9 @@ export interface QuizGenerationOptions {
   title?: string;
   subjectArea?: string;
   shuffle?: boolean;
+  userId?: string;
+  variationSeed?: string;
+  excludeStemFingerprints?: Set<string>;
 }
 
 type OptionSemanticKind =
@@ -2316,11 +2319,21 @@ function getCognitiveBandWeights(
   return { knowledge: 2.2, comprehension: 2.5, application: 2.5, analysis: 2.3 };
 }
 
+function candidateStemFingerprint(stem: string): string {
+  return stripSummarySourceAndPageRefs(stem)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
 function selectCandidatesBlueprint(
   allCandidates: QuizCandidate[],
   questionCount: number,
   difficulty: QuizDifficulty,
-  assessmentMode: 'practice' | 'exam'
+  assessmentMode: 'practice' | 'exam',
+  variationOptions?: {
+    variationSeed?: string;
+    excludeStemFingerprints?: Set<string>;
+  }
 ): QuizCandidate[] {
   const dedupedById: QuizCandidate[] = [];
   const seenIds = new Set<string>();
@@ -2331,26 +2344,31 @@ function selectCandidatesBlueprint(
   }
 
   const bandWeights = getCognitiveBandWeights(difficulty);
-  const scoreCandidate = (c: QuizCandidate) =>
-    (bandWeights[c.cognitiveBand] || 2) * 100 + c.salience * 12;
+  const seed = variationOptions?.variationSeed || '';
+  const excludeSet = variationOptions?.excludeStemFingerprints;
+
+  const scoreCandidate = (c: QuizCandidate) => {
+    const base = (bandWeights[c.cognitiveBand] || 2) * 100 + c.salience * 12;
+    const freshBonus =
+      excludeSet && excludeSet.size > 0 && excludeSet.has(candidateStemFingerprint(c.question))
+        ? -420
+        : 0;
+    const seedJitter = seed
+      ? (deterministicHashInt(`${c.idKey}|${seed}`) % 18) - 9
+      : 0;
+    return base + freshBonus + seedJitter;
+  };
 
   let ordered: QuizCandidate[];
 
   if (difficulty === 'mixed') {
     const bands: QuizCognitiveBand[] = ['knowledge', 'comprehension', 'application', 'analysis'];
+    const sortBucket = (a: QuizCandidate, b: QuizCandidate) => scoreCandidate(b) - scoreCandidate(a);
     const buckets: Record<QuizCognitiveBand, QuizCandidate[]> = {
-      knowledge: dedupedById
-        .filter((c) => c.cognitiveBand === 'knowledge')
-        .sort((a, b) => b.salience - a.salience),
-      comprehension: dedupedById
-        .filter((c) => c.cognitiveBand === 'comprehension')
-        .sort((a, b) => b.salience - a.salience),
-      application: dedupedById
-        .filter((c) => c.cognitiveBand === 'application')
-        .sort((a, b) => b.salience - a.salience),
-      analysis: dedupedById
-        .filter((c) => c.cognitiveBand === 'analysis')
-        .sort((a, b) => b.salience - a.salience),
+      knowledge: dedupedById.filter((c) => c.cognitiveBand === 'knowledge').sort(sortBucket),
+      comprehension: dedupedById.filter((c) => c.cognitiveBand === 'comprehension').sort(sortBucket),
+      application: dedupedById.filter((c) => c.cognitiveBand === 'application').sort(sortBucket),
+      analysis: dedupedById.filter((c) => c.cognitiveBand === 'analysis').sort(sortBucket),
     };
     ordered = [];
     let idx = 0;
@@ -2384,6 +2402,13 @@ function selectCandidatesBlueprint(
   }
 
   const topicQueues = Array.from(byTopic.values());
+  if (seed && topicQueues.length > 1) {
+    const rot = deterministicHashInt(seed) % topicQueues.length;
+    if (rot > 0) {
+      topicQueues.push(...topicQueues.splice(0, rot));
+    }
+  }
+
   const interleaved: QuizCandidate[] = [];
   let depth = 0;
   while (interleaved.length < ordered.length) {
@@ -2398,6 +2423,13 @@ function selectCandidatesBlueprint(
     depth++;
   }
   ordered = interleaved;
+
+  // When repeat-avoidance history exists, prioritize unseen candidate stems first
+  if (excludeSet && excludeSet.size > 0) {
+    const unseen = ordered.filter((c) => !excludeSet.has(candidateStemFingerprint(c.question)));
+    const seenPreviously = ordered.filter((c) => excludeSet.has(candidateStemFingerprint(c.question)));
+    ordered = [...unseen, ...seenPreviously];
+  }
 
   // Duplicate-fact & duplicate-stem gate (rejects redundant tests of identical concept)
   const selected: QuizCandidate[] = [];
@@ -2645,13 +2677,18 @@ export function generateGroundedQuizQuestions(
     candidates,
     questionCount,
     difficulty,
-    assessmentMode
+    assessmentMode,
+    {
+      variationSeed: options?.variationSeed,
+      excludeStemFingerprints: options?.excludeStemFingerprints,
+    }
   );
 
   const mapped: QuizQuestion[] = chosen.map((cand, index) => {
     const qNum = index + 1;
     const opts = [cand.correctAnswer, ...cand.distractors.slice(0, 3)];
-    const targetIdx = deterministicHashInt(`${cand.question}|${cand.correctAnswer}`) % 4;
+    const targetIdx =
+      deterministicHashInt(`${cand.question}|${cand.correctAnswer}|${options?.variationSeed || ''}`) % 4;
     if (targetIdx !== 0) {
       const tmp = opts[0];
       opts[0] = opts[targetIdx];
@@ -2720,9 +2757,9 @@ export function getAcademicTopicPrimer(topicTitle: string): string {
 }
 
 /**
- * 60/40 Hybrid Assessment Generator connected to /server/hybridIntelligenceEngine.ts.
- * Supports both document-grounded assessments (60% deterministic extraction/verification/shuffling +
- * 40% AI scenario/conceptual/analysis synthesis) and independent topic-based generation.
+ * 50/50 Hybrid Assessment Generator connected to /server/hybridIntelligenceEngine.ts.
+ * Supports both document-grounded assessments (50% deterministic extraction/verification/shuffling +
+ * 50% AI scenario/conceptual/analysis synthesis) and independent topic-based generation.
  */
 export async function generateHybridAssessmentQuestions(params: {
   sourceMode: QuizSourceMode;
@@ -2733,6 +2770,7 @@ export async function generateHybridAssessmentQuestions(params: {
   assessmentMode: 'practice' | 'exam';
   useLibraryContext?: boolean;
   userId?: string;
+  variationSeed?: string;
   accessToken?: string | null;
 }): Promise<{
   questions: QuizQuestion[];

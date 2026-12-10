@@ -248,7 +248,18 @@ export function buildSummaryPdfBytes(rawSummary: StructuredSummary): Uint8Array 
           for (const sp of sub.points) {
             pushBody(`- ${sp}`, { indentPt: 24 });
           }
+          if (sub.nestedSubsections && sub.nestedSubsections.length > 0) {
+            for (const nest of sub.nestedSubsections) {
+              pushBody(`${nest.heading}:`, { indentPt: 22, font: 'F2', size: 9.5, spacingAfter: 1 });
+              for (const np of nest.points) {
+                pushBody(`- ${np}`, { indentPt: 32 });
+              }
+            }
+          }
         }
+      }
+      if (c.aiClarification) {
+        pushBody(c.aiClarification, { indentPt: 12, spacingAfter: 4 });
       }
       if (c.examples && c.examples.length > 0) {
         for (const ex of c.examples) {

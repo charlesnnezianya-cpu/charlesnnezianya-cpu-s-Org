@@ -371,6 +371,7 @@ export async function buildChatRagContext(params: {
   authHeader?: string | string[];
   hasImage: boolean;
   explanationStyle?: 'default' | 'shorter' | 'simpler' | 'detailed';
+  onlyExplicitDocument?: boolean;
 }): Promise<ChatRagContextResult> {
   const ctx = await loadAuthorizedStudyContext({
     documentContext: params.documentContext,
@@ -378,6 +379,7 @@ export async function buildChatRagContext(params: {
     attachedDocumentId: params.attachedDocumentId,
     userId: params.userId,
     authHeader: params.authHeader,
+    onlyExplicitDocument: params.onlyExplicitDocument,
   });
 
   const {
@@ -397,6 +399,7 @@ export async function buildChatRagContext(params: {
         msg: normalizeText(params.message),
         hist: params.history.slice(-2),
         attachedDocId: attachedDocId || '',
+        explicitOnly: Boolean(params.onlyExplicitDocument),
         hasImg: params.hasImage,
         style: params.explanationStyle || 'default',
         docs: allDocs.map((d) => `${d.id}:${d.extractedText.length}:${d.extractedText.slice(0, 64)}`),
@@ -458,7 +461,10 @@ export async function buildChatRagContext(params: {
     topicKeywords: analysis.topicKeywords,
     relevanceFilter: (r) => isPassageRelevant(r, analysis.topicKeywords),
     candidatePoolSize: 10,
-    allowCrossDocFallback: analysis.intent === 'document_specific',
+    allowCrossDocFallback:
+      ctx.attachedDocId
+        ? false
+        : !params.onlyExplicitDocument && analysis.intent === 'document_specific',
     allowStemFallback: !analysis.needsClarification,
     stemMaxResults: 4,
     stemScoreBase: 2.2,

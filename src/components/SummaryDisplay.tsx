@@ -507,6 +507,12 @@ export function SummaryDisplay({
                           </div>
                         )}
 
+                        {concept.aiClarification && (
+                          <p className="ml-6 text-[13.5px] leading-[1.7] text-slate-600 academic-selectable dark:text-slate-300/95">
+                            <ScientificText text={concept.aiClarification} />
+                          </p>
+                        )}
+
                         {concept.examples && concept.examples.length > 0 && (
                           <div className="ml-6 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/40">
                             <p className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300">

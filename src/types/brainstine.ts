@@ -324,7 +324,7 @@ export interface StructuredSummary {
 }
 
 export interface HybridArchitectureMeta {
-  engine: '60/40-hybrid';
+  engine: '50/50-hybrid' | '60/40-hybrid';
   deterministicShare: number;
   aiShare: number;
   provider: string;

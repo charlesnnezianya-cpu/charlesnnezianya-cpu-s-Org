@@ -22,6 +22,7 @@ import {
   validateSummaryEnhancementText,
 } from './hybridIntelligenceEngine.ts';
 import type { GeneratedQuizPayload, StructuredSummary } from '../src/types/brainstine.ts';
+import { buildSummaryPdfBytes } from '../src/lib/pdfExport.ts';
 
 async function startTestServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   const app = createApiApp();
@@ -64,7 +65,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
   assert.ok(simpleSummary.topicOverview.length >= 20, 'Summary should produce a topicOverview');
   assert.ok(simpleSummary.mainConcepts.length >= 2, 'Summary should preserve document mainConcepts');
   assert.ok(simpleSummary.hybridArchitecture, 'Summary must attach hybridArchitecture metadata');
-  assert.equal(simpleSummary.hybridArchitecture?.engine, '60/40-hybrid');
+  assert.equal(simpleSummary.hybridArchitecture?.engine, '50/50-hybrid');
   assert.equal(
     simpleSummary.hybridArchitecture!.deterministicShare + simpleSummary.hybridArchitecture!.aiShare,
     100
@@ -87,7 +88,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     accessToken: null,
   });
   assert.ok(topicExam.questions.length >= 4, `Expected topic exam questions, got ${topicExam.questions.length}`);
-  assert.equal(topicExam.hybridArchitecture.engine, '60/40-hybrid');
+  assert.equal(topicExam.hybridArchitecture.engine, '50/50-hybrid');
   assert.equal(topicExam.hybridArchitecture.groundingMode, 'topic');
   for (const q of topicExam.questions) {
     assert.ok(Array.isArray(q.options), `Question ${q.number} must include options`);
@@ -253,7 +254,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
   assert.ok(tutorRag.sources.length >= 1, 'Tutor RAG should retrieve relevant passage via shared hybrid retriever');
   console.log('Test 5 [Shared Chat/Tutor Hybrid RAG & User Isolation]: PASS');
 
-  // 6. Active 60/40 AI + Deterministic Hybrid Verification (Mocked Groq Provider + Live Express Endpoints)
+  // 6. Active 50/50 AI + Deterministic Hybrid Verification (Mocked Groq Provider + Live Express Endpoints)
   const originalFetch = globalThis.fetch;
   const originalGroqKey = process.env.GROQ_API_KEY_1;
   process.env.GROQ_API_KEY_1 = 'gsk_test_mock_hybrid_key_123456';
@@ -277,7 +278,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
         });
       }
 
-      if (sysText.includes('40% AI Synthesis Layer')) {
+      if (sysText.includes('50% AI Reasoning & Synthesis Layer')) {
         return new Response(
           JSON.stringify({
             choices: [
@@ -406,11 +407,11 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
 
   const srv = await startTestServer();
   try {
-    // 6a: Active 60/40 Hybrid Summary
+    // 6a: Active 50/50 Hybrid Summary
     const aiSummary = await generateHybridSummary('Thermodynamics Notes', 'Physics', sampleDoc, 'detailed');
     assert.equal(aiSummary.generationMode, 'ai');
-    assert.equal(aiSummary.hybridArchitecture?.deterministicShare, 60);
-    assert.equal(aiSummary.hybridArchitecture?.aiShare, 40);
+    assert.equal(aiSummary.hybridArchitecture?.deterministicShare, 50);
+    assert.equal(aiSummary.hybridArchitecture?.aiShare, 50);
 
     // 6b: Independent Topic Quiz/Exam over HTTP (must succeed without files & strip answer keys)
     const topicRes = await originalFetch(`${srv.baseUrl}/api/quizzes/generate`, {
@@ -431,9 +432,9 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     assert.equal(topicRes.status, 200, 'Topic-mode /api/quizzes/generate must succeed with HTTP 200 without uploaded files');
     const topicPayload = (await topicRes.json()) as GeneratedQuizPayload;
     assert.ok(topicPayload.questions.length >= 4);
-    assert.equal(topicPayload.hybridArchitecture?.engine, '60/40-hybrid');
-    assert.equal(topicPayload.hybridArchitecture?.deterministicShare, 60);
-    assert.equal(topicPayload.hybridArchitecture?.aiShare, 40);
+    assert.equal(topicPayload.hybridArchitecture?.engine, '50/50-hybrid');
+    assert.equal(topicPayload.hybridArchitecture?.deterministicShare, 50);
+    assert.equal(topicPayload.hybridArchitecture?.aiShare, 50);
     for (const q of topicPayload.questions) {
       assert.equal(q.correctOptionIndex, undefined, 'Sealed endpoint must never leak correctOptionIndex');
       assert.equal(q.expectedAnswer, undefined, 'Sealed endpoint must never leak expectedAnswer');
@@ -452,7 +453,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     });
     assert.equal(secRes.status, 200, 'Section-filtered summary must succeed with HTTP 200');
     const secPayload = (await secRes.json()) as StructuredSummary;
-    assert.equal(secPayload.hybridArchitecture?.engine, '60/40-hybrid');
+    assert.equal(secPayload.hybridArchitecture?.engine, '50/50-hybrid');
     assert.ok(
       secPayload.markdown.includes('Entropy') || secPayload.markdown.includes('Carnot'),
       'Section-filtered summary must preserve selected Entropy/Carnot section'
@@ -471,7 +472,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     assert.equal(chatStreamRes.status, 200);
     const chatSse = await chatStreamRes.text();
     assert.ok(chatSse.includes('event: start') && chatSse.includes('event: done'));
-    assert.ok(chatSse.includes('"engine":"60/40-hybrid"'), 'Chat SSE done must report 60/40-hybrid engine');
+    assert.ok(chatSse.includes('"engine":"50/50-hybrid"'), 'Chat SSE done must report 50/50-hybrid engine');
 
     // 6e: Legacy /api/summaries/generate stays 404
     const legacyRes = await originalFetch(`${srv.baseUrl}/api/summaries/generate`, {
@@ -480,7 +481,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
       body: JSON.stringify({}),
     });
     assert.equal(legacyRes.status, 404, 'Legacy /api/summaries/generate must remain removed (404)');
-    console.log('Test 6 [Active 60/40 AI+Deterministic Flows & Express HTTP Endpoints]: PASS');
+    console.log('Test 6 [Active 50/50 AI+Deterministic Flows & Express HTTP Endpoints]: PASS');
   } finally {
     await srv.close();
     globalThis.fetch = originalFetch;
@@ -839,7 +840,7 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
           });
         }
 
-        if (sysText.includes('40% AI Synthesis Layer')) {
+        if (sysText.includes('50% AI Reasoning & Synthesis Layer')) {
           return new Response(
             JSON.stringify({
               choices: [
@@ -1275,6 +1276,224 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
       clearGenerationCache();
       if (savedK1 === undefined) delete process.env.GROQ_API_KEY_1;
       else process.env.GROQ_API_KEY_1 = savedK1;
+    }
+  }
+
+  // 10. Source Isolation (Topic Quiz, General vs Document Chat/Tutor), Repeat Quiz Variation, & Summary Synthesis + PDF
+  {
+    const origFetch10 = globalThis.fetch;
+    const savedK10 = process.env.GROQ_API_KEY_1;
+    process.env.GROQ_API_KEY_1 = 'gsk_test_isolation_key1_12345';
+    resetGroqRotationState();
+    clearGenerationCache();
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('api.groq.com/openai/v1/chat/completions')) {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+        const sysText = String(body?.messages?.[0]?.content || '');
+        if (sysText.includes('50% AI Reasoning & Synthesis Layer')) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      enhancedOverview:
+                        'Thermodynamics unites internal energy conservation and entropy laws governing reversible and real heat engines.',
+                      conceptEnhancements: [
+                        {
+                          heading: 'Thermodynamics & First Law',
+                          polishedClarification:
+                            'Internal energy varies directly with net thermal transfer and mechanical work while enthalpy tracks constant-pressure heat exchange.',
+                        },
+                      ],
+                      difficultClarifications: [],
+                      enhancedTakeaways: ['Energy conservation constrains every physical process.'],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: 'General academic explanation completed accurately.',
+                    suggestedTitle: 'General Concept',
+                    subjectArea: 'Chemistry',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return origFetch10(input, init);
+    }) as typeof fetch;
+
+    const isoServer = await startTestServer();
+    try {
+      // 10a: Topic quiz "Atoms" with stale Kekule benzene text must remain 100% isolated from stale sourceText
+      delete process.env.GROQ_API_KEY_1;
+      const topicIsolationRes = await origFetch10(`${isoServer.baseUrl}/api/quizzes/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceMode: 'topic',
+          topicTitle: 'Atoms',
+          sourceText:
+            'Kekule structure of benzene uses alternating single and double carbon bonds in a conjugated aromatic ring.',
+          materialId: 'stale-organic-pdf',
+          useLibraryContext: false,
+          questionCount: 5,
+          difficulty: 'intermediate',
+          assessmentMode: 'practice',
+        }),
+      });
+      assert.equal(topicIsolationRes.status, 200);
+      const topicIsoPayload = (await topicIsolationRes.json()) as GeneratedQuizPayload;
+      assert.equal(topicIsoPayload.hybridArchitecture?.groundingMode, 'topic');
+      assert.ok(
+        topicIsoPayload.questions.every(
+          (q) => !q.question.toLowerCase().includes('kekule') && !q.question.toLowerCase().includes('benzene')
+        ),
+        'Topic quiz must NEVER leak stale sourceText from previously viewed PDFs'
+      );
+
+      // 10b: General Chat & Attached-Doc Chat strict boundary over HTTP
+      process.env.GROQ_API_KEY_1 = 'gsk_test_isolation_key1_12345';
+      const generalChatRes = await origFetch10(`${isoServer.baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'How do Kekule resonance rings behave?',
+          studyMaterials: [
+            {
+              id: 'hidden-kekule',
+              userId: 'user-iso',
+              title: 'Organic Benzene.pdf',
+              extractedText: 'Kekule aromatic ring resonance stabilization energy in benzene.',
+            },
+          ],
+          userId: 'user-iso',
+        }),
+      });
+      assert.equal(generalChatRes.status, 200);
+      const generalChatData = (await generalChatRes.json()) as {
+        ragMeta?: { searchedDocumentsCount: number; knowledgeSource: string };
+      };
+      assert.equal(
+        generalChatData.ragMeta?.searchedDocumentsCount,
+        0,
+        'General Chat without attached document must NOT search unattached library materials'
+      );
+      assert.equal(generalChatData.ragMeta?.knowledgeSource, 'general_knowledge');
+
+      const attachedChatRes = await origFetch10(`${isoServer.baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Explain Kekule benzene resonance rings',
+          attachedDocumentId: 'doc-thermo',
+          studyMaterials: [
+            {
+              id: 'doc-thermo',
+              userId: 'user-iso',
+              title: 'Thermo.pdf',
+              extractedText: sampleDoc,
+            },
+            {
+              id: 'doc-organic',
+              userId: 'user-iso',
+              title: 'Organic.pdf',
+              extractedText: 'Kekule structure of benzene with six carbons and conjugated pi electrons.',
+            },
+          ],
+          userId: 'user-iso',
+        }),
+      });
+      assert.equal(attachedChatRes.status, 200);
+      const attachedChatData = (await attachedChatRes.json()) as {
+        sources: Array<{ documentId: string }>;
+        ragMeta?: { searchedDocumentsCount: number };
+      };
+      assert.equal(attachedChatData.ragMeta?.searchedDocumentsCount, 1, 'Attached mode must restrict search strictly to attached document');
+      assert.equal(attachedChatData.sources.length, 0, 'Must never cross-mix Organic.pdf when Thermo.pdf is attached');
+
+      // 10c: Repeat quiz attempt per-user stem variation + user isolation
+      delete process.env.GROQ_API_KEY_1;
+      const multiSectionNotes = Array.from({ length: 12 }, (_, idx) => {
+        const topics = [
+          'Atomic Structure: Protons carry a positive charge inside the dense atomic nucleus while electrons occupy quantized orbitals.',
+          'Isotopes: Isotopes are atoms of the same element sharing equal proton counts but differing in neutron number.',
+          'Covalent Bonding: Covalent bonding forms when nonmetal atoms share valence electron pairs to stabilize outer shells.',
+          'Ionic Lattice: Ionic compounds form electrostatic crystal lattices through complete electron transfer between metals and nonmetals.',
+          'Stoichiometry: Stoichiometry calculates molar ratios connecting balanced reactant mass to product yield.',
+          'Chemical Equilibrium: Dynamic equilibrium occurs when forward reaction rate equals reverse reaction rate in closed vessels.',
+          'Acids and Bases: Bronsted-Lowry acids donate protons while bases accept protons during conjugate pair transfer.',
+          'Thermochemistry: Exothermic reactions release net enthalpy to the surroundings whereas endothermic reactions absorb heat.',
+          'Electrochemistry: Galvanic cells convert spontaneous redox free energy into electrical potential across anode and cathode.',
+          'Reaction Kinetics: Catalysts lower activation energy barriers without altering overall thermodynamic equilibrium constants.',
+          'Ideal Gas Law: Gas pressure scales proportionally with Kelvin temperature and molar density at fixed volume.',
+          'Periodic Trends: Ionization energy increases across periods as effective nuclear charge strengthens valence attraction.',
+        ];
+        return `[Page ${idx + 1}]\n## Section ${idx + 1}\n${topics[idx]}`;
+      }).join('\n\n');
+
+      const attempt1UserA = await generateHybridAssessmentQuestions({
+        sourceMode: 'material',
+        sourceText: multiSectionNotes,
+        topicTitle: 'General Chemistry Mastery',
+        questionCount: 5,
+        difficulty: 'mixed',
+        assessmentMode: 'practice',
+        userId: 'student-repeat-a',
+      });
+      const attempt2UserA = await generateHybridAssessmentQuestions({
+        sourceMode: 'material',
+        sourceText: multiSectionNotes,
+        topicTitle: 'General Chemistry Mastery',
+        questionCount: 5,
+        difficulty: 'mixed',
+        assessmentMode: 'practice',
+        userId: 'student-repeat-a',
+      });
+      const stems1A = attempt1UserA.questions.map((q) => q.question);
+      const stems2A = attempt2UserA.questions.map((q) => q.question);
+      const identicalPosCount = stems1A.filter((s, idx) => stems2A[idx] === s).length;
+      assert.ok(
+        identicalPosCount < stems1A.length,
+        'Repeat quiz attempt for same user must vary question set/order instead of repeating identically'
+      );
+
+      // 10d: Summary conceptual synthesis rendering + valid PDF export
+      process.env.GROQ_API_KEY_1 = 'gsk_test_isolation_key1_12345';
+      const richSummary = await generateHybridSummary('Thermodynamics Notes', 'Physics', sampleDoc, 'detailed');
+      assert.ok(
+        richSummary.markdown.includes('Internal energy varies directly with net thermal transfer'),
+        'Synthesized clarification prose must render inside summary markdown'
+      );
+      assert.ok(!/AI Clarification/i.test(richSummary.markdown), 'Markdown must never expose internal AI Clarification label');
+      const pdfBytes = buildSummaryPdfBytes(richSummary);
+      const pdfHeader = new TextDecoder().decode(pdfBytes.slice(0, 8));
+      assert.ok(pdfHeader.startsWith('%PDF-1.'), `Exported summary PDF must have valid PDF header (got ${pdfHeader})`);
+      assert.ok(pdfBytes.byteLength > 800, 'Exported summary PDF must contain complete document stream');
+
+      console.log('Test 10 [Source Isolation, Repeat Quiz Variation, Summary Synthesis & PDF Export]: PASS');
+    } finally {
+      await isoServer.close();
+      globalThis.fetch = origFetch10;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedK10 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedK10;
     }
   }
 

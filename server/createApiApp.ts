@@ -369,6 +369,7 @@ async function buildAiChatParts(
     imageAction?: ImageActionType;
     explanationStyle?: 'default' | 'shorter' | 'simpler' | 'detailed';
     needsTitle?: boolean;
+    allowLibrarySearch?: boolean;
   },
   authHeader?: string | string[]
 ) {
@@ -397,6 +398,7 @@ async function buildAiChatParts(
     authHeader,
     hasImage: Boolean(validatedImage),
     explanationStyle: body.explanationStyle || 'default',
+    onlyExplicitDocument: !body.allowLibrarySearch,
   });
 
   const styleDirective =
@@ -492,6 +494,7 @@ async function buildAiTutorParts(
     userId?: string | null;
     image?: { data?: string; mimeType?: string } | null;
     imageAction?: ImageActionType;
+    allowLibrarySearch?: boolean;
   },
   authHeader?: string | string[]
 ) {
@@ -528,6 +531,7 @@ async function buildAiTutorParts(
     userId: body.userId || null,
     authHeader,
     hasImage: Boolean(validatedImage),
+    onlyExplicitDocument: !body.allowLibrarySearch,
   });
 
   const modeGuide =
@@ -1751,15 +1755,30 @@ export function createApiApp() {
           ? Math.min(180, Math.max(5, Number(timeLimitMinutes) || 20))
           : null;
 
+      const resolvedUseLibrary = mode === 'topic' ? Boolean(useLibraryContext) : false;
+      const isolatedSourceText = mode === 'topic' && !resolvedUseLibrary ? '' : cleanSource;
+      const isolatedMaterialId =
+        mode === 'topic' && !resolvedUseLibrary
+          ? null
+          : typeof materialId === 'string' && materialId.trim()
+            ? materialId.trim()
+            : null;
+      const isolatedSummaryId =
+        mode === 'topic' && !resolvedUseLibrary
+          ? null
+          : typeof summaryId === 'string' && summaryId.trim()
+            ? summaryId.trim()
+            : null;
+
       const safeTitle = cleanTitle || 'Document Assessment';
       const hybridAssessment = await generateHybridAssessmentQuestions({
         sourceMode: mode,
-        sourceText: cleanSource,
+        sourceText: isolatedSourceText,
         topicTitle: safeTitle,
         questionCount: totalCount,
         difficulty: validDifficulty,
         assessmentMode: resolvedAssessmentMode,
-        useLibraryContext: Boolean(useLibraryContext),
+        useLibraryContext: resolvedUseLibrary,
         userId: caller.userId,
         accessToken: caller.accessToken,
       });
@@ -1778,8 +1797,8 @@ export function createApiApp() {
         title: safeTitle,
         subjectArea: hybridAssessment.subjectArea,
         sourceMode: mode,
-        materialId: typeof materialId === 'string' && materialId.trim() ? materialId.trim() : null,
-        summaryId: typeof summaryId === 'string' && summaryId.trim() ? summaryId.trim() : null,
+        materialId: isolatedMaterialId,
+        summaryId: isolatedSummaryId,
         format: validFormat,
         difficulty: validDifficulty,
         assessmentMode: resolvedAssessmentMode,

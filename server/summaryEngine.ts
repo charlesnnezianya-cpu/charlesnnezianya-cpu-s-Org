@@ -110,6 +110,9 @@ export function buildDocumentSummaryMarkdown(
           }
         }
       }
+      if (item.aiClarification && item.aiClarification.trim()) {
+        lines.push('', item.aiClarification.trim());
+      }
       if (item.examples && item.examples.length > 0) {
         lines.push('**Examples:**');
         for (const ex of item.examples) {
