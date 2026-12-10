@@ -457,10 +457,10 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
           </svg>
 
           {/* Desktop Full-Bleed Centered 3D Brain Stage (prevents any bounding-box clipping of rings or pedestal) */}
-          <div className="relative z-10 mx-auto grid w-full max-w-[1440px] grid-cols-1 items-center gap-3 px-4 pt-1.5 pb-10 min-[390px]:gap-4 min-[390px]:pt-2.5 sm:gap-5 sm:px-6 sm:pt-6 sm:pb-12 lg:min-h-[680px] lg:grid-cols-[1fr_1.35fr_1fr] lg:gap-4 lg:px-10 lg:py-10">
+          <div className="relative z-10 mx-auto grid w-full max-w-[1440px] grid-cols-1 items-center gap-2.5 px-4 pt-1.5 pb-10 min-[390px]:gap-3 min-[390px]:pt-2 sm:gap-5 sm:px-6 sm:pt-6 sm:pb-12 lg:min-h-[680px] lg:grid-cols-[1fr_1.35fr_1fr] lg:gap-4 lg:px-10 lg:py-10">
             {/* CENTER (Desktop full-bleed layer centered at 50%/50%, Mobile 1st element edge-to-edge) */}
             <div className="order-1 -mx-4 flex items-center justify-center sm:mx-0 lg:pointer-events-auto lg:absolute lg:inset-0 lg:z-0 lg:mx-0">
-              <div className="relative mx-auto flex h-[clamp(245px,40svh,345px)] w-full items-center justify-center sm:h-[410px] md:h-[460px] lg:h-full lg:w-full">
+              <div className="relative mx-auto flex h-[clamp(240px,38svh,335px)] w-full items-center justify-center sm:h-[410px] md:h-[460px] lg:h-full lg:w-full">
                 {/* Fallback / initial render keeps composition balanced immediately */}
                 <div
                   className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ${
@@ -507,11 +507,11 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                   Your AI-powered study companion for summaries, quizzes, exams and more.
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap min-[390px]:mt-5 sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
+                <div className="mt-3 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap min-[390px]:mt-3.5 sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
                   <button
                     type="button"
                     onClick={() => onOpenAuth('signup')}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-3.5 py-2.5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(79,70,229,0.45)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-6 sm:py-3"
+                    className="inline-flex min-h-[46px] flex-[1.35] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_rgba(79,70,229,0.52)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-6 sm:py-3"
                   >
                     <span>Get Started Free</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -520,7 +520,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                   <button
                     type="button"
                     onClick={handleWatchShowcase}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl border border-blue-400/35 bg-[#0B1739]/85 px-3.5 py-2.5 text-sm font-semibold text-slate-100 shadow-[inset_0_1px_0_rgba(147,197,253,0.16)] transition-colors hover:border-sky-400/60 hover:bg-[#11214F] whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-5 sm:py-3"
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl border border-blue-400/25 bg-[#0A1433]/65 px-3 py-2.5 text-sm font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(147,197,253,0.12)] transition-colors hover:border-sky-400/55 hover:bg-[#11214F] hover:text-white whitespace-nowrap shrink-0 min-[380px]:px-4 min-[420px]:flex-none sm:px-5 sm:py-3 sm:font-semibold"
                   >
                     <Play className="h-3.5 w-3.5 fill-current text-sky-300" aria-hidden="true" />
                     <span>Watch Demo</span>
@@ -530,7 +530,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
             </div>
 
             {/* RIGHT SIDE (Desktop) / 3rd on Mobile: Four Vertically Arranged Glassmorphic Feature Cards */}
-            <div className="relative z-10 order-3 mt-5 flex flex-col justify-center sm:mt-0 lg:order-3 lg:col-start-3 lg:items-end">
+            <div className="relative z-10 order-3 mt-1.5 flex flex-col justify-center min-[390px]:mt-2 sm:mt-0 lg:order-3 lg:col-start-3 lg:items-end">
               <div className="grid w-full grid-cols-1 gap-3.5 sm:grid-cols-2 lg:flex lg:w-full lg:max-w-[300px] lg:flex-col">
                 {HERO_FEATURE_CARDS.map((card) => {
                   const accent = cardAccentStyles[card.accent];
