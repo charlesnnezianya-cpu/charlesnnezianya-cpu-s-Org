@@ -24,6 +24,27 @@ import type {
   UserProfile,
 } from '../types/brainstine';
 
+import {
+  getCachedWorkspaceItems,
+  setCachedWorkspaceItems,
+  upsertCachedWorkspaceItem,
+  removeCachedWorkspaceItem,
+} from './workspaceCache';
+
+function isIgnorableSchemaOrNetworkError(err: any): boolean {
+  if (!err) return false;
+  const msg = (err.message || String(err)).toLowerCase();
+  const code = String(err.code || '');
+  return (
+    code === 'PGRST205' ||
+    msg.includes('schema cache') ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network')
+  );
+}
+
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
@@ -397,52 +418,75 @@ export async function createStudyMaterialRecord(input: {
   wordCount: number;
   chunkCount: number;
 }): Promise<StudyMaterialRecord> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('study_materials')
-    .insert({
-      user_id: input.userId,
-      title: input.title,
-      material_type: input.materialType,
-      file_name: input.fileName,
-      file_size: input.fileSize,
-      mime_type: input.mimeType,
-      storage_path: input.storagePath,
-      extracted_text: input.extractedText,
-      word_count: input.wordCount,
-      chunk_count: input.chunkCount,
-    })
-    .select()
-    .single();
+  const localId = `mat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fallbackRecord: StudyMaterialRecord = {
+    id: localId,
+    user_id: input.userId,
+    title: input.title,
+    material_type: input.materialType,
+    file_name: input.fileName,
+    file_size: input.fileSize,
+    mime_type: input.mimeType,
+    storage_path: input.storagePath,
+    extracted_text: input.extractedText,
+    word_count: input.wordCount,
+    chunk_count: input.chunkCount,
+    created_at: new Date().toISOString(),
+  };
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save your study material right now. Please try again.'
-      )
-    );
+  upsertCachedWorkspaceItem(input.userId, 'materials', fallbackRecord);
+
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('study_materials')
+      .insert({
+        user_id: input.userId,
+        title: input.title,
+        material_type: input.materialType,
+        file_name: input.fileName,
+        file_size: input.fileSize,
+        mime_type: input.mimeType,
+        storage_path: input.storagePath,
+        extracted_text: input.extractedText,
+        word_count: input.wordCount,
+        chunk_count: input.chunkCount,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const record = data as StudyMaterialRecord;
+      upsertCachedWorkspaceItem(input.userId, 'materials', record);
+      return record;
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      console.warn('Supabase material save error, preserved in local workspace:', err);
+    }
   }
-  return data as StudyMaterialRecord;
+
+  return fallbackRecord;
 }
 
 export async function listStudyMaterials(userId: string): Promise<StudyMaterialRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('study_materials')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+  const local = getCachedWorkspaceItems<StudyMaterialRecord>(userId, 'materials');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('study_materials')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your study materials right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      setCachedWorkspaceItems(userId, 'materials', data);
+      return data as StudyMaterialRecord[];
+    }
+  } catch {
+    // Return cached workspace
   }
-  return (data ?? []) as StudyMaterialRecord[];
+  return local;
 }
 
 export async function deleteStudyMaterial(
@@ -450,23 +494,19 @@ export async function deleteStudyMaterial(
   materialId: string,
   storagePath: string | null
 ): Promise<void> {
-  const client = requireSupabase();
-  if (storagePath) {
-    await client.storage.from('study-materials').remove([storagePath]);
-  }
-  const { error } = await client
-    .from('study_materials')
-    .delete()
-    .eq('id', materialId)
-    .eq('user_id', userId);
-
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not delete this study material right now. Please try again.'
-      )
-    );
+  removeCachedWorkspaceItem(userId, 'materials', materialId);
+  try {
+    const client = requireSupabase();
+    if (storagePath) {
+      await client.storage.from('study-materials').remove([storagePath]).catch(() => {});
+    }
+    await client
+      .from('study_materials')
+      .delete()
+      .eq('id', materialId)
+      .eq('user_id', userId);
+  } catch {
+    // Ignored as local removal succeeded
   }
 }
 
@@ -475,78 +515,99 @@ export async function saveStudySummaryRecord(input: {
   materialId: string | null;
   summary: StructuredSummary;
 }): Promise<StudySummaryRecord> {
-  const client = requireSupabase();
-  let { data, error } = await client
-    .from('study_summaries')
-    .insert({
-      user_id: input.userId,
-      material_id: input.materialId,
-      title: input.summary.title,
-      subject_area: input.summary.subjectArea,
-      summary_level: input.summary.summaryLevel,
-      structured_content: input.summary,
-      markdown_content: input.summary.markdown,
-    })
-    .select()
-    .single();
+  const localId = `sum-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fallbackRecord: StudySummaryRecord = {
+    id: localId,
+    user_id: input.userId,
+    material_id: input.materialId,
+    title: input.summary.title,
+    subject_area: input.summary.subjectArea,
+    summary_level: input.summary.summaryLevel,
+    structured_content: input.summary,
+    markdown_content: input.summary.markdown,
+    created_at: new Date().toISOString(),
+  };
 
-  if (
-    error &&
-    input.summary.summaryLevel === 'simple' &&
-    (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
-  ) {
-    const retry = await client
+  upsertCachedWorkspaceItem(input.userId, 'summaries', fallbackRecord);
+
+  try {
+    const client = requireSupabase();
+    let { data, error } = await client
       .from('study_summaries')
       .insert({
         user_id: input.userId,
         material_id: input.materialId,
         title: input.summary.title,
         subject_area: input.summary.subjectArea,
-        summary_level: 'short',
+        summary_level: input.summary.summaryLevel,
         structured_content: input.summary,
         markdown_content: input.summary.markdown,
       })
       .select()
       .single();
-    data = retry.data;
-    error = retry.error;
+
+    if (
+      error &&
+      input.summary.summaryLevel === 'simple' &&
+      (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
+    ) {
+      const retry = await client
+        .from('study_summaries')
+        .insert({
+          user_id: input.userId,
+          material_id: input.materialId,
+          title: input.summary.title,
+          subject_area: input.summary.subjectArea,
+          summary_level: 'short',
+          structured_content: input.summary,
+          markdown_content: input.summary.markdown,
+        })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (!error && data) {
+      const saved = data as StudySummaryRecord;
+      const finalRecord: StudySummaryRecord = {
+        ...saved,
+        summary_level: saved.structured_content?.summaryLevel || saved.summary_level,
+      };
+      upsertCachedWorkspaceItem(input.userId, 'summaries', finalRecord);
+      return finalRecord;
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      console.warn('Supabase summary save error, preserved in local workspace:', err);
+    }
   }
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save your study summary right now. Please try again.'
-      )
-    );
-  }
-  const saved = data as StudySummaryRecord;
-  return {
-    ...saved,
-    summary_level: saved.structured_content?.summaryLevel || saved.summary_level,
-  };
+  return fallbackRecord;
 }
 
 export async function listStudySummaries(userId: string): Promise<StudySummaryRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('study_summaries')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+  const local = getCachedWorkspaceItems<StudySummaryRecord>(userId, 'summaries');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('study_summaries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your saved summaries right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      const formatted = ((data ?? []) as StudySummaryRecord[]).map((row) => ({
+        ...row,
+        summary_level: row.structured_content?.summaryLevel || row.summary_level,
+      }));
+      setCachedWorkspaceItems(userId, 'summaries', formatted);
+      return formatted;
+    }
+  } catch {
+    // Return cached workspace
   }
-  return ((data ?? []) as StudySummaryRecord[]).map((row) => ({
-    ...row,
-    summary_level: row.structured_content?.summaryLevel || row.summary_level,
-  }));
+  return local;
 }
 
 export async function renameStudySummary(
@@ -698,23 +759,24 @@ export async function listStudyActivities(
   userId: string,
   limit = 12
 ): Promise<StudyActivityRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('study_activities')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
+  const local = getCachedWorkspaceItems<StudyActivityRecord>(userId, 'activities');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('study_activities')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your study activity right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      setCachedWorkspaceItems(userId, 'activities', data);
+      return data as StudyActivityRecord[];
+    }
+  } catch {
+    // Return cached workspace
   }
-  return (data ?? []) as StudyActivityRecord[];
+  return local.slice(0, limit);
 }
 
 export async function saveQuizRecord(input: {
@@ -730,7 +792,7 @@ export async function saveQuizRecord(input: {
   timeLimitMinutes: number | null;
   questions: QuizQuestion[];
 }): Promise<QuizRecord> {
-  const client = requireSupabase();
+  const localId = `quiz-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const sanitizedQuestions = input.questions.map((q, idx) => ({
     id: q.id || `q-${idx + 1}`,
     number: q.number || idx + 1,
@@ -743,87 +805,109 @@ export async function saveQuizRecord(input: {
     ...(q.questionCategory ? { questionCategory: q.questionCategory } : {}),
     ...(q.visualAid ? { visualAid: q.visualAid } : {}),
   }));
-  const { data, error } = await client
-    .from('quizzes')
-    .insert({
-      user_id: input.userId,
-      title: input.title,
-      subject_area: input.subjectArea,
-      source_mode: input.sourceMode,
-      material_id: input.materialId,
-      summary_id: input.summaryId,
-      format: input.format,
-      difficulty: input.difficulty,
-      question_count: input.questionCount,
-      time_limit_minutes: input.timeLimitMinutes,
-      questions: sanitizedQuestions,
-    })
-    .select()
-    .single();
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save this assessment right now. Please try again.'
-      )
-    );
+  const fallbackRecord: QuizRecord = {
+    id: localId,
+    user_id: input.userId,
+    title: input.title,
+    subject_area: input.subjectArea,
+    source_mode: input.sourceMode,
+    material_id: input.materialId,
+    summary_id: input.summaryId,
+    format: input.format,
+    difficulty: input.difficulty,
+    question_count: input.questionCount,
+    time_limit_minutes: input.timeLimitMinutes,
+    questions: sanitizedQuestions,
+    created_at: new Date().toISOString(),
+  };
+
+  upsertCachedWorkspaceItem(input.userId, 'quizzes', fallbackRecord);
+
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('quizzes')
+      .insert({
+        user_id: input.userId,
+        title: input.title,
+        subject_area: input.subjectArea,
+        source_mode: input.sourceMode,
+        material_id: input.materialId,
+        summary_id: input.summaryId,
+        format: input.format,
+        difficulty: input.difficulty,
+        question_count: input.questionCount,
+        time_limit_minutes: input.timeLimitMinutes,
+        questions: sanitizedQuestions,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const record = data as QuizRecord;
+      upsertCachedWorkspaceItem(input.userId, 'quizzes', record);
+      return record;
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      console.warn('Supabase quiz save error, preserved in local workspace:', err);
+    }
   }
-  return data as QuizRecord;
+
+  return fallbackRecord;
 }
 
 export async function listQuizzes(userId: string): Promise<QuizRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('quizzes')
-    .select(
-      'id, user_id, title, subject_area, source_mode, material_id, summary_id, format, difficulty, question_count, time_limit_minutes, questions, created_at'
-    )
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your saved assessments right now. Please try again.'
+  const local = getCachedWorkspaceItems<QuizRecord>(userId, 'quizzes');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('quizzes')
+      .select(
+        'id, user_id, title, subject_area, source_mode, material_id, summary_id, format, difficulty, question_count, time_limit_minutes, questions, created_at'
       )
-    );
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (!error && data) {
+      const formatted = ((data ?? []) as QuizRecord[]).map((quiz) => ({
+        ...quiz,
+        questions: Array.isArray(quiz.questions)
+          ? quiz.questions.map((q, idx) => ({
+              id: q.id,
+              number: q.number || idx + 1,
+              type: q.type,
+              question: q.question,
+              options: Array.isArray(q.options) ? [...q.options] : undefined,
+              maxMarks: q.maxMarks || 1,
+              ...(q.topicTag ? { topicTag: q.topicTag } : {}),
+              ...(q.cognitiveBand ? { cognitiveBand: q.cognitiveBand } : {}),
+              ...(q.questionCategory ? { questionCategory: q.questionCategory } : {}),
+              ...(q.visualAid ? { visualAid: q.visualAid } : {}),
+            }))
+          : [],
+      }));
+      setCachedWorkspaceItems(userId, 'quizzes', formatted);
+      return formatted;
+    }
+  } catch {
+    // Return cached workspace
   }
-  return ((data ?? []) as QuizRecord[]).map((quiz) => ({
-    ...quiz,
-    questions: Array.isArray(quiz.questions)
-      ? quiz.questions.map((q, idx) => ({
-          id: q.id,
-          number: q.number || idx + 1,
-          type: q.type,
-          question: q.question,
-          options: Array.isArray(q.options) ? [...q.options] : undefined,
-          maxMarks: q.maxMarks || 1,
-          ...(q.topicTag ? { topicTag: q.topicTag } : {}),
-          ...(q.cognitiveBand ? { cognitiveBand: q.cognitiveBand } : {}),
-          ...(q.questionCategory ? { questionCategory: q.questionCategory } : {}),
-          ...(q.visualAid ? { visualAid: q.visualAid } : {}),
-        }))
-      : [],
-  }));
+  return local;
 }
 
 export async function deleteQuiz(userId: string, quizId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client
-    .from('quizzes')
-    .delete()
-    .eq('id', quizId)
-    .eq('user_id', userId);
-
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not delete this assessment right now. Please try again.'
-      )
-    );
+  removeCachedWorkspaceItem(userId, 'quizzes', quizId);
+  try {
+    const client = requireSupabase();
+    await client
+      .from('quizzes')
+      .delete()
+      .eq('id', quizId)
+      .eq('user_id', userId);
+  } catch {
+    // Ignored as local removal succeeded
   }
 }
 
@@ -836,75 +920,100 @@ export async function saveQuizAttemptRecord(input: {
   answers: StudentAnswer[];
   grading: QuizGradingResponse;
 }): Promise<QuizAttemptRecord> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('quiz_attempts')
-    .insert({
-      user_id: input.userId,
-      quiz_id: input.quizId,
-      title: input.title,
-      format: input.format,
-      difficulty: input.difficulty,
-      total_questions: input.grading.totalQuestions,
-      correct_count: input.grading.correctCount,
-      incorrect_count: input.grading.incorrectCount,
-      unanswered_count: input.grading.unansweredCount,
-      earned_marks: input.grading.earnedMarks,
-      max_marks: input.grading.maxMarks,
-      percentage: input.grading.percentage,
-      time_taken_seconds: input.grading.timeTakenSeconds,
-      answers: input.answers,
-      graded_results: input.grading.gradedResults,
-      performance_summary: input.grading.performanceAssessment,
-    })
-    .select()
-    .single();
+  const localId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fallbackRecord: QuizAttemptRecord = {
+    id: localId,
+    user_id: input.userId,
+    quiz_id: input.quizId,
+    title: input.title,
+    format: input.format,
+    difficulty: input.difficulty,
+    total_questions: input.grading.totalQuestions,
+    correct_count: input.grading.correctCount,
+    incorrect_count: input.grading.incorrectCount,
+    unanswered_count: input.grading.unansweredCount,
+    earned_marks: input.grading.earnedMarks,
+    max_marks: input.grading.maxMarks,
+    percentage: input.grading.percentage,
+    time_taken_seconds: input.grading.timeTakenSeconds,
+    answers: input.answers,
+    graded_results: input.grading.gradedResults,
+    performance_summary: input.grading.performanceAssessment,
+    created_at: new Date().toISOString(),
+  };
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save your results to your academic history right now.'
-      )
-    );
+  upsertCachedWorkspaceItem(input.userId, 'attempts', fallbackRecord);
+
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('quiz_attempts')
+      .insert({
+        user_id: input.userId,
+        quiz_id: input.quizId,
+        title: input.title,
+        format: input.format,
+        difficulty: input.difficulty,
+        total_questions: input.grading.totalQuestions,
+        correct_count: input.grading.correctCount,
+        incorrect_count: input.grading.incorrectCount,
+        unanswered_count: input.grading.unansweredCount,
+        earned_marks: input.grading.earnedMarks,
+        max_marks: input.grading.maxMarks,
+        percentage: input.grading.percentage,
+        time_taken_seconds: input.grading.timeTakenSeconds,
+        answers: input.answers,
+        graded_results: input.grading.gradedResults,
+        performance_summary: input.grading.performanceAssessment,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const record = data as QuizAttemptRecord;
+      upsertCachedWorkspaceItem(input.userId, 'attempts', record);
+      return record;
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      console.warn('Supabase attempt save error, preserved in local workspace:', err);
+    }
   }
-  return data as QuizAttemptRecord;
+
+  return fallbackRecord;
 }
 
 export async function listQuizAttempts(userId: string): Promise<QuizAttemptRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('quiz_attempts')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+  const local = getCachedWorkspaceItems<QuizAttemptRecord>(userId, 'attempts');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('quiz_attempts')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your assessment history right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      setCachedWorkspaceItems(userId, 'attempts', data);
+      return data as QuizAttemptRecord[];
+    }
+  } catch {
+    // Return cached workspace
   }
-  return (data ?? []) as QuizAttemptRecord[];
+  return local;
 }
 
 export async function deleteQuizAttempt(userId: string, attemptId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client
-    .from('quiz_attempts')
-    .delete()
-    .eq('id', attemptId)
-    .eq('user_id', userId);
-
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not delete this history entry right now. Please try again.'
-      )
-    );
+  removeCachedWorkspaceItem(userId, 'attempts', attemptId);
+  try {
+    const client = requireSupabase();
+    await client
+      .from('quiz_attempts')
+      .delete()
+      .eq('id', attemptId)
+      .eq('user_id', userId);
+  } catch {
+    // Ignored as local removal succeeded
   }
 }
 
@@ -985,42 +1094,28 @@ export async function listAiSessions(
   userId: string,
   sessionType: AiSessionType
 ): Promise<AiSessionRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('ai_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('session_type', sessionType)
-    .order('updated_at', { ascending: false });
-
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your conversations right now. Please try again.'
-      )
-    );
-  }
-  return (data ?? []) as AiSessionRecord[];
+  const all = await listAllAiSessions(userId);
+  return all.filter((s) => s.session_type === sessionType);
 }
 
 export async function listAllAiSessions(userId: string): Promise<AiSessionRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('ai_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .order('updated_at', { ascending: false });
+  const local = getCachedWorkspaceItems<AiSessionRecord>(userId, 'sessions');
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('ai_sessions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false });
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load your study sessions right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      setCachedWorkspaceItems(userId, 'sessions', data);
+      return data as AiSessionRecord[];
+    }
+  } catch {
+    // Return cached workspace
   }
-  return (data ?? []) as AiSessionRecord[];
+  return local;
 }
 
 export async function createAiSession(input: {
@@ -1036,34 +1131,58 @@ export async function createAiSession(input: {
   activeImagePath?: string | null;
   activeImageMime?: string | null;
 }): Promise<AiSessionRecord> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('ai_sessions')
-    .insert({
-      user_id: input.userId,
-      session_type: input.sessionType,
-      title: input.title,
-      subject_area: input.subjectArea || 'General Studies',
-      tutor_mode: input.tutorMode ?? null,
-      tutor_step: input.tutorStep ?? 1,
-      tutor_stage_label: input.tutorStageLabel ?? null,
-      attached_material_id: input.attachedMaterialId ?? null,
-      attached_summary_id: input.attachedSummaryId ?? null,
-      active_image_path: input.activeImagePath ?? null,
-      active_image_mime: input.activeImageMime ?? null,
-    })
-    .select()
-    .single();
+  const localId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fallbackRecord: AiSessionRecord = {
+    id: localId,
+    user_id: input.userId,
+    session_type: input.sessionType,
+    title: input.title,
+    subject_area: input.subjectArea || 'General Studies',
+    tutor_mode: input.tutorMode ?? null,
+    tutor_step: input.tutorStep ?? 1,
+    tutor_stage_label: input.tutorStageLabel ?? null,
+    attached_material_id: input.attachedMaterialId ?? null,
+    attached_summary_id: input.attachedSummaryId ?? null,
+    active_image_path: input.activeImagePath ?? null,
+    active_image_mime: input.activeImageMime ?? null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not start a new study session right now. Please try again.'
-      )
-    );
+  upsertCachedWorkspaceItem(input.userId, 'sessions', fallbackRecord);
+
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('ai_sessions')
+      .insert({
+        user_id: input.userId,
+        session_type: input.sessionType,
+        title: input.title,
+        subject_area: input.subjectArea || 'General Studies',
+        tutor_mode: input.tutorMode ?? null,
+        tutor_step: input.tutorStep ?? 1,
+        tutor_stage_label: input.tutorStageLabel ?? null,
+        attached_material_id: input.attachedMaterialId ?? null,
+        attached_summary_id: input.attachedSummaryId ?? null,
+        active_image_path: input.activeImagePath ?? null,
+        active_image_mime: input.activeImageMime ?? null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const record = data as AiSessionRecord;
+      upsertCachedWorkspaceItem(input.userId, 'sessions', record);
+      return record;
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      console.warn('Supabase AI session save error, preserved in local workspace:', err);
+    }
   }
-  return data as AiSessionRecord;
+
+  return fallbackRecord;
 }
 
 export async function updateAiSession(

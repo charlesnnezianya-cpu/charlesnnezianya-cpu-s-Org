@@ -498,7 +498,11 @@ function stripEnvWrappingQuotes(raw: string): string {
   return trimmed;
 }
 
-export function getSupabaseServerConfig(): { url: string; anonKey: string } | null {
+export function getSupabaseServerConfig(): {
+  url: string;
+  anonKey: string;
+  serviceRoleKey?: string;
+} | null {
   const rawUrl = stripEnvWrappingQuotes(
     process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || ''
   ).replace(/\/+$/, '');
@@ -517,7 +521,14 @@ export function getSupabaseServerConfig(): { url: string; anonKey: string } | nu
   } catch {
     return null;
   }
-  return { url: rawUrl, anonKey };
+  const serviceRoleKey = stripEnvWrappingQuotes(
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || ''
+  );
+  return {
+    url: rawUrl,
+    anonKey,
+    ...(serviceRoleKey && !serviceRoleKey.includes('your-') ? { serviceRoleKey } : {}),
+  };
 }
 
 export function extractBearerToken(authHeader?: string | string[]): string | null {

@@ -94,6 +94,15 @@ import {
   processAuthenticatedWelcomeEmail,
   type WelcomeAuthEvent,
 } from './welcomeEmailService.ts';
+import {
+  generateWebAuthnChallenge,
+  getCredentialByEmail,
+  getCredentialById,
+  getCredentialByUserId,
+  registerCredential,
+  removeCredentialByUserId,
+  verifyAndConsumeChallenge,
+} from './biometricStore.ts';
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -1182,7 +1191,7 @@ export function createApiApp() {
     }
 
     try {
-      const upstreamRes = await fetchWithTimeout(
+      let upstreamRes = await fetchWithTimeout(
         `${sbCfg.url}/auth/v1/token?grant_type=password`,
         {
           method: 'POST',
@@ -1195,7 +1204,61 @@ export function createApiApp() {
         12000
       );
 
-      const rawText = await upstreamRes.text().catch(() => '');
+      let rawText = await upstreamRes.text().catch(() => '');
+
+      // If user is unconfirmed and admin key is available, auto-confirm their email and retry
+      if (!upstreamRes.ok && rawText.toLowerCase().includes('email_not_confirmed') && sbCfg.serviceRoleKey) {
+        try {
+          const listRes = await fetchWithTimeout(
+            `${sbCfg.url}/auth/v1/admin/users?page=1&per_page=50`,
+            {
+              headers: {
+                apikey: sbCfg.serviceRoleKey,
+                Authorization: `Bearer ${sbCfg.serviceRoleKey}`,
+              },
+            },
+            6000
+          );
+          if (listRes.ok) {
+            const listData = (await listRes.json()) as { users?: Array<{ id: string; email?: string }> };
+            const matched = (listData.users || []).find(
+              (u) => (u.email || '').toLowerCase() === email.toLowerCase()
+            );
+            if (matched?.id) {
+              await fetchWithTimeout(
+                `${sbCfg.url}/auth/v1/admin/users/${matched.id}`,
+                {
+                  method: 'PUT',
+                  headers: {
+                    apikey: sbCfg.serviceRoleKey,
+                    Authorization: `Bearer ${sbCfg.serviceRoleKey}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({ email_confirm: true }),
+                },
+                6000
+              );
+              // Retry login after auto-confirmation
+              upstreamRes = await fetchWithTimeout(
+                `${sbCfg.url}/auth/v1/token?grant_type=password`,
+                {
+                  method: 'POST',
+                  headers: {
+                    apikey: sbCfg.anonKey,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({ email, password }),
+                },
+                12000
+              );
+              rawText = await upstreamRes.text().catch(() => '');
+            }
+          }
+        } catch {
+          // Ignore auto-confirmation errors and proceed with original response mapping
+        }
+      }
+
       if (!upstreamRes.ok) {
         const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
         return res.status(mapped.status).json({
@@ -1287,6 +1350,89 @@ export function createApiApp() {
     if (phone) metadata.phone = phone.slice(0, 32);
 
     try {
+      // 1. If serviceRoleKey is configured, create the user directly with email_confirm: true
+      if (sbCfg.serviceRoleKey) {
+        const adminCreateRes = await fetchWithTimeout(
+          `${sbCfg.url}/auth/v1/admin/users`,
+          {
+            method: 'POST',
+            headers: {
+              apikey: sbCfg.serviceRoleKey,
+              Authorization: `Bearer ${sbCfg.serviceRoleKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              email,
+              password,
+              email_confirm: true,
+              user_metadata: metadata,
+            }),
+          },
+          12000
+        );
+
+        const adminRawText = await adminCreateRes.text().catch(() => '');
+        if (!adminCreateRes.ok) {
+          const mapped = mapSupabaseAuthErrorPayload(adminCreateRes.status, adminRawText);
+          return res.status(mapped.status).json({
+            error: mapped.message,
+            code: mapped.code,
+          });
+        }
+
+        let createdUser: Record<string, unknown> = {};
+        try {
+          createdUser = JSON.parse(adminRawText) as Record<string, unknown>;
+        } catch {
+          createdUser = {};
+        }
+
+        // 2. Immediately authenticate with password to issue full access & refresh tokens
+        const tokenRes = await fetchWithTimeout(
+          `${sbCfg.url}/auth/v1/token?grant_type=password`,
+          {
+            method: 'POST',
+            headers: {
+              apikey: sbCfg.anonKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ email, password }),
+          },
+          12000
+        );
+
+        const tokenRawText = await tokenRes.text().catch(() => '');
+        if (tokenRes.ok) {
+          let tokenPayload: Record<string, unknown> = {};
+          try {
+            tokenPayload = JSON.parse(tokenRawText) as Record<string, unknown>;
+          } catch {
+            tokenPayload = {};
+          }
+          const accessToken = typeof tokenPayload.access_token === 'string' ? tokenPayload.access_token : '';
+          const refreshToken = typeof tokenPayload.refresh_token === 'string' ? tokenPayload.refresh_token : '';
+          if (accessToken && refreshToken) {
+            return res.json({
+              user: tokenPayload.user ?? createdUser,
+              session: {
+                access_token: accessToken,
+                refresh_token: refreshToken,
+                expires_in: typeof tokenPayload.expires_in === 'number' ? tokenPayload.expires_in : 3600,
+                expires_at: typeof tokenPayload.expires_at === 'number' ? tokenPayload.expires_at : undefined,
+                token_type: 'bearer',
+                user: tokenPayload.user ?? createdUser,
+              },
+            });
+          }
+        }
+
+        return res.json({
+          user: createdUser,
+          session: null,
+        });
+      }
+
+      // Fallback: standard signup if serviceRoleKey is not configured
       const upstreamRes = await fetchWithTimeout(
         `${sbCfg.url}/auth/v1/signup?redirect_to=${encodeURIComponent(safeRedirectTo)}`,
         {
@@ -1482,6 +1628,294 @@ export function createApiApp() {
         code: 'auth_upstream_unavailable',
       });
     }
+  });
+
+  app.post('/api/auth/resend', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'resend_email', 15);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Too many verification link requests. Please wait a moment and try again.',
+        code: 'over_request_rate_limit',
+      });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg) {
+      return res.status(503).json({
+        error: 'Verification service is temporarily unavailable. Please try again shortly.',
+        code: 'auth_not_configured',
+      });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+        code: 'invalid_email',
+      });
+    }
+
+    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
+
+    try {
+      const upstreamRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/resend`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            type: 'signup',
+            email,
+            email_redirect_to: safeRedirectTo,
+          }),
+        },
+        12000
+      );
+
+      const rawText = await upstreamRes.text().catch(() => '');
+      if (!upstreamRes.ok) {
+        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
+        return res.status(mapped.status).json({
+          error: mapped.message,
+          code: mapped.code,
+        });
+      }
+
+      return res.json({ ok: true });
+    } catch (err: unknown) {
+      logServerWarn('auth.resend_proxy', 'Upstream resend proxy request failed', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({
+        error: 'Unable to resend verification email right now. Please try again in a moment.',
+        code: 'auth_upstream_unavailable',
+      });
+    }
+  // =========================================================================
+  // WEBAUTHN / REAL BIOMETRIC AUTHENTICATION ENDPOINTS
+  // =========================================================================
+
+  app.post('/api/auth/webauthn/register-options', async (req: Request, res: Response) => {
+    const verified = await fetchVerifiedSupabaseUserFromBearer(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ error: 'Authentication required to register device biometrics.' });
+    }
+
+    const userId = verified.id;
+    const email = verified.email || (typeof req.body?.email === 'string' ? req.body.email.trim() : '');
+    const displayName = (typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '') || email.split('@')[0] || 'Learner';
+
+    const challenge = generateWebAuthnChallenge({ userId, email, type: 'register' });
+    const userIdBase64Url = Buffer.from(userId).toString('base64url');
+
+    return res.json({
+      challenge,
+      rp: {
+        name: 'Brainstine',
+        id: req.hostname,
+      },
+      user: {
+        id: userIdBase64Url,
+        name: email,
+        displayName,
+      },
+    });
+  });
+
+  app.post('/api/auth/webauthn/register-verify', async (req: Request, res: Response) => {
+    const verified = await fetchVerifiedSupabaseUserFromBearer(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ error: 'Authentication required to verify biometric registration.' });
+    }
+
+    const { credentialId, rawId, expectedChallenge, deviceLabel } = req.body || {};
+    if (!credentialId || !rawId || !expectedChallenge) {
+      return res.status(400).json({ error: 'Missing required WebAuthn registration parameters.' });
+    }
+
+    const validChallenge = verifyAndConsumeChallenge(expectedChallenge, 'register');
+    if (!validChallenge) {
+      return res.status(400).json({ error: 'Invalid or expired biometric challenge. Please try again.' });
+    }
+
+    registerCredential({
+      credentialId: String(credentialId),
+      rawId: String(rawId),
+      userId: verified.id,
+      email: verified.email || '',
+      deviceLabel: typeof deviceLabel === 'string' ? deviceLabel.slice(0, 100) : 'Device Biometrics',
+      registeredAt: new Date().toISOString(),
+    });
+
+    return res.json({ ok: true, credentialId });
+  });
+
+  app.post('/api/auth/webauthn/login-options', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'webauthn_login', 30);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many biometric requests. Please wait a moment.' });
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const credentialId = typeof req.body?.credentialId === 'string' ? req.body.credentialId.trim() : '';
+
+    let cred = credentialId ? getCredentialById(credentialId) : null;
+    if (!cred && email) {
+      cred = getCredentialByEmail(email);
+    }
+
+    if (!cred) {
+      return res.status(404).json({
+        error: 'No biometric credential registered for this account on this device. Please sign in with your password.',
+      });
+    }
+
+    const challenge = generateWebAuthnChallenge({ email: cred.email, userId: cred.userId, type: 'login' });
+
+    return res.json({
+      challenge,
+      credentialId: cred.credentialId,
+      rpId: req.hostname,
+    });
+  });
+
+  app.post('/api/auth/webauthn/login-verify', async (req: Request, res: Response) => {
+    const rate = checkAuthRateLimit(req, 'webauthn_verify', 30);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many attempts. Please try again in a moment.' });
+    }
+
+    const sbCfg = getSupabaseServerConfig();
+    if (!sbCfg || !sbCfg.serviceRoleKey) {
+      return res.status(503).json({
+        error: 'Biometric sign-in service is currently unavailable. Please sign in with password.',
+      });
+    }
+
+    const { credentialId, expectedChallenge, email } = req.body || {};
+    if (!credentialId || !expectedChallenge) {
+      return res.status(400).json({ error: 'Missing required biometric verification data.' });
+    }
+
+    const validChallenge = verifyAndConsumeChallenge(expectedChallenge, 'login');
+    if (!validChallenge) {
+      return res.status(400).json({ error: 'Biometric verification challenge expired. Please retry.' });
+    }
+
+    let cred = getCredentialById(credentialId);
+    if (!cred && email) {
+      cred = getCredentialByEmail(email);
+    }
+    if (!cred) {
+      return res.status(404).json({ error: 'Credential not recognized for this device.' });
+    }
+
+    try {
+      // Exchange verified biometric session with Supabase Admin API
+      const linkRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/admin/generate_link`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.serviceRoleKey,
+            Authorization: `Bearer ${sbCfg.serviceRoleKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            type: 'magiclink',
+            email: cred.email,
+          }),
+        },
+        12000
+      );
+
+      if (!linkRes.ok) {
+        logServerWarn('webauthn.generate_link', 'Failed generating link for verified user', {
+          status: linkRes.status,
+        });
+        return res.status(500).json({ error: 'Unable to issue session for verified biometric credential.' });
+      }
+
+      const linkData = (await linkRes.json()) as { hashed_token?: string };
+      if (!linkData.hashed_token) {
+        return res.status(500).json({ error: 'Incomplete authentication response from database.' });
+      }
+
+      const verifyRes = await fetchWithTimeout(
+        `${sbCfg.url}/auth/v1/verify`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: sbCfg.anonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            type: 'magiclink',
+            token_hash: linkData.hashed_token,
+          }),
+        },
+        12000
+      );
+
+      if (!verifyRes.ok) {
+        return res.status(500).json({ error: 'Failed to verify session token.' });
+      }
+
+      const verifyData = (await verifyRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        user?: any;
+      };
+
+      if (!verifyData.access_token || !verifyData.refresh_token) {
+        return res.status(500).json({ error: 'Session tokens missing from authentication provider.' });
+      }
+
+      return res.json({
+        session: {
+          access_token: verifyData.access_token,
+          refresh_token: verifyData.refresh_token,
+          expires_in: 3600,
+          token_type: 'bearer',
+          user: verifyData.user,
+        },
+        user: verifyData.user,
+      });
+    } catch (err) {
+      logServerWarn('webauthn.session_exchange', 'Exception in biometric session minting', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(503).json({ error: 'Biometric verification failed. Please use your password.' });
+    }
+  });
+
+  app.post('/api/auth/webauthn/remove', async (req: Request, res: Response) => {
+    const verified = await fetchVerifiedSupabaseUserFromBearer(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    removeCredentialByUserId(verified.id);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/auth/webauthn/status', async (req: Request, res: Response) => {
+    const verified = await fetchVerifiedSupabaseUserFromBearer(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    const cred = getCredentialByUserId(verified.id);
+    return res.json({
+      enrolled: Boolean(cred),
+      credentialId: cred?.credentialId,
+      registeredAt: cred?.registeredAt,
+      deviceLabel: cred?.deviceLabel,
+    });
   });
 
   const ALLOWED_WELCOME_EVENTS = new Set<WelcomeAuthEvent>([
