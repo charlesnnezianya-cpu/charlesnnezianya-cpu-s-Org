@@ -491,20 +491,10 @@ export function StudySummarizer({
               title: pastedTitle.trim() || 'Pasted Study Notes',
             }),
           });
-          if (!res.ok) {
-            const bodyText = await res.text().catch(() => '');
-            let parsedErr = '';
-            try {
-              const parsed = JSON.parse(bodyText) as { error?: string };
-              parsedErr = parsed.error || '';
-            } catch {
-              parsedErr = '';
-            }
-            throw new Error(
-              parsedErr || 'Could not extract sections from your pasted notes. Please try again.'
-            );
-          }
-          result = (await res.json()) as ExtractionResult;
+          result = await parseApiJsonResponse<ExtractionResult>(
+            res,
+            'extracting sections from your study notes'
+          );
         } finally {
           clearTimeout(timer);
         }
@@ -574,6 +564,8 @@ export function StudySummarizer({
           );
         }
       }
+      // Extraction (and any library staging) succeeded; release the temporary file buffer
+      bufferedBufferRef.current = null;
     } catch (err: unknown) {
       if (extractSeq !== documentSessionSeqRef.current) return;
       setUploadState('error');
@@ -588,7 +580,6 @@ export function StudySummarizer({
       );
       setUploadProgress(0);
     } finally {
-      bufferedBufferRef.current = null;
       activeOpAbortRef.current = null;
       extractingRef.current = false;
       setExtracting(false);
@@ -626,7 +617,7 @@ export function StudySummarizer({
 
     const controller = new AbortController();
     activeOpAbortRef.current = controller;
-    const timer = setTimeout(() => controller.abort(), 60000);
+    const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const cleanRequestTitle = stripSourceFilenameFromTitle(
         editableTitle.trim() || extraction?.title || 'Document Summary'

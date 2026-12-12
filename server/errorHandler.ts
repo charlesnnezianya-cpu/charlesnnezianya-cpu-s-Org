@@ -254,6 +254,11 @@ export function sanitizeSafeServerMessage(
   if (
     lower.includes('could not extract text from this pdf') ||
     lower.includes('could not extract readable text from this pdf') ||
+    lower.includes('corrupted or invalid') ||
+    lower.includes('valid pdf document or may be corrupted') ||
+    lower.includes('password-protected or encrypted') ||
+    lower.includes('larger than 18 mb') ||
+    lower.includes('contains no valid text') ||
     lower.includes('no legible academic text') ||
     lower.includes('no legible text could be detected') ||
     lower.includes('could not transcribe speech')

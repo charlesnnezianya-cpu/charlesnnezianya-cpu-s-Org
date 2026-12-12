@@ -34,6 +34,7 @@ import {
   getGeminiModel,
   getModelThinkingConfig,
   getResolvedModelState,
+  inspectGeminiQuotaError,
   isGeminiConfigured,
   parseAiJsonResponse,
   probeSingleModelQuick,
@@ -2163,15 +2164,44 @@ export function createApiApp() {
             return res.status(400).json({ error: 'The uploaded text file is empty.' });
           }
         } else if (materialType === 'pdf') {
+          let pdfResult: Awaited<ReturnType<typeof extractPdfContentLocal>> | null = null;
           try {
-            const pdfResult = await extractPdfContentLocal(file.buffer);
+            pdfResult = await extractPdfContentLocal(file.buffer);
             pageCount = pdfResult.pageCount;
+
+            if (pdfResult.status === 'empty') {
+              return res.status(400).json({
+                error: pdfResult.errorMessage || 'The uploaded PDF file is empty (0 bytes).',
+              });
+            }
+            if (pdfResult.status === 'corrupt') {
+              return res.status(422).json({
+                error:
+                  pdfResult.errorMessage ||
+                  'This file does not appear to be a valid PDF document or may be corrupted. Please re-export the PDF and try again.',
+              });
+            }
+            if (pdfResult.status === 'encrypted') {
+              return res.status(422).json({
+                error:
+                  pdfResult.errorMessage ||
+                  'This PDF is password-protected or encrypted. Please remove the password protection and try again.',
+              });
+            }
+
             if (pdfResult.text && isReadableAcademicText(pdfResult.text)) {
               extractedText = pdfResult.text;
               extractionMethod = pdfResult.extractionMethod;
             }
           } catch (pdfErr) {
             logServerWarn('materials.extract.pdf_local', 'Local PDF extraction/OCR failed', pdfErr);
+          }
+
+          if (!extractedText && file.buffer.byteLength > 18 * 1024 * 1024) {
+            return res.status(422).json({
+              error:
+                'This scanned PDF is larger than 18 MB and contains no selectable text layer. Please compress or split it into smaller parts under 18 MB.',
+            });
           }
 
           if (!extractedText && isGeminiConfigured() && file.buffer.byteLength <= 18 * 1024 * 1024) {
@@ -2191,7 +2221,7 @@ export function createApiApp() {
                           },
                         },
                         {
-                          text: 'Extract all legible academic text, headings, definitions, formulas, and tables from this PDF document faithfully. Mark page sections with [Page N] where identifiable. If the PDF contains no legible text or is completely blank/encrypted, output strictly: [NO_TEXT_DETECTED]. Never emit conversational filler.',
+                          text: 'Extract all legible academic text, headings, definitions, formulas, and tables from this PDF document faithfully. Mark page sections with [Page N] where identifiable. If the PDF is encrypted or password-protected, output strictly: [PDF_ENCRYPTED]. If the PDF contains no legible text or is completely blank, output strictly: [NO_TEXT_DETECTED]. Never emit conversational filler.',
                         },
                       ],
                     },
@@ -2200,9 +2230,15 @@ export function createApiApp() {
                       abortSignal: signal,
                     },
                   }),
-                { maxRetries: 1, timeoutMs: 45000 }
+                { maxRetries: 1, timeoutMs: 42000 }
               );
               const candidateText = (pdfAiResponse.text ?? '').trim();
+              if (/\[PDF_ENCRYPTED\]/i.test(candidateText)) {
+                return res.status(422).json({
+                  error:
+                    'This PDF is password-protected or encrypted. Please remove the password protection and try again.',
+                });
+              }
               if (
                 candidateText &&
                 !/\[NO_TEXT_DETECTED\]/i.test(candidateText) &&
@@ -2213,13 +2249,33 @@ export function createApiApp() {
               }
             } catch (aiPdfErr) {
               logServerWarn('materials.extract.pdf_ai_fallback', 'AI PDF extraction fallback failed', aiPdfErr);
+              const rawAiErr = aiPdfErr instanceof Error ? aiPdfErr.message : String(aiPdfErr ?? '');
+              const lowerAiErr = rawAiErr.toLowerCase();
+              const quotaInfo = inspectGeminiQuotaError(aiPdfErr);
+              const errStatus =
+                (aiPdfErr as { status?: number })?.status ??
+                (aiPdfErr as { statusCode?: number })?.statusCode;
+              const isOperationalOutage =
+                quotaInfo.isQuotaError ||
+                errStatus === 429 ||
+                errStatus === 503 ||
+                errStatus === 504 ||
+                (aiPdfErr instanceof Error && aiPdfErr.name === 'AbortError') ||
+                lowerAiErr.includes('timed out') ||
+                lowerAiErr.includes('timeout') ||
+                lowerAiErr.includes('fetch failed') ||
+                lowerAiErr.includes('unavailable') ||
+                lowerAiErr.includes('overloaded');
+              if (isOperationalOutage) {
+                return sendSafeApiError(res, 'materials.extract', aiPdfErr);
+              }
             }
           }
 
           if (!extractedText) {
             return res.status(422).json({
               error:
-                'Could not extract readable text from this PDF. Please ensure pages are clear, unencrypted, and contain legible text.',
+                'Could not extract readable text from this PDF. It may be blank, too blurry to read, or encrypted. Please upload a clearer scan or a PDF with selectable text.',
             });
           }
         } else if (materialType === 'image') {
@@ -2458,8 +2514,8 @@ export function createApiApp() {
         });
       }
 
-      const alphaWords = (effectiveText.match(/[a-zA-Z]{2,}/g) || []).length;
-      if (alphaWords < 3) {
+      const unicodeWords = (effectiveText.match(/\p{L}{2,}/gu) || []).length;
+      if (unicodeWords < 3 && !isReadableAcademicText(effectiveText)) {
         return res.status(422).json({
           error:
             'The provided document content appears unreadable or contains no valid text to summarize.',

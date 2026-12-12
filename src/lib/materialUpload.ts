@@ -11,7 +11,7 @@ import {
 import type { ExtractionResult, MaterialSourceType } from '../types/brainstine';
 
 export const MAX_STUDY_FILE_BYTES = 25 * 1024 * 1024;
-export const HOSTED_DIRECT_UPLOAD_LIMIT_BYTES = Math.floor(3.8 * 1024 * 1024);
+export const HOSTED_DIRECT_UPLOAD_LIMIT_BYTES = Math.floor(3.0 * 1024 * 1024);
 
 export function isLocalOriginHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -276,7 +276,7 @@ export async function uploadAndExtractMaterialFile({
   const extractViaStorageStaging = async (): Promise<ExtractionResult> => {
     if (!userId || !isSupabaseConfigured) {
       throw new Error(
-        `Files larger than 3.8 MB require signing in with your Brainstine account (file is ${(uploadFile.size / (1024 * 1024)).toFixed(1)} MB). Please sign in or choose a smaller file.`
+        `Files larger than 3 MB require signing in with your Brainstine account (file is ${(uploadFile.size / (1024 * 1024)).toFixed(1)} MB). Please sign in or choose a smaller file.`
       );
     }
 
@@ -367,6 +367,20 @@ export async function uploadAndExtractMaterialFile({
     if ((xhrErr as { name?: string })?.name === 'AbortError') {
       throw xhrErr;
     }
+    const isPayloadTooLarge =
+      (xhrErr as { isHttpError?: boolean; status?: number })?.isHttpError &&
+      (xhrErr as { status?: number })?.status === 413;
+
+    if (isPayloadTooLarge && userId && isSupabaseConfigured) {
+      try {
+        const stagedResult = await extractViaStorageStaging();
+        return { result: stagedResult, storagePath: activeStoragePath };
+      } catch (stagingErr: unknown) {
+        const msg = sanitizeUserErrorMessage(stagingErr, 'extracting uploaded file');
+        throw new Error(msg);
+      }
+    }
+
     if ((xhrErr as { isTransportError?: boolean })?.isTransportError) {
       onStageChange?.('extracting');
       onProgress?.(40);
@@ -375,7 +389,10 @@ export async function uploadAndExtractMaterialFile({
         onProgress?.(95);
         return { result, storagePath: activeStoragePath };
       } catch (fetchErr: unknown) {
-        // One last automatic fallback to Supabase storage staging if signed in and direct route couldn't be reached
+        if ((fetchErr as { name?: string })?.name === 'AbortError') {
+          throw fetchErr;
+        }
+        // Fallback to signed storage staging if signed in and direct multipart route couldn't be reached
         if (userId && isSupabaseConfigured) {
           try {
             const stagedResult = await extractViaStorageStaging();

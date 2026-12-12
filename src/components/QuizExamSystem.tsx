@@ -726,6 +726,7 @@ export function QuizExamSystem({
   ]);
 
   const stagedStoragePathRef = useRef<string | null>(null);
+  const quizUploadBufferRef = useRef<ArrayBuffer | null>(null);
 
   const handleQuizFileChosen = async (file: File | null) => {
     if (!file) return;
@@ -734,6 +735,10 @@ export function QuizExamSystem({
     const isSameRetryFile = Boolean(uploadFile && file === uploadFile);
     if (!isSameRetryFile) {
       stagedStoragePathRef.current = null;
+      quizUploadBufferRef.current = null;
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
 
     setUploadFile(file);
@@ -756,9 +761,32 @@ export function QuizExamSystem({
     try {
       let preparedFile = file;
       const inferredMime = inferMaterialMimeType(file.name, file.type);
+      let uploadBuffer = quizUploadBufferRef.current;
 
       if (validation.type === 'image' && inferredMime !== 'image/gif') {
         preparedFile = await compressImageFile(file);
+        uploadBuffer = await preparedFile.arrayBuffer();
+        quizUploadBufferRef.current = uploadBuffer;
+      } else if (!uploadBuffer) {
+        try {
+          uploadBuffer = await file.arrayBuffer();
+          if (uploadBuffer.byteLength === 0) {
+            throw new Error(`"${file.name}" appears empty (0 bytes) and cannot be uploaded.`);
+          }
+          quizUploadBufferRef.current = uploadBuffer;
+          preparedFile = new File([uploadBuffer], file.name, {
+            type: inferredMime,
+            lastModified: file.lastModified || Date.now(),
+          });
+          setUploadFile(preparedFile);
+        } catch (readErr) {
+          if (readErr instanceof Error && readErr.message.includes('0 bytes')) {
+            throw readErr;
+          }
+          throw new Error(
+            `Unable to read "${file.name}" from your device. Please re-select the file and try again.`
+          );
+        }
       }
 
       const finalMime = inferMaterialMimeType(
@@ -768,6 +796,7 @@ export function QuizExamSystem({
 
       const { result: extracted, storagePath } = await uploadAndExtractMaterialFile({
         file: preparedFile,
+        preparedBuffer: uploadBuffer ?? undefined,
         title: file.name.replace(/\.[^/.]+$/, ''),
         userId: user?.id || null,
         isSupabaseConfigured: isConfigured,
@@ -821,8 +850,15 @@ export function QuizExamSystem({
           console.warn('Material save notice:', dbErr);
         }
       }
+      quizUploadBufferRef.current = null;
     } catch (err: unknown) {
-      setUploadErrorMsg(sanitizeUserErrorMessage(err, 'extracting uploaded file'));
+      setUploadErrorMsg(
+        formatClientApiError(
+          err,
+          'extracting uploaded file',
+          'Content extraction timed out. Please try again.'
+        )
+      );
     } finally {
       setUploading(false);
       setExtractingUpload(false);

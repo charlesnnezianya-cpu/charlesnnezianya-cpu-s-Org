@@ -143,6 +143,7 @@ export function AiChatWorkspace({
   const pendingPersistRef = useRef<Promise<void> | null>(null);
   const docFileInputRef = useRef<HTMLInputElement | null>(null);
   const stagedDocPathRef = useRef<string | null>(null);
+  const docUploadBufferRef = useRef<ArrayBuffer | null>(null);
 
   const handleVoiceError = useCallback((msg: string) => {
     setError(msg);
@@ -426,6 +427,10 @@ export function AiChatWorkspace({
     const isSameRetry = Boolean(lastFailedDocFile && lastFailedDocFile === file);
     if (!isSameRetry) {
       stagedDocPathRef.current = null;
+      docUploadBufferRef.current = null;
+    }
+    if (docFileInputRef.current) {
+      docFileInputRef.current.value = '';
     }
 
     setDocUploadError(null);
@@ -447,9 +452,34 @@ export function AiChatWorkspace({
     try {
       let preparedFile = file;
       const inferredMime = inferMaterialMimeType(file.name, file.type);
+      let uploadBuffer = docUploadBufferRef.current;
+
       if (validation.type === 'image' && inferredMime !== 'image/gif') {
         preparedFile = await compressImageFile(file);
+        uploadBuffer = await preparedFile.arrayBuffer();
+        docUploadBufferRef.current = uploadBuffer;
+      } else if (!uploadBuffer) {
+        try {
+          uploadBuffer = await file.arrayBuffer();
+          if (uploadBuffer.byteLength === 0) {
+            throw new Error(`"${file.name}" appears empty (0 bytes) and cannot be uploaded.`);
+          }
+          docUploadBufferRef.current = uploadBuffer;
+          preparedFile = new File([uploadBuffer], file.name, {
+            type: inferredMime,
+            lastModified: file.lastModified || Date.now(),
+          });
+          setLastFailedDocFile(preparedFile);
+        } catch (readErr) {
+          if (readErr instanceof Error && readErr.message.includes('0 bytes')) {
+            throw readErr;
+          }
+          throw new Error(
+            `Unable to read "${file.name}" from your device. Please re-select the file and try again.`
+          );
+        }
       }
+
       const finalMime = inferMaterialMimeType(
         preparedFile.name,
         preparedFile.type || inferredMime
@@ -457,6 +487,7 @@ export function AiChatWorkspace({
 
       const { result: extracted, storagePath } = await uploadAndExtractMaterialFile({
         file: preparedFile,
+        preparedBuffer: uploadBuffer ?? undefined,
         title: file.name.replace(/\.[^/.]+$/, ''),
         userId: user?.id || null,
         isSupabaseConfigured,
@@ -518,12 +549,17 @@ export function AiChatWorkspace({
       await handleAttachContext(attachedRecord.id, null);
       setLastFailedDocFile(null);
       stagedDocPathRef.current = null;
+      docUploadBufferRef.current = null;
       setDocUploadProgress(100);
       if (docFileInputRef.current) {
         docFileInputRef.current.value = '';
       }
     } catch (err: unknown) {
-      const msg = sanitizeUserErrorMessage(err, 'extracting uploaded file');
+      const msg = formatClientApiError(
+        err,
+        'extracting uploaded file',
+        'Content extraction timed out. Please try again.'
+      );
       setDocUploadError(msg);
       setError(msg);
     } finally {

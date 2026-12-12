@@ -25,6 +25,7 @@ export interface GroqCallOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  totalBudgetMs?: number;
   skipCache?: boolean;
   externalSignal?: AbortSignal;
 }
@@ -535,12 +536,22 @@ export async function callGroqChatCompletionSequence(
   options: GroqCallOptions = {}
 ): Promise<{ text: string; provider: GroqKeyId }> {
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
-  const timeoutMs = options.timeoutMs ?? 25000;
+  const timeoutMs = options.timeoutMs ?? 20000;
+  const sequenceDeadline =
+    typeof options.totalBudgetMs === 'number' && options.totalBudgetMs > 0
+      ? Date.now() + options.totalBudgetMs
+      : null;
   let lastGroqError: unknown = null;
 
   for (const step of GROQ_PRIORITY_SEQUENCE) {
     if (options.externalSignal?.aborted) {
       throw options.externalSignal.reason ?? new Error('Request aborted');
+    }
+
+    const remainingBudgetMs =
+      sequenceDeadline !== null ? sequenceDeadline - Date.now() : timeoutMs;
+    if (sequenceDeadline !== null && remainingBudgetMs < 2000) {
+      break;
     }
 
     const keyValue = getKeyValue(step.id);
@@ -553,8 +564,10 @@ export async function callGroqChatCompletionSequence(
       continue;
     }
 
+    const attemptTimeoutMs =
+      sequenceDeadline !== null ? Math.min(timeoutMs, remainingBudgetMs) : timeoutMs;
     const { controller, timedOutRef, cleanup } = createLinkedAbortController(
-      timeoutMs,
+      attemptTimeoutMs,
       options.externalSignal
     );
 
@@ -926,6 +939,7 @@ export async function runMasterAiGeneration(params: {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  totalBudgetMs?: number;
   skipCache?: boolean;
   externalSignal?: AbortSignal;
   geminiFallback: () => Promise<string>;
@@ -969,6 +983,7 @@ export async function runMasterAiGeneration(params: {
           maxTokens: params.maxTokens,
           temperature: params.temperature,
           timeoutMs: params.timeoutMs,
+          totalBudgetMs: params.totalBudgetMs,
           externalSignal: params.externalSignal,
         });
 

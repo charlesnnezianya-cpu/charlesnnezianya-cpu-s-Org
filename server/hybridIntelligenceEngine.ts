@@ -654,6 +654,9 @@ Return a valid JSON object:
       jsonMode: true,
       maxTokens: params.summaryLevel === 'comprehensive' ? 3200 : 2400,
       temperature: 0.2,
+      timeoutMs: 14000,
+      totalBudgetMs: 26000,
+      geminiTimeoutMs: 22000,
     });
 
     const parsed = parseAiJsonResponse<{
@@ -1643,6 +1646,9 @@ export async function executeHybridAiRotation(params: {
   jsonMode?: boolean;
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
+  totalBudgetMs?: number;
+  geminiTimeoutMs?: number;
   skipCache?: boolean;
   responseSchema?: Record<string, unknown>;
   externalSignal?: AbortSignal;
@@ -1665,7 +1671,11 @@ export async function executeHybridAiRotation(params: {
             ...(params.responseSchema ? { responseSchema: params.responseSchema as never } : {}),
           },
         }),
-      { maxRetries: 2, timeoutMs: 55000, externalSignal: params.externalSignal }
+      {
+        maxRetries: typeof params.geminiTimeoutMs === 'number' ? 1 : 2,
+        timeoutMs: params.geminiTimeoutMs ?? 45000,
+        externalSignal: params.externalSignal,
+      }
     );
     const extracted = extractCleanGeminiText(response as GeminiResponseLike, Boolean(params.jsonMode));
     return extracted || (params.jsonMode ? '{}' : '');
@@ -1678,6 +1688,8 @@ export async function executeHybridAiRotation(params: {
       jsonMode: params.jsonMode,
       maxTokens: params.maxTokens,
       temperature: params.temperature,
+      timeoutMs: params.timeoutMs,
+      totalBudgetMs: params.totalBudgetMs,
       skipCache: params.skipCache,
       externalSignal: params.externalSignal,
       geminiFallback: runGemini,

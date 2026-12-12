@@ -108,14 +108,35 @@ export function cleanOcrNoise(raw: string): string {
 
 export function isReadableAcademicText(txt: string): boolean {
   const clean = (txt || '').replace(/\[Page\s+\d+\]/gi, ' ').trim();
-  if (clean.length < 40) return false;
+  if (clean.length < 20) return false;
+  if (/(?:%PDF-|\bendobj\b|\bendstream\b|\/FlateDecode|\/FontDescriptor|\/XRef)/i.test(clean.slice(0, 800))) {
+    return false;
+  }
+
+  // Reject binary / mojibake streams with high replacement or control-character density
+  let replacementOrCtrlCount = 0;
+  const sampleLen = Math.min(clean.length, 2000);
+  for (let i = 0; i < sampleLen; i++) {
+    const code = clean.charCodeAt(i);
+    if (code === 0xfffd || (code < 32 && code !== 9 && code !== 10 && code !== 13)) {
+      replacementOrCtrlCount++;
+    }
+  }
+  if (sampleLen > 0 && replacementOrCtrlCount / sampleLen > 0.12) {
+    return false;
+  }
+
   const totalTokens = clean.split(/\s+/).filter(Boolean);
-  if (totalTokens.length < 6) return false;
-  const alphaWords = clean.match(/\b[a-zA-Z]{2,}\b/g) || [];
-  const alphaRatio = alphaWords.length / totalTokens.length;
-  if (alphaWords.length < 6 || alphaRatio < 0.28) return false;
-  if (/(?:%PDF-|endobj|endstream|flatedecode)/i.test(clean.slice(0, 400))) return false;
-  return true;
+  if (totalTokens.length < 3) return false;
+
+  const unicodeWords = clean.match(/\p{L}{2,}/gu) || [];
+  const formulaTokens =
+    clean.match(/[0-9\p{L}]+[=≈∝→⇌∑∫√±×÷+\-*/^][0-9\p{L}()]+/gu) || [];
+  const wordRatio = unicodeWords.length / totalTokens.length;
+
+  if (unicodeWords.length >= 4 && wordRatio >= 0.25) return true;
+  if (unicodeWords.length >= 2 && formulaTokens.length >= 1) return true;
+  return false;
 }
 
 /**
@@ -376,22 +397,111 @@ function formatLinesWithTablesAndHeadings(lines: PdfLine[], medianFont: number):
     .trim();
 }
 
-/**
- * Extracts rich layout-aware text (headings by font size, column ordering, and PDF tables)
- * from born-digital PDFs, automatically falling back to local Tesseract OCR on scanned PDFs
- * or sparse/image-only pages — with zero external cloud AI calls.
- */
-export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
+export type PdfLocalExtractionStatus =
+  | 'ok'
+  | 'empty'
+  | 'corrupt'
+  | 'encrypted'
+  | 'no_text';
+
+export interface PdfLocalExtractionResult {
+  status: PdfLocalExtractionStatus;
   text: string;
   pageCount: number | null;
   extractionMethod: 'pdf-text' | 'pdf-ocr';
-}> {
-  const uint8 = new Uint8Array(pdfBuffer);
+  partialOcr?: boolean;
+  errorMessage?: string;
+}
+
+/**
+ * unpdf/PDF.js transfers and detaches the backing ArrayBuffer of any Uint8Array passed in.
+ * Always create an isolated copy before calling extractTextItems, extractText, or renderPageAsImage.
+ */
+function clonePdfBytes(pdfBuffer: Buffer): Uint8Array {
+  const copy = new Uint8Array(pdfBuffer.byteLength);
+  copy.set(pdfBuffer);
+  return copy;
+}
+
+function hasPdfMagicHeader(pdfBuffer: Buffer): boolean {
+  if (!pdfBuffer || pdfBuffer.byteLength < 5) return false;
+  const head = pdfBuffer.subarray(0, Math.min(1024, pdfBuffer.byteLength)).toString('latin1');
+  return head.includes('%PDF-');
+}
+
+function isPdfPasswordError(err: unknown): boolean {
+  const name = (err as { name?: string })?.name || '';
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    name === 'PasswordException' ||
+    msg.includes('password') ||
+    msg.includes('encrypted') ||
+    msg.includes('incorrect password')
+  );
+}
+
+function isPdfCorruptError(err: unknown): boolean {
+  const name = (err as { name?: string })?.name || '';
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    name === 'InvalidPDFException' ||
+    name === 'FormatError' ||
+    name === 'MissingPDFException' ||
+    msg.includes('invalid pdf structure') ||
+    msg.includes('invalid pdf') ||
+    msg.includes('bad xref') ||
+    msg.includes('pdf header not found')
+  );
+}
+
+function joinPerPageText(pages: string[]): string {
+  return pages
+    .map((pg, idx) => (pg.trim() ? `[Page ${idx + 1}]\n${pg.trim()}` : ''))
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+}
+
+function countUnicodeWords(text: string): number {
+  return (text.match(/\p{L}{2,}/gu) || []).length;
+}
+
+/**
+ * Extracts rich layout-aware text (headings by font size, column ordering, and PDF tables)
+ * from born-digital PDFs, automatically falling back to extractText and local Tesseract OCR
+ * on scanned PDFs or sparse/image-only pages — with explicit validation for empty, corrupted,
+ * and password-protected files.
+ */
+export async function extractPdfContentLocal(
+  pdfBuffer: Buffer
+): Promise<PdfLocalExtractionResult> {
+  if (!pdfBuffer || pdfBuffer.byteLength === 0) {
+    return {
+      status: 'empty',
+      text: '',
+      pageCount: 0,
+      extractionMethod: 'pdf-text',
+      errorMessage: 'The uploaded PDF file is empty (0 bytes).',
+    };
+  }
+
+  if (!hasPdfMagicHeader(pdfBuffer)) {
+    return {
+      status: 'corrupt',
+      text: '',
+      pageCount: null,
+      extractionMethod: 'pdf-text',
+      errorMessage:
+        'This file does not appear to be a valid PDF document or may be corrupted. Please re-export the PDF and try again.',
+    };
+  }
+
   let pageCount: number | null = null;
-  const perPageDigitalText: string[] = [];
+  let perPageFromItems: string[] = [];
+  let extractItemsError: unknown = null;
 
   try {
-    const itemResult = await extractTextItems(uint8);
+    const itemResult = await extractTextItems(clonePdfBytes(pdfBuffer));
     pageCount = itemResult.totalPages;
 
     const allFontSizes: number[] = [];
@@ -406,8 +516,7 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
     const medianFont =
       allFontSizes.length > 0 ? allFontSizes[Math.floor(allFontSizes.length * 0.5)] : 11;
 
-    for (let pIdx = 0; pIdx < itemResult.items.length; pIdx++) {
-      const pageItems = itemResult.items[pIdx] as PdfTextItem[];
+    perPageFromItems = (itemResult.items as PdfTextItem[][]).map((pageItems) => {
       const regions = splitTwoColumnItemsIfNeeded(pageItems);
       const regionTexts = regions
         .map((reg) => {
@@ -415,33 +524,91 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
           return formatLinesWithTablesAndHeadings(lines, medianFont);
         })
         .filter(Boolean);
-      perPageDigitalText.push(regionTexts.join('\n\n').trim());
+      return regionTexts.join('\n\n').trim();
+    });
+  } catch (err: unknown) {
+    extractItemsError = err;
+    if (isPdfPasswordError(err)) {
+      return {
+        status: 'encrypted',
+        text: '',
+        pageCount,
+        extractionMethod: 'pdf-text',
+        errorMessage:
+          'This PDF is password-protected or encrypted. Please remove the password protection and try again.',
+      };
     }
-  } catch {
-    // Fallback to unpdf extractText below
   }
 
-  // Fallback or supplement if extractTextItems yielded sparse results on a text PDF
-  if (perPageDigitalText.every((t) => t.length < 25)) {
+  const combinedFromItems = joinPerPageText(perPageFromItems);
+  let perPageDigitalText: string[] = [...perPageFromItems];
+  let extractTextError: unknown = null;
+
+  const shouldTryExtractText =
+    Boolean(extractItemsError) ||
+    perPageFromItems.length === 0 ||
+    perPageFromItems.every((t) => t.trim().length < 25) ||
+    !isReadableAcademicText(combinedFromItems);
+
+  if (shouldTryExtractText) {
     try {
-      const pdfRes = await extractText(uint8, { mergePages: false });
-      pageCount = pdfRes.totalPages;
+      const pdfRes = await extractText(clonePdfBytes(pdfBuffer), { mergePages: false });
+      pageCount = pageCount ?? pdfRes.totalPages;
       const pdfPages = Array.isArray(pdfRes.text) ? pdfRes.text : [String(pdfRes.text || '')];
-      perPageDigitalText.length = 0;
-      for (const pg of pdfPages) {
-        perPageDigitalText.push(pg.replace(/[ \t]+/g, ' ').trim());
+      const perPageFromExtractText = pdfPages.map((pg) => pg.replace(/[ \t]+/g, ' ').trim());
+      const combinedFromExtractText = joinPerPageText(perPageFromExtractText);
+
+      const itemsReadable = isReadableAcademicText(combinedFromItems);
+      const extractReadable = isReadableAcademicText(combinedFromExtractText);
+      const itemsWords = countUnicodeWords(combinedFromItems);
+      const extractWords = countUnicodeWords(combinedFromExtractText);
+
+      if (extractReadable && !itemsReadable) {
+        perPageDigitalText = perPageFromExtractText;
+      } else if (
+        extractReadable &&
+        itemsReadable &&
+        extractWords >= itemsWords * 1.35 &&
+        extractWords - itemsWords >= 20
+      ) {
+        perPageDigitalText = perPageFromExtractText;
+      } else if (!itemsReadable && combinedFromExtractText.length > combinedFromItems.length) {
+        perPageDigitalText = perPageFromExtractText;
       }
-    } catch {
-      // Proceed to scanned PDF local OCR fallback
+    } catch (err: unknown) {
+      extractTextError = err;
+      if (isPdfPasswordError(err)) {
+        return {
+          status: 'encrypted',
+          text: '',
+          pageCount,
+          extractionMethod: 'pdf-text',
+          errorMessage:
+            'This PDF is password-protected or encrypted. Please remove the password protection and try again.',
+        };
+      }
     }
+  }
+
+  // If BOTH digital PDF parsers failed with corrupt/malformed errors and produced 0 pages, classify cleanly
+  if (
+    perPageDigitalText.length === 0 &&
+    !pageCount &&
+    (isPdfCorruptError(extractItemsError) || isPdfCorruptError(extractTextError))
+  ) {
+    return {
+      status: 'corrupt',
+      text: '',
+      pageCount: null,
+      extractionMethod: 'pdf-text',
+      errorMessage:
+        'This PDF file appears corrupted or invalid. Please re-export the PDF and try again.',
+    };
   }
 
   const totalPages = pageCount ?? perPageDigitalText.length;
-  const combinedDigital = perPageDigitalText
-    .map((pg, idx) => (pg ? `[Page ${idx + 1}]\n${pg}` : ''))
-    .filter(Boolean)
-    .join('\n\n')
-    .trim();
+  const combinedDigital = joinPerPageText(perPageDigitalText);
+  const ocrDeadline = Date.now() + 42_000;
 
   if (isReadableAcademicText(combinedDigital)) {
     // Selectively OCR individual image-only/scanned pages inside hybrid PDFs when local OCR is available
@@ -449,8 +616,7 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
       const sparsePages: number[] = [];
       if (totalPages > 0 && totalPages <= 25) {
         for (let i = 0; i < perPageDigitalText.length; i++) {
-          const alphaCount = (perPageDigitalText[i].match(/\b[a-zA-Z]{2,}\b/g) || []).length;
-          if (alphaCount < 8) {
+          if (countUnicodeWords(perPageDigitalText[i]) < 8) {
             sparsePages.push(i + 1);
           }
         }
@@ -458,8 +624,9 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
 
       if (sparsePages.length > 0 && sparsePages.length <= 12) {
         for (const pageNum of sparsePages) {
+          if (Date.now() >= ocrDeadline) break;
           try {
-            const pagePng = await renderPageAsImage(uint8, pageNum, {
+            const pagePng = await renderPageAsImage(clonePdfBytes(pdfBuffer), pageNum, {
               canvasImport: () => import('@napi-rs/canvas'),
               scale: 1.85,
               format: 'png',
@@ -472,13 +639,9 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
             // Keep existing digital text if single-page OCR fails
           }
         }
-        const hybridMerged = perPageDigitalText
-          .map((pg, idx) => (pg ? `[Page ${idx + 1}]\n${pg}` : ''))
-          .filter(Boolean)
-          .join('\n\n')
-          .trim();
         return {
-          text: hybridMerged,
+          status: 'ok',
+          text: joinPerPageText(perPageDigitalText),
           pageCount: totalPages,
           extractionMethod: 'pdf-text',
         };
@@ -486,6 +649,7 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
     }
 
     return {
+      status: 'ok',
       text: combinedDigital,
       pageCount: totalPages,
       extractionMethod: 'pdf-text',
@@ -496,10 +660,15 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
   if (!IS_SERVERLESS_RUNTIME && hasLocalOcrAssets() && totalPages > 0) {
     const maxOcrPages = Math.min(totalPages, 25);
     const ocrPages: string[] = [];
+    let stoppedEarly = false;
 
     for (let pageNum = 1; pageNum <= maxOcrPages; pageNum++) {
+      if (Date.now() >= ocrDeadline) {
+        stoppedEarly = true;
+        break;
+      }
       try {
-        const pagePng = await renderPageAsImage(uint8, pageNum, {
+        const pagePng = await renderPageAsImage(clonePdfBytes(pdfBuffer), pageNum, {
           canvasImport: () => import('@napi-rs/canvas'),
           scale: 2.0,
           format: 'png',
@@ -516,16 +685,19 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
     const combinedOcr = ocrPages.join('\n\n').trim();
     if (combinedOcr && isReadableAcademicText(combinedOcr)) {
       return {
+        status: 'ok',
         text: combinedOcr,
         pageCount: totalPages,
         extractionMethod: 'pdf-ocr',
+        ...(stoppedEarly ? { partialOcr: true } : {}),
       };
     }
   }
 
   return {
+    status: 'no_text',
     text: '',
-    pageCount,
+    pageCount: totalPages || pageCount,
     extractionMethod: 'pdf-text',
   };
 }
