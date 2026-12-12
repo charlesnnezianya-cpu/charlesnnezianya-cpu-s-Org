@@ -48,8 +48,13 @@ import type {
   SummaryValidationReport,
 } from '../src/types/brainstine.ts';
 
-const MISSING_TYPE_EXPLANATION =
-  'Named in the study notes without a separate detailed explanation.';
+export const MISSING_TYPE_EXPLANATION =
+  'Named in the source document without a separate detailed explanation.';
+
+export function isMissingTypeExplanation(text?: string | null): boolean {
+  if (!text) return true;
+  return /without a separate detailed explanation/i.test(text);
+}
 
 function sanitizeSummaryText(text: string): string {
   const cleanedSymbols = stripUnsupportedDisplaySymbols(text);
@@ -401,14 +406,14 @@ function buildDeterministicComparisonTables(
 
     const rows: ComparisonTable['rows'] = [];
     const explainedCount = cls.types.filter(
-      (t) => t.explanation && t.explanation !== MISSING_TYPE_EXPLANATION
+      (t) => t.explanation && !isMissingTypeExplanation(t.explanation)
     ).length;
 
     if (explainedCount >= 2) {
       rows.push({
         criterion: 'Core Description',
         values: cls.types.map((t) =>
-          t.explanation === MISSING_TYPE_EXPLANATION
+          isMissingTypeExplanation(t.explanation)
             ? 'Not separately detailed in the material'
             : cleanCell(t.explanation)
         ),
@@ -577,8 +582,15 @@ function buildSectionPointsAndSubsections(
     .map(sanitizeProseFn)
     .filter(Boolean);
 
-  const subLimitPerGroup = summaryLevel === 'short' ? 1 : summaryLevel === 'detailed' ? 3 : 5;
-  const nestedLimit = summaryLevel === 'short' ? 1 : summaryLevel === 'detailed' ? 2 : 4;
+  if (summaryLevel === 'short') {
+    return {
+      sourcePoints: topPoints.slice(0, 1),
+      subsections: [],
+    };
+  }
+
+  const subLimitPerGroup = summaryLevel === 'detailed' ? 3 : 5;
+  const nestedLimit = summaryLevel === 'detailed' ? 2 : 4;
 
   const subsections = Array.from(subMap.entries())
     .map(([heading, units]) => {
@@ -727,116 +739,92 @@ export function generateExtractiveSummary(
   const isLargeDoc = profile.units.length >= 28;
   const isVeryLargeDoc = profile.units.length >= 50;
 
+  const isShort = summaryLevel === 'short';
+  const isComprehensive = summaryLevel === 'comprehensive';
+
   // Complexity-adaptive capacities: scale with real substantive source elements instead of arbitrary rigid caps
-  const limits =
-    summaryLevel === 'short'
+  const limits = isShort
+    ? {
+        overview: 1,
+        concepts: Math.min(totalSections, 4),
+        pointsPerConcept: 1,
+        defs: Math.min(2, profile.definitions.length),
+        clsGroups: Math.min(1, profile.classifications.length),
+        charsPerType: 0,
+        exPerType: 0,
+        charTopics: 0,
+        charPoints: 0,
+        procGroups: profile.processes.length > 0 ? 1 : 0,
+        procSteps: 2,
+        formulas: Math.min(1, profile.formulas.length),
+        facts: 0,
+        examples: 0,
+        distinctions: 0,
+        terms: Math.min(4, profile.keyTerminology.length),
+        difficult: 0,
+        tables: 0,
+        revision: 0,
+        takeaways: 2,
+      }
+    : isComprehensive
       ? {
-          overview: 1,
-          concepts: Math.min(totalSections, 5),
-          pointsPerConcept: 1,
-          defs: Math.min(4, profile.definitions.length),
-          clsGroups: Math.min(2, profile.classifications.length),
-          charsPerType: 1,
+          overview: 3,
+          concepts: totalSections,
+          pointsPerConcept: isVeryLargeDoc ? 8 : 6,
+          defs: profile.definitions.length,
+          clsGroups: profile.classifications.length,
+          charsPerType: 6,
+          exPerType: 4,
+          charTopics: Math.max(10, totalSections + 4),
+          charPoints: 6,
+          procGroups: profile.processes.length,
+          procSteps: 24,
+          formulas: profile.formulas.length,
+          facts: isVeryLargeDoc ? 8 : isLargeDoc ? 5 : 4,
+          examples: profile.examples.length,
+          distinctions: profile.distinctions.length,
+          terms: Math.max(12, Math.min(28, profile.keyTerminology.length)),
+          difficult: isLargeDoc
+            ? Math.max(2, Math.min(8, profile.difficultConcepts.length))
+            : Math.min(1, profile.difficultConcepts.length),
+          tables: profile.tables.length + 6,
+          revision: !isLargeDoc
+            ? Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length)
+            : Math.max(
+                4,
+                Math.min(
+                  12,
+                  profile.sectionRelationships.length +
+                    hierarchy.causalChains.length +
+                    profile.causeEffects.length +
+                    2
+                )
+              ),
+          takeaways: isVeryLargeDoc ? 6 : isLargeDoc ? 4 : 3,
+        }
+      : {
+          // Detailed (default)
+          overview: 2,
+          concepts: totalSections,
+          pointsPerConcept: isLargeDoc ? 3 : 2,
+          defs: Math.max(4, Math.min(10, profile.definitions.length)),
+          clsGroups: profile.classifications.length,
+          charsPerType: 2,
           exPerType: 1,
           charTopics: Math.min(3, totalSections),
           charPoints: 1,
-          procGroups: Math.min(1, profile.processes.length),
-          procSteps: 3,
-          formulas: Math.min(2, profile.formulas.length),
-          facts: 1,
-          examples: 1,
-          distinctions: Math.min(1, profile.distinctions.length),
-          terms: Math.min(5, profile.keyTerminology.length),
-          difficult: 0,
-          tables: profile.tables.length > 0 ? 1 : 0,
-          revision: 0,
+          procGroups: Math.min(2, profile.processes.length),
+          procSteps: 6,
+          formulas: profile.formulas.length,
+          facts: isLargeDoc ? 2 : 1,
+          examples: Math.min(2, profile.examples.length),
+          distinctions: Math.min(2, profile.distinctions.length),
+          terms: Math.max(6, Math.min(12, profile.keyTerminology.length)),
+          difficult: Math.min(1, profile.difficultConcepts.length),
+          tables: profile.tables.length > 0 ? Math.min(2, profile.tables.length) : 0,
+          revision: Math.min(1, profile.sectionRelationships.length + hierarchy.causalChains.length),
           takeaways: 2,
-        }
-      : summaryLevel === 'simple'
-        ? {
-            overview: 2,
-            concepts: totalSections,
-            pointsPerConcept: 2,
-            defs: Math.max(3, Math.min(8, profile.definitions.length)),
-            clsGroups: Math.min(3, profile.classifications.length),
-            charsPerType: 2,
-            exPerType: 2,
-            charTopics: Math.max(3, Math.min(6, totalSections)),
-            charPoints: 2,
-            procGroups: Math.min(2, profile.processes.length),
-            procSteps: 5,
-            formulas: Math.min(3, profile.formulas.length),
-            facts: isLargeDoc ? 3 : 2,
-            examples: Math.min(3, profile.examples.length),
-            distinctions: Math.min(2, profile.distinctions.length),
-            terms: Math.max(6, Math.min(10, profile.keyTerminology.length)),
-            difficult: Math.max(2, Math.min(6, profile.difficultConcepts.length)),
-            tables: profile.tables.length > 0 ? Math.min(2, profile.tables.length) : 0,
-            revision: 1,
-            takeaways: 3,
-          }
-      : summaryLevel === 'comprehensive'
-        ? {
-            overview: 3,
-            concepts: totalSections,
-            pointsPerConcept: isVeryLargeDoc ? 8 : 6,
-            defs: Math.max(10, profile.definitions.length),
-            clsGroups: profile.classifications.length,
-            charsPerType: 6,
-            exPerType: 4,
-            charTopics: Math.max(10, totalSections + 2),
-            charPoints: 6,
-            procGroups: profile.processes.length,
-            procSteps: 24,
-            formulas: profile.formulas.length,
-            facts: isVeryLargeDoc ? 8 : isLargeDoc ? 5 : 3,
-            examples: profile.examples.length,
-            distinctions: profile.distinctions.length,
-            terms: Math.max(12, Math.min(28, profile.keyTerminology.length)),
-            difficult: isLargeDoc
-              ? Math.max(2, Math.min(8, profile.difficultConcepts.length))
-              : Math.min(1, profile.difficultConcepts.length),
-            tables: profile.tables.length + 6,
-            revision: !isLargeDoc
-              ? Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length)
-              : Math.max(
-                  4,
-                  Math.min(
-                    12,
-                    profile.sectionRelationships.length +
-                      hierarchy.causalChains.length +
-                      profile.causeEffects.length +
-                      2
-                  )
-                ),
-            takeaways: isVeryLargeDoc ? 6 : isLargeDoc ? 4 : 2,
-          }
-        : {
-            overview: 2,
-            concepts: totalSections,
-            pointsPerConcept: isLargeDoc ? 3 : 2,
-            defs: Math.max(6, Math.min(24, profile.definitions.length)),
-            clsGroups: profile.classifications.length,
-            charsPerType: 3,
-            exPerType: 2,
-            charTopics: Math.max(5, Math.min(12, totalSections)),
-            charPoints: 3,
-            procGroups: profile.processes.length,
-            procSteps: 14,
-            formulas: profile.formulas.length,
-            facts: isVeryLargeDoc ? 5 : isLargeDoc ? 3 : 1,
-            examples: Math.min(10, profile.examples.length),
-            distinctions: Math.min(10, profile.distinctions.length),
-            terms: Math.max(8, Math.min(16, profile.keyTerminology.length)),
-            difficult: isLargeDoc ? 4 : Math.min(1, profile.difficultConcepts.length),
-            tables: profile.tables.length + 4,
-            revision: isVeryLargeDoc
-              ? 5
-              : isLargeDoc
-                ? 3
-                : Math.min(1, profile.sectionRelationships.length + hierarchy.causalChains.length),
-            takeaways: isVeryLargeDoc ? 4 : 2,
-          };
+        };
 
   const usedPool: Array<{ fp: string; tokens: Set<string> }> = [];
   const markUsed = (text: string, tokens?: Set<string>) => {
@@ -854,8 +842,9 @@ export function generateExtractiveSummary(
 
   for (const cls of profile.classifications.slice(0, limits.clsGroups)) {
     const entries: ClassificationTypeEntry[] = cls.types.map((t) => {
-      const rawExpl = t.explanation || MISSING_TYPE_EXPLANATION;
-      if (rawExpl === MISSING_TYPE_EXPLANATION) {
+      const isMissing = isMissingTypeExplanation(t.explanation);
+      const rawExpl = isMissing ? MISSING_TYPE_EXPLANATION : (t.explanation || MISSING_TYPE_EXPLANATION);
+      if (isMissing) {
         missingExplanationTypes.push(t.name);
       } else {
         markUsed(rawExpl);
@@ -873,10 +862,9 @@ export function generateExtractiveSummary(
 
       return {
         name: sanitizeLabel(t.name),
-        explanation:
-          rawExpl === MISSING_TYPE_EXPLANATION
-            ? rawExpl
-            : condenseAndSanitize(rawExpl),
+        explanation: isMissing
+          ? MISSING_TYPE_EXPLANATION
+          : condenseAndSanitize(rawExpl),
         ...(trimmedChars.length > 0 ? { characteristics: trimmedChars } : {}),
         ...(trimmedExamples.length > 0 ? { examples: trimmedExamples } : {}),
       };
@@ -1248,7 +1236,11 @@ export function generateExtractiveSummary(
 
       const rawAttached = attachExamplesToHeading(sec.heading, candidateGroup);
       const attachedExamples =
-        summaryLevel === 'short' ? rawAttached.slice(0, 1) : rawAttached;
+        summaryLevel === 'short'
+          ? []
+          : summaryLevel === 'detailed'
+            ? rawAttached.slice(0, 1)
+            : rawAttached;
 
       mainConcepts.push({
         heading: sanitizeLabel(sec.heading),
@@ -1609,7 +1601,7 @@ export function generateExtractiveSummary(
   for (const cls of classificationsAndTypes) {
     const ovFp = normalizedFingerprint(cls.overviewStatement);
     for (const t of cls.types) {
-      if (t.explanation !== MISSING_TYPE_EXPLANATION) continue;
+      if (!isMissingTypeExplanation(t.explanation)) continue;
       const escaped = t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const nameRx = new RegExp(`\\b${escaped}\\b`, 'i');
 
@@ -1700,7 +1692,7 @@ export function generateExtractiveSummary(
         coveredSectionTitles.add(lowerHeading);
       } else {
         const shouldRecoverShort =
-          summaryLevel === 'short' && topicNode.units.length >= 3 && mainConcepts.length < 5;
+          summaryLevel === 'short' && topicNode.units.length >= 3 && mainConcepts.length < 3;
         if (summaryLevel !== 'short' || shouldRecoverShort) {
           const recoverBudget =
             summaryLevel === 'comprehensive' ? 6 : summaryLevel === 'detailed' ? 3 : 1;

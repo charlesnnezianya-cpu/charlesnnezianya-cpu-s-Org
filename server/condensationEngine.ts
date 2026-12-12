@@ -684,7 +684,7 @@ export function composeFinalRecap(
   sanitizeFn: (s: string) => string,
   excludedTexts: string[] = []
 ): string[] {
-  if (profile.quality.isBrief && profile.units.length <= 2) {
+  if (level === 'short' || (profile.quality.isBrief && profile.units.length <= 2)) {
     return [];
   }
 

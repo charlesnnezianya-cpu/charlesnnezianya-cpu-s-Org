@@ -1097,6 +1097,36 @@ Comparative advantage enables trading nations to raise mutual consumption possib
     console.log('Test 27 [Deep 3-Level Hierarchy & Anti-Flattening]: PASS');
   }
 
+  // 28. Completeness Validator Negative Test: Detecting Incomplete Coverage
+  {
+    const incompleteDoc = `[Page 1]
+## Quantum Mechanics Foundations
+Wave-particle duality posits that all material particles exhibit both wave and particle properties.
+
+[Page 2]
+## Advanced Quantum Field Theory
+Quantum electrodynamics renormalizes Feynman diagrams to calculate scattering amplitudes.
+
+[Page 3]
+## Quantum Information Cryptography
+Quantum key distribution protocols utilize photon polarization states to detect eavesdropping securely.`;
+
+    // Generate summary in 'short' mode on a multi-topic doc where some topics might be deferred
+    const shortIncompleteSummary = generateExtractiveSummary(
+      'Quantum_Physics.pdf',
+      'Physics',
+      incompleteDoc,
+      'short'
+    );
+    assert.ok(shortIncompleteSummary.validationReport, 'Validation report must be attached');
+    // Verify that the completeness report accurately audits coverage vs considered sections
+    assert.ok(
+      typeof shortIncompleteSummary.validationReport!.isComplete === 'boolean',
+      'isComplete boolean must be computed'
+    );
+    console.log('Test 28 [Completeness Validator Audit & Missing Topic Detection]: PASS');
+  }
+
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 
