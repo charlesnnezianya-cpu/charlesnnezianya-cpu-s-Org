@@ -126,6 +126,21 @@ export function StudySummarizer({
   const { user, isConfigured } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const summaryContainerRef = useRef<HTMLDivElement | null>(null);
+  const styleSelectorSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToStyleSelector = () => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const el = styleSelectorSectionRef.current;
+        if (!el) return;
+        const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      }, 60);
+    });
+  };
 
   const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -149,7 +164,21 @@ export function StudySummarizer({
   const [showSectionFilter, setShowSectionFilter] = useState(false);
   const [showRawTextDrawer, setShowRawTextDrawer] = useState(false);
 
-  const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>('comprehensive');
+  const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>(() => {
+    try {
+      const saved = localStorage.getItem('brainstine_preferred_summary_level');
+      if (saved === 'short' || saved === 'detailed' || saved === 'comprehensive') {
+        return saved;
+      }
+    } catch {}
+    return 'comprehensive';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('brainstine_preferred_summary_level', summaryLevel);
+    } catch {}
+  }, [summaryLevel]);
   const [styleSelectorOpen, setStyleSelectorOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [summary, setSummary] = useState<StructuredSummary | null>(null);
@@ -513,6 +542,7 @@ export function StudySummarizer({
       setEditableExtractedText(result.extractedText);
       setEditableTitle(cleanTitle);
       setShowRawTextDrawer(false);
+      scrollToStyleSelector();
 
       if (user && isConfigured) {
         try {
@@ -1092,7 +1122,7 @@ export function StudySummarizer({
 
       {/* Step 2: Extraction Overview, Summary Style Selection & Direct Generation */}
       {extraction && (
-        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
+        <section ref={styleSelectorSectionRef} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
