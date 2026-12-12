@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Lock,
   Mail,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AuthDisplayError, useAuth } from '../contexts/AuthContext';
 import { isBrowserOffline, sanitizeUserErrorMessage } from '../lib/apiClient';
+import { checkBiometricAvailability, type BiometricAvailability } from '../lib/biometrics';
 import { BrandLogo } from './BrandLogo';
 import { getAllCountries, validateAndFormatInternationalPhone, type CountryOption } from '../lib/phoneUtils';
 
@@ -34,6 +36,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const {
     isConfigured,
     signInWithEmail,
+    signInWithBiometrics,
     signUpWithEmail,
     requestPasswordReset,
     updatePassword,
@@ -60,6 +63,8 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [biometricSubmitting, setBiometricSubmitting] = useState(false);
+  const [biometricAvailability, setBiometricAvailability] = useState<BiometricAvailability | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
   const [recoveryComplete, setRecoveryComplete] = useState(false);
@@ -90,6 +95,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
   useEffect(() => {
     submitLockRef.current = false;
     setSubmitting(false);
+    setBiometricSubmitting(false);
     setMode(initialMode);
     setErrorMsg(null);
     setResetSentTo(null);
@@ -98,6 +104,23 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
     setPassword('');
     setConfirmPassword('');
   }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== 'signin') return;
+    let active = true;
+    const targetEmail =
+      rememberedEmail && !useExplicitEmail ? rememberedEmail : email.trim();
+    checkBiometricAvailability(targetEmail || undefined)
+      .then((avail) => {
+        if (active) setBiometricAvailability(avail);
+      })
+      .catch(() => {
+        if (active) setBiometricAvailability(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, mode, rememberedEmail, useExplicitEmail, email]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -239,6 +262,42 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
     }
   };
 
+  const handleBiometricSignIn = async () => {
+    if (submitLockRef.current || submitting || biometricSubmitting) return;
+    setErrorMsg(null);
+
+    if (!isConfigured) {
+      setErrorMsg('Account sign-in is temporarily unavailable. Please try again shortly.');
+      return;
+    }
+    if (isBrowserOffline()) {
+      setErrorMsg('Network connection error. Please check your internet connection and try again.');
+      return;
+    }
+
+    const activeEmail =
+      rememberedEmail && !useExplicitEmail
+        ? rememberedEmail
+        : email.trim() || biometricAvailability?.enrolledEmail || '';
+
+    submitLockRef.current = true;
+    setBiometricSubmitting(true);
+    try {
+      await signInWithBiometrics(activeEmail || undefined);
+      if (activeEmail) {
+        localStorage.setItem(REMEMBERED_EMAIL_KEY, activeEmail);
+      }
+      onClose();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : formatModalAuthError(err));
+      const refreshed = await checkBiometricAvailability(activeEmail || undefined).catch(() => null);
+      if (refreshed) setBiometricAvailability(refreshed);
+    } finally {
+      submitLockRef.current = false;
+      setBiometricSubmitting(false);
+    }
+  };
+
   const handleClose = () => {
     if (mode === 'recovery') {
       clearPasswordRecovery();
@@ -290,10 +349,10 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         </div>
 
         {!isConfigured && (
-          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-            <div className="flex items-start gap-2.5">
+          <div className="mb-5 border-l-2 border-amber-500 pl-3.5 py-1 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200">
+            <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <p className="font-semibold select-none">Sign-In Temporarily Unavailable</p>
                 <p className="leading-relaxed">
                   Account sign-in and cloud library sync are temporarily unavailable right now.
@@ -307,7 +366,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
         {errorMsg && (
           <div
             role="alert"
-            className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="mb-5 flex items-start gap-2 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 dark:border-red-400 dark:text-red-300"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
@@ -651,7 +710,7 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || biometricSubmitting}
               className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0F1E3D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#192F5D] disabled:opacity-60 select-none dark:bg-blue-600 dark:hover:bg-blue-500"
             >
               <span>
@@ -667,6 +726,34 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
               </span>
               {!submitting && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
             </button>
+
+            {mode === 'signin' &&
+              biometricAvailability?.isSupported &&
+              biometricAvailability.hasPlatformSensor &&
+              biometricAvailability.isEnrolledOnDevice && (
+                <div className="pt-1">
+                  <div className="relative my-3 flex items-center">
+                    <div className="grow border-t border-slate-200 dark:border-slate-800" />
+                    <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-slate-400 select-none">
+                      or
+                    </span>
+                    <div className="grow border-t border-slate-200 dark:border-slate-800" />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting || biometricSubmitting}
+                    onClick={handleBiometricSignIn}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:opacity-60 select-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Fingerprint className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <span>
+                      {biometricSubmitting
+                        ? 'Waiting for device sensor...'
+                        : 'Sign in with Fingerprint / Face'}
+                    </span>
+                  </button>
+                </div>
+              )}
           </form>
         )}
 

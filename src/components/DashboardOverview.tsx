@@ -9,7 +9,6 @@ import {
   History,
   ListChecks,
   MessageSquareText,
-  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import { EDUCATIONAL_VISUALS } from '../lib/educationalVisuals';
@@ -108,7 +107,7 @@ export function DashboardOverview({
               Welcome back, {displayName}
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-300 academic-selectable">
-              Launch any of your four AI learning engines below, inspect your visual study notes, or
+              Launch any of your four study tools below, inspect your visual study notes, or
               review your saved performance history.
             </p>
           </div>
@@ -130,7 +129,7 @@ export function DashboardOverview({
               section: 'summarizer' as DashboardSection,
               title: 'Document Summarizer',
               desc: 'Upload PDFs, images, audio, or notes for concise concepts, formulas, definitions, and page citations.',
-              icon: <Sparkles className="h-4 w-4" aria-hidden="true" />,
+              icon: <FileText className="h-4 w-4" aria-hidden="true" />,
               iconBg: 'bg-[#0F1E3D] dark:bg-[#1D4ED8]',
               visual: EDUCATIONAL_VISUALS.summarizer,
             },
@@ -275,7 +274,7 @@ export function DashboardOverview({
                 <span className="font-mono font-semibold text-slate-800 tabular-nums dark:text-slate-200">
                   {totalSavedRecords}
                 </span>{' '}
-                saved Supabase records.
+                saved study records.
               </p>
             </div>
           </div>

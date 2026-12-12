@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { extractText, extractTextItems, renderPageAsImage } from 'unpdf';
 
@@ -23,6 +24,17 @@ interface PdfLine {
 }
 
 const LOCAL_ENG_LANG_PATH = path.resolve('node_modules/@tesseract.js-data/eng/4.0.0_best_int');
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+
+function hasLocalOcrAssets(): boolean {
+  try {
+    return fs.existsSync(path.join(LOCAL_ENG_LANG_PATH, 'eng.traineddata.gz'));
+  } catch {
+    return false;
+  }
+}
 
 let ocrWorkerPromise: Promise<import('tesseract.js').Worker> | null = null;
 let ocrIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -44,21 +56,37 @@ function scheduleOcrWorkerCleanup() {
 }
 
 async function getOcrWorker(): Promise<import('tesseract.js').Worker> {
+  if (IS_SERVERLESS_RUNTIME || !hasLocalOcrAssets()) {
+    throw new Error('Local offline OCR engine is unavailable in this runtime.');
+  }
   if (ocrIdleTimer) clearTimeout(ocrIdleTimer);
   if (!ocrWorkerPromise) {
     ocrWorkerPromise = (async () => {
-      const { createWorker } = await import('tesseract.js');
-      return createWorker('eng', 1, {
-        langPath: LOCAL_ENG_LANG_PATH,
-        gzip: true,
-        cacheMethod: 'none',
-        logger: () => {},
-      });
+      try {
+        const { createWorker } = await import('tesseract.js');
+        return await createWorker('eng', 1, {
+          langPath: LOCAL_ENG_LANG_PATH,
+          gzip: true,
+          cacheMethod: 'none',
+          logger: () => {},
+          errorHandler: () => {
+            // Prevent unhandled worker error events from crashing the Node process
+          },
+        });
+      } catch (err) {
+        ocrWorkerPromise = null;
+        throw err;
+      }
     })();
   }
-  const worker = await ocrWorkerPromise;
-  scheduleOcrWorkerCleanup();
-  return worker;
+  try {
+    const worker = await ocrWorkerPromise;
+    scheduleOcrWorkerCleanup();
+    return worker;
+  } catch (err) {
+    ocrWorkerPromise = null;
+    throw err;
+  }
 }
 
 function enqueueOcrTask<T>(fn: () => Promise<T>): Promise<T> {
@@ -157,6 +185,9 @@ export async function extractTextFromImageLocal(imageBuffer: Buffer): Promise<{
   text: string;
   confidence: number;
 }> {
+  if (IS_SERVERLESS_RUNTIME || !hasLocalOcrAssets()) {
+    throw new Error('Local offline image OCR is unavailable in serverless runtime.');
+  }
   const preparedPng = await preprocessImageForOcr(imageBuffer);
   return enqueueOcrTask(async () => {
     const worker = await getOcrWorker();
@@ -413,43 +444,45 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
     .trim();
 
   if (isReadableAcademicText(combinedDigital)) {
-    // Selectively OCR individual image-only/scanned pages inside hybrid PDFs (up to 12 sparse pages)
-    const sparsePages: number[] = [];
-    if (totalPages > 0 && totalPages <= 25) {
-      for (let i = 0; i < perPageDigitalText.length; i++) {
-        const alphaCount = (perPageDigitalText[i].match(/\b[a-zA-Z]{2,}\b/g) || []).length;
-        if (alphaCount < 8) {
-          sparsePages.push(i + 1);
-        }
-      }
-    }
-
-    if (sparsePages.length > 0 && sparsePages.length <= 12) {
-      for (const pageNum of sparsePages) {
-        try {
-          const pagePng = await renderPageAsImage(uint8, pageNum, {
-            canvasImport: () => import('@napi-rs/canvas'),
-            scale: 1.85,
-            format: 'png',
-          });
-          const ocrPage = await extractTextFromImageLocal(Buffer.from(pagePng));
-          if (ocrPage.text && isReadableAcademicText(ocrPage.text)) {
-            perPageDigitalText[pageNum - 1] = ocrPage.text;
+    // Selectively OCR individual image-only/scanned pages inside hybrid PDFs when local OCR is available
+    if (!IS_SERVERLESS_RUNTIME && hasLocalOcrAssets()) {
+      const sparsePages: number[] = [];
+      if (totalPages > 0 && totalPages <= 25) {
+        for (let i = 0; i < perPageDigitalText.length; i++) {
+          const alphaCount = (perPageDigitalText[i].match(/\b[a-zA-Z]{2,}\b/g) || []).length;
+          if (alphaCount < 8) {
+            sparsePages.push(i + 1);
           }
-        } catch {
-          // Keep existing digital text if single-page OCR fails
         }
       }
-      const hybridMerged = perPageDigitalText
-        .map((pg, idx) => (pg ? `[Page ${idx + 1}]\n${pg}` : ''))
-        .filter(Boolean)
-        .join('\n\n')
-        .trim();
-      return {
-        text: hybridMerged,
-        pageCount: totalPages,
-        extractionMethod: 'pdf-text',
-      };
+
+      if (sparsePages.length > 0 && sparsePages.length <= 12) {
+        for (const pageNum of sparsePages) {
+          try {
+            const pagePng = await renderPageAsImage(uint8, pageNum, {
+              canvasImport: () => import('@napi-rs/canvas'),
+              scale: 1.85,
+              format: 'png',
+            });
+            const ocrPage = await extractTextFromImageLocal(Buffer.from(pagePng));
+            if (ocrPage.text && isReadableAcademicText(ocrPage.text)) {
+              perPageDigitalText[pageNum - 1] = ocrPage.text;
+            }
+          } catch {
+            // Keep existing digital text if single-page OCR fails
+          }
+        }
+        const hybridMerged = perPageDigitalText
+          .map((pg, idx) => (pg ? `[Page ${idx + 1}]\n${pg}` : ''))
+          .filter(Boolean)
+          .join('\n\n')
+          .trim();
+        return {
+          text: hybridMerged,
+          pageCount: totalPages,
+          extractionMethod: 'pdf-text',
+        };
+      }
     }
 
     return {
@@ -459,9 +492,9 @@ export async function extractPdfContentLocal(pdfBuffer: Buffer): Promise<{
     };
   }
 
-  // Full scanned PDF local OCR pipeline (rasterize sequentially -> Tesseract local worker)
-  if (totalPages > 0) {
-    const maxOcrPages = Math.min(totalPages, 35);
+  // Full scanned PDF local OCR pipeline (non-serverless only; serverless uses Gemini multimodal PDF extraction)
+  if (!IS_SERVERLESS_RUNTIME && hasLocalOcrAssets() && totalPages > 0) {
+    const maxOcrPages = Math.min(totalPages, 25);
     const ocrPages: string[] = [];
 
     for (let pageNum = 1; pageNum <= maxOcrPages; pageNum++) {

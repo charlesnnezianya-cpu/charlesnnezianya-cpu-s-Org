@@ -16,6 +16,8 @@ export interface BiometricAvailability {
   enrolledEmail?: string;
   enrolledUserId?: string;
   credentialId?: string;
+  registeredAt?: string;
+  deviceLabel?: string;
 }
 
 export interface EnrolledBiometricInfo {
@@ -26,41 +28,67 @@ export interface EnrolledBiometricInfo {
   deviceLabel: string;
 }
 
-/**
- * Encodes Uint8Array or ArrayBuffer to base64url string.
- */
 export function bufferToBase64Url(buffer: ArrayBuffer | Uint8Array): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.byteLength; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/**
- * Decodes base64url string to Uint8Array.
- */
-export function base64UrlToBuffer(base64url: string): Uint8Array {
+export function base64UrlToBuffer(base64url: string): Uint8Array<ArrayBuffer> {
   let base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
   while (base64.length % 4 !== 0) {
     base64 += '=';
   }
   const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
 }
 
+export function getLocalEnrolledBiometric(): EnrolledBiometricInfo | null {
+  try {
+    const raw = localStorage.getItem(BIOMETRIC_DEVICE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EnrolledBiometricInfo;
+    if (!parsed?.credentialId || !parsed?.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalEnrolledBiometric(): void {
+  try {
+    localStorage.removeItem(BIOMETRIC_DEVICE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseErrorMessage(rawText: string, fallback: string): string {
+  if (!rawText) return fallback;
+  try {
+    const parsed = JSON.parse(rawText) as { error?: string; message?: string };
+    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+  } catch {
+    // not JSON
+  }
+  return fallback;
+}
+
 /**
  * Checks whether this device and browser support real platform biometric authentication.
  */
-export async function checkBiometricAvailability(): Promise<BiometricAvailability> {
+export async function checkBiometricAvailability(
+  forEmail?: string
+): Promise<BiometricAvailability> {
   if (
     typeof window === 'undefined' ||
     !window.PublicKeyCredential ||
@@ -77,32 +105,50 @@ export async function checkBiometricAvailability(): Promise<BiometricAvailabilit
   let hasPlatformSensor = false;
   try {
     if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
-      hasPlatformSensor = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+      hasPlatformSensor =
+        await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
     }
   } catch {
     hasPlatformSensor = false;
   }
 
   const enrolled = getLocalEnrolledBiometric();
+  const normalizedTarget = forEmail?.trim().toLowerCase();
+  const matchesTarget =
+    !normalizedTarget || (enrolled?.email || '').trim().toLowerCase() === normalizedTarget;
 
   return {
     isSupported: true,
     hasPlatformSensor,
-    isEnrolledOnDevice: Boolean(enrolled?.credentialId),
+    isEnrolledOnDevice: Boolean(enrolled?.credentialId && matchesTarget),
     enrolledEmail: enrolled?.email,
     enrolledUserId: enrolled?.userId,
     credentialId: enrolled?.credentialId,
+    registeredAt: enrolled?.registeredAt,
+    deviceLabel: enrolled?.deviceLabel,
   };
 }
 
 /**
- * Retrieves the locally enrolled biometric metadata for this browser.
+ * Verifies with the server whether the current user's stored biometric credential is still active.
  */
-export function getLocalEnrolledBiometric(): EnrolledBiometricInfo | null {
+export async function fetchServerBiometricStatus(accessToken: string): Promise<{
+  enrolled: boolean;
+  credentialId?: string;
+  registeredAt?: string;
+  deviceLabel?: string;
+} | null> {
   try {
-    const raw = localStorage.getItem(BIOMETRIC_DEVICE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as EnrolledBiometricInfo;
+    const res = await fetch('/api/auth/webauthn/status', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      enrolled: boolean;
+      credentialId?: string;
+      registeredAt?: string;
+      deviceLabel?: string;
+    };
   } catch {
     return null;
   }
@@ -120,7 +166,13 @@ export async function registerDeviceBiometrics(params: {
 }): Promise<{ ok: boolean; credentialId: string }> {
   const { userId, email, displayName, accessToken } = params;
 
-  // 1. Fetch registration challenge options from backend
+  const avail = await checkBiometricAvailability();
+  if (!avail.isSupported || !avail.hasPlatformSensor) {
+    throw new Error(
+      'Biometric authentication is not available on this device or browser. You can continue signing in with your password.'
+    );
+  }
+
   const optRes = await fetch('/api/auth/webauthn/register-options', {
     method: 'POST',
     headers: {
@@ -132,18 +184,24 @@ export async function registerDeviceBiometrics(params: {
 
   if (!optRes.ok) {
     const errText = await optRes.text().catch(() => '');
-    throw new Error(errText || 'Unable to initialize biometric registration on server.');
+    throw new Error(
+      parseErrorMessage(errText, 'Unable to initialize biometric registration right now.')
+    );
   }
 
-  const options = await optRes.json();
+  const options = (await optRes.json()) as {
+    challenge: string;
+    rp?: { id?: string; name?: string };
+    user: { id: string; name?: string; displayName?: string };
+  };
   const challengeBuffer = base64UrlToBuffer(options.challenge);
   const userBuffer = base64UrlToBuffer(options.user.id);
 
   const publicKeyCredentialCreationOptions: PublicKeyCredentialCreationOptions = {
     challenge: challengeBuffer,
     rp: {
-      name: 'Brainstine',
-      id: window.location.hostname,
+      name: options.rp?.name || 'Brainstine',
+      id: options.rp?.id || window.location.hostname,
     },
     user: {
       id: userBuffer,
@@ -151,39 +209,42 @@ export async function registerDeviceBiometrics(params: {
       displayName: displayName || email.split('@')[0] || 'Learner',
     },
     pubKeyCredParams: [
-      { alg: -7, type: 'public-key' },   // ES256
-      { alg: -257, type: 'public-key' }, // RS256
+      { alg: -7, type: 'public-key' },
+      { alg: -257, type: 'public-key' },
     ],
     authenticatorSelection: {
-      authenticatorAttachment: 'platform', // Guarantees built-in device biometrics (fingerprint/face)
-      userVerification: 'required',        // Demands real user verification via phone sensor
+      authenticatorAttachment: 'platform',
+      userVerification: 'required',
+      residentKey: 'preferred',
       requireResidentKey: false,
     },
     timeout: 60000,
     attestation: 'none',
   };
 
-  // 2. Invoke the native phone system prompt!
-  let credential: any = null;
+  let credential: PublicKeyCredential | null = null;
   try {
-    credential = await navigator.credentials.create({
+    const created = await navigator.credentials.create({
       publicKey: publicKeyCredentialCreationOptions,
     });
-  } catch (err: any) {
-    if (err.name === 'NotAllowedError') {
-      throw new Error('Biometric setup was cancelled or timed out.');
+    credential = created instanceof PublicKeyCredential ? created : null;
+  } catch (err: unknown) {
+    const e = err as { name?: string; message?: string };
+    if (e.name === 'NotAllowedError') {
+      throw new Error(
+        'Biometric setup was cancelled or no screen lock/fingerprint is enrolled on this device.'
+      );
     }
-    if (err.name === 'InvalidStateError') {
-      throw new Error('This device biometric credential is already registered.');
+    if (e.name === 'InvalidStateError') {
+      throw new Error('This device already has a biometric passkey enrolled.');
     }
-    throw new Error(err.message || 'Biometric hardware sensor error.');
+    throw new Error(e.message || 'Unable to access your device biometric sensor.');
   }
 
   if (!credential) {
-    throw new Error('No biometric credential was created by device.');
+    throw new Error('No biometric credential was created by this device.');
   }
 
-  // 3. Serialize credential response to send to verification endpoint
   const rawIdBase64 = bufferToBase64Url(credential.rawId);
   const response = credential.response as AuthenticatorAttestationResponse;
   const clientDataJSONBase64 = bufferToBase64Url(response.clientDataJSON);
@@ -201,22 +262,23 @@ export async function registerDeviceBiometrics(params: {
       clientDataJSON: clientDataJSONBase64,
       attestationObject: attestationObjectBase64,
       expectedChallenge: options.challenge,
-      deviceLabel: navigator.userAgent.slice(0, 120),
+      deviceLabel: getFriendlyDeviceLabel(),
     }),
   });
 
   if (!verifyRes.ok) {
-    const errBody = await verifyRes.json().catch(() => ({}));
-    throw new Error(errBody.error || 'Failed to verify biometric credential with server.');
+    const errText = await verifyRes.text().catch(() => '');
+    throw new Error(
+      parseErrorMessage(errText, 'Failed to verify biometric credential with server.')
+    );
   }
 
-  // 4. Save local enrolled state
   const enrolledInfo: EnrolledBiometricInfo = {
     credentialId: credential.id,
     userId,
-    email,
+    email: email.trim().toLowerCase(),
     registeredAt: new Date().toISOString(),
-    deviceLabel: navigator.userAgent.slice(0, 80),
+    deviceLabel: getFriendlyDeviceLabel(),
   };
   localStorage.setItem(BIOMETRIC_DEVICE_KEY, JSON.stringify(enrolledInfo));
 
@@ -230,14 +292,20 @@ export async function registerDeviceBiometrics(params: {
 export async function authenticateWithBiometrics(params?: {
   email?: string;
 }): Promise<{ session: Session; user: User }> {
+  const avail = await checkBiometricAvailability(params?.email);
+  if (!avail.isSupported || !avail.hasPlatformSensor) {
+    throw new Error(
+      'Biometric authentication is not supported on this device. Please sign in with your password.'
+    );
+  }
+
   const localEnrolled = getLocalEnrolledBiometric();
   const targetEmail = params?.email?.trim() || localEnrolled?.email;
 
-  if (!targetEmail) {
-    throw new Error('No registered account found for biometric login on this device.');
+  if (!targetEmail && !localEnrolled?.credentialId) {
+    throw new Error('Enter your account email or sign in once with your password first.');
   }
 
-  // 1. Fetch authentication challenge from backend
   const optRes = await fetch('/api/auth/webauthn/login-options', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -248,13 +316,23 @@ export async function authenticateWithBiometrics(params?: {
   });
 
   if (!optRes.ok) {
-    const errBody = await optRes.json().catch(() => ({}));
+    const errText = await optRes.text().catch(() => '');
+    if (optRes.status === 404) {
+      clearLocalEnrolledBiometric();
+    }
     throw new Error(
-      errBody.error || 'Biometric authentication is not configured for this account. Please use password.'
+      parseErrorMessage(
+        errText,
+        'Biometric login is not enabled for this device. Please sign in with your password.'
+      )
     );
   }
 
-  const options = await optRes.json();
+  const options = (await optRes.json()) as {
+    challenge: string;
+    credentialId?: string;
+    rpId?: string;
+  };
   const challengeBuffer = base64UrlToBuffer(options.challenge);
 
   const allowCredentials: PublicKeyCredentialDescriptor[] = [];
@@ -268,37 +346,41 @@ export async function authenticateWithBiometrics(params?: {
 
   const publicKeyCredentialRequestOptions: PublicKeyCredentialRequestOptions = {
     challenge: challengeBuffer,
-    rpId: window.location.hostname,
-    userVerification: 'required', // Demands real fingerprint or face match
+    rpId: options.rpId || window.location.hostname,
+    userVerification: 'required',
     allowCredentials: allowCredentials.length > 0 ? allowCredentials : undefined,
     timeout: 60000,
   };
 
-  // 2. Invoke the phone's system biometric prompt!
-  let assertion: any = null;
+  let assertion: PublicKeyCredential | null = null;
   try {
-    assertion = await navigator.credentials.get({
+    const got = await navigator.credentials.get({
       publicKey: publicKeyCredentialRequestOptions,
     });
-  } catch (err: any) {
-    if (err.name === 'NotAllowedError') {
-      throw new Error('Biometric authentication was cancelled.');
+    assertion = got instanceof PublicKeyCredential ? got : null;
+  } catch (err: unknown) {
+    const e = err as { name?: string; message?: string };
+    if (e.name === 'NotAllowedError') {
+      throw new Error('Biometric sign-in was cancelled. You can retry or sign in with your password.');
     }
-    throw new Error(err.message || 'Biometric authentication was not recognized. Please use password.');
+    if (e.name === 'InvalidStateError' || e.name === 'SecurityError') {
+      throw new Error('Biometric passkey could not be used on this device. Please sign in with your password.');
+    }
+    throw new Error(
+      e.message || 'Biometric authentication was not recognized. Please sign in with your password.'
+    );
   }
 
   if (!assertion) {
-    throw new Error('Biometric verification failed.');
+    throw new Error('Biometric verification did not complete. Please sign in with your password.');
   }
 
-  // 3. Serialize assertion response
   const rawIdBase64 = bufferToBase64Url(assertion.rawId);
   const response = assertion.response as AuthenticatorAssertionResponse;
   const clientDataJSONBase64 = bufferToBase64Url(response.clientDataJSON);
   const authenticatorDataBase64 = bufferToBase64Url(response.authenticatorData);
   const signatureBase64 = bufferToBase64Url(response.signature);
 
-  // 4. Send signature to backend to verify and mint authentic Supabase session
   const verifyRes = await fetch('/api/auth/webauthn/login-verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -314,16 +396,24 @@ export async function authenticateWithBiometrics(params?: {
   });
 
   if (!verifyRes.ok) {
-    const errBody = await verifyRes.json().catch(() => ({}));
-    throw new Error(errBody.error || 'Biometric signature could not be verified.');
+    const errText = await verifyRes.text().catch(() => '');
+    if (verifyRes.status === 404) {
+      clearLocalEnrolledBiometric();
+    }
+    throw new Error(
+      parseErrorMessage(
+        errText,
+        'Biometric verification failed. Please sign in with your password.'
+      )
+    );
   }
 
-  const authData = await verifyRes.json();
+  const authData = (await verifyRes.json()) as { session?: Session; user?: User };
   if (!authData.session || !authData.user) {
     throw new Error('Authentication server did not return a valid session.');
   }
 
-  return authData as { session: Session; user: User };
+  return { session: authData.session, user: authData.user };
 }
 
 /**
@@ -350,26 +440,32 @@ export async function removeBiometricCredential(params: {
     // Continue and clean local state
   }
 
-  localStorage.removeItem(BIOMETRIC_DEVICE_KEY);
+  clearLocalEnrolledBiometric();
 }
 
-/**
- * Checks if the user dismissed the first-login biometric prompt.
- */
-export function isFirstLoginBiometricPromptDismissed(): boolean {
+function getFriendlyDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'This device';
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return 'Android Device Biometrics';
+  if (/iPhone|iPad/i.test(ua)) return 'Apple Face ID / Touch ID';
+  if (/Mac/i.test(ua)) return 'Mac Touch ID';
+  if (/Windows/i.test(ua)) return 'Windows Hello';
+  return 'This Device';
+}
+
+export function isFirstLoginBiometricPromptDismissed(userId?: string): boolean {
   try {
-    return localStorage.getItem(BIOMETRIC_PROMPT_DISMISSED_KEY) === 'true';
+    const key = userId ? `${BIOMETRIC_PROMPT_DISMISSED_KEY}_${userId}` : BIOMETRIC_PROMPT_DISMISSED_KEY;
+    return localStorage.getItem(key) === 'true';
   } catch {
     return false;
   }
 }
 
-/**
- * Dismisses the first-login biometric prompt so the user isn't pestered.
- */
-export function dismissFirstLoginBiometricPrompt(): void {
+export function dismissFirstLoginBiometricPrompt(userId?: string): void {
   try {
-    localStorage.setItem(BIOMETRIC_PROMPT_DISMISSED_KEY, 'true');
+    const key = userId ? `${BIOMETRIC_PROMPT_DISMISSED_KEY}_${userId}` : BIOMETRIC_PROMPT_DISMISSED_KEY;
+    localStorage.setItem(key, 'true');
   } catch {
     // ignore
   }

@@ -11,21 +11,23 @@ import {
   Layers,
   Loader2,
   RefreshCw,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  extractErrorFromHttpBody,
   formatClientApiError,
   parseApiJsonResponse,
   resolveApiUrl,
   sanitizeUserErrorMessage,
 } from '../lib/apiClient';
 import {
+  inferMaterialMimeType,
+  uploadAndExtractMaterialFile,
+  validateMaterialFile,
+} from '../lib/materialUpload';
+import {
   createStudyMaterialRecord,
-  getMaterialSignedUrl,
   recordStudyActivity,
   saveStudySummaryRecord,
   updateStudySummaryVisuals,
@@ -37,7 +39,6 @@ import { evaluateVisualLearningNeeds } from '../lib/visualLearningEngine';
 import type {
   ExtractedDocumentSection,
   ExtractionResult,
-  MaterialSourceType,
   StructuredSummary,
   StudyMaterialRecord,
   SummaryLevel,
@@ -51,11 +52,9 @@ interface StudySummarizerProps {
   onConsumeInitialMaterial?: () => void;
   geminiConfigured?: boolean;
   onActivityRecorded?: () => void;
+  onMaterialAdded?: (material: StudyMaterialRecord) => void;
   onGenerateQuizFromSummary?: (summary: StructuredSummary) => void;
 }
-
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const HOSTED_DIRECT_UPLOAD_LIMIT_BYTES = Math.floor(3.8 * 1024 * 1024);
 
 const ACCEPTED_EXTENSIONS =
   '.pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.mp3,.wav,.m4a,.webm,.ogg,.aac,.flac,.txt,.md';
@@ -94,58 +93,7 @@ const STYLE_OPTIONS: ReadonlyArray<{
   },
 ];
 
-function inferUploadMimeType(fileName: string, rawType?: string | null): string {
-  const cleaned = (rawType || '').split(';')[0].trim().toLowerCase();
-  if (cleaned && cleaned !== 'application/octet-stream') {
-    return cleaned === 'image/jpg' ? 'image/jpeg' : cleaned;
-  }
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.heic')) return 'image/heic';
-  if (lower.endsWith('.heif')) return 'image/heif';
-  if (lower.endsWith('.mp3')) return 'audio/mpeg';
-  if (lower.endsWith('.wav')) return 'audio/wav';
-  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
-  if (lower.endsWith('.webm')) return 'audio/webm';
-  if (lower.endsWith('.ogg')) return 'audio/ogg';
-  if (lower.endsWith('.aac')) return 'audio/aac';
-  if (lower.endsWith('.flac')) return 'audio/flac';
-  if (lower.endsWith('.md')) return 'text/markdown';
-  if (lower.endsWith('.txt')) return 'text/plain';
-  return 'application/octet-stream';
-}
-
-function validateFile(file: File): { valid: boolean; error?: string; type?: MaterialSourceType } {
-  if (file.size > MAX_FILE_BYTES) {
-    return {
-      valid: false,
-      error: `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB, which exceeds the 25 MB upload limit.`,
-    };
-  }
-  const name = file.name.toLowerCase();
-  const mime = file.type.toLowerCase();
-
-  if (mime === 'application/pdf' || name.endsWith('.pdf')) {
-    return { valid: true, type: 'pdf' };
-  }
-  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/.test(name)) {
-    return { valid: true, type: 'image' };
-  }
-  if (mime.startsWith('audio/') || /\.(mp3|wav|m4a|webm|ogg|aac|flac)$/.test(name)) {
-    return { valid: true, type: 'audio' };
-  }
-  if (mime === 'text/plain' || mime === 'text/markdown' || /\.(txt|md)$/.test(name)) {
-    return { valid: true, type: 'text' };
-  }
-  return {
-    valid: false,
-    error: `Unsupported file type for "${file.name}". Supported formats: PDF, PNG/JPG/WEBP images, MP3/WAV/M4A/WEBM/OGG audio, and TXT/MD text.`,
-  };
-}
+// File MIME inference & validation centralized in ../lib/materialUpload
 
 function formatBytes(bytes: number | null): string {
   if (!bytes) return '0 KB';
@@ -177,6 +125,7 @@ export function StudySummarizer({
   initialMaterial,
   onConsumeInitialMaterial,
   onActivityRecorded,
+  onMaterialAdded,
   onGenerateQuizFromSummary,
 }: StudySummarizerProps) {
   const { user, isConfigured } = useAuth();
@@ -376,17 +325,11 @@ export function StudySummarizer({
     setSummarySaved(false);
     setUploadProgress(0);
 
-    const check = validateFile(file);
+    const check = validateMaterialFile(file, { allowAudio: true });
     if (!check.valid) {
       setSelectedFile(null);
       setUploadState('error');
       setErrorMsg(check.error || 'Unsupported file.');
-      return;
-    }
-    if (file.size === 0) {
-      setSelectedFile(null);
-      setUploadState('error');
-      setErrorMsg(`"${file.name}" is empty (0 bytes). Please choose a valid study document.`);
       return;
     }
 
@@ -404,7 +347,7 @@ export function StudySummarizer({
         return;
       }
 
-      const resolvedMime = inferUploadMimeType(file.name, file.type);
+      const resolvedMime = inferMaterialMimeType(file.name, file.type);
       const materializedFile = new File([buffer], file.name, {
         type: resolvedMime,
         lastModified: file.lastModified || Date.now(),
@@ -431,100 +374,6 @@ export function StudySummarizer({
     if (file) {
       setInputMode('file');
       void handleFileChosen(file);
-    }
-  };
-
-  const uploadViaFetchFallback = async (formData: FormData): Promise<ExtractionResult> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 120000);
-    try {
-      const res = await fetch(resolveApiUrl('/api/materials/extract'), {
-        method: 'POST',
-        body: formData,
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      setUploadProgress(95);
-      return await parseApiJsonResponse<ExtractionResult>(
-        res,
-        'extracting study content from your file'
-      );
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  const uploadDirectWithXhrAndFallback = async (uploadFile: File): Promise<ExtractionResult> => {
-    const buildFormData = () => {
-      const fd = new FormData();
-      fd.append('file', uploadFile, uploadFile.name);
-      if (editableTitle.trim()) {
-        fd.append('title', editableTitle.trim());
-      }
-      return fd;
-    };
-
-    try {
-      return await new Promise<ExtractionResult>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', resolveApiUrl('/api/materials/extract'));
-        xhr.timeout = 120000;
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable && evt.total > 0) {
-            const pct = Math.min(55, Math.max(10, Math.round((evt.loaded / evt.total) * 55)));
-            setUploadProgress(pct);
-          }
-        };
-        xhr.onload = () => {
-          setUploadProgress(95);
-          const contentType = xhr.getResponseHeader('content-type') || '';
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              const json = JSON.parse(xhr.responseText);
-              resolve(json as ExtractionResult);
-            } catch {
-              reject(new Error("We couldn't process your study material. Please try again."));
-            }
-          } else {
-            reject(
-              Object.assign(
-                new Error(
-                  extractErrorFromHttpBody(
-                    xhr.status,
-                    xhr.responseText || '',
-                    contentType,
-                    'extracting study content from your file'
-                  )
-                ),
-                { isHttpError: true }
-              )
-            );
-          }
-        };
-        xhr.onerror = () =>
-          reject(
-            Object.assign(
-              new Error(
-                'Network connection error. Please check your internet connection and try again.'
-              ),
-              { isTransportError: true }
-            )
-          );
-        xhr.ontimeout = () =>
-          reject(
-            new Error(
-              'Processing your study material took too long. Please try a smaller file or split long documents.'
-            )
-          );
-        xhr.send(buildFormData());
-      });
-    } catch (xhrErr: unknown) {
-      if (!(xhrErr as { isTransportError?: boolean })?.isTransportError) {
-        throw xhrErr;
-      }
-      await new Promise((r) => setTimeout(r, 650));
-      setUploadProgress(25);
-      return uploadViaFetchFallback(buildFormData());
     }
   };
 
@@ -563,7 +412,7 @@ export function StudySummarizer({
       let preUploadedStoragePath: string | null = stagedStoragePathRef.current;
 
       if (inputMode === 'file' && selectedFile) {
-        const fileCheck = validateFile(selectedFile);
+        const fileCheck = validateMaterialFile(selectedFile, { allowAudio: true });
         const typeLabel =
           fileCheck.type === 'pdf'
             ? 'Extracting text and sections from PDF...'
@@ -583,7 +432,7 @@ export function StudySummarizer({
         } else if (!uploadBuffer) {
           try {
             uploadBuffer = await selectedFile.arrayBuffer();
-            const resolvedMime = inferUploadMimeType(selectedFile.name, selectedFile.type);
+            const resolvedMime = inferMaterialMimeType(selectedFile.name, selectedFile.type);
             uploadFile = new File([uploadBuffer], selectedFile.name, {
               type: resolvedMime,
               lastModified: selectedFile.lastModified || Date.now(),
@@ -596,89 +445,33 @@ export function StudySummarizer({
           }
         }
 
-        const isLocalOrigin =
-          window.location.hostname === 'localhost' ||
-          window.location.hostname === '127.0.0.1' ||
-          window.location.hostname === '[::1]';
+        const controller = new AbortController();
+        activeOpAbortRef.current = controller;
 
-        const runStorageStagingExtraction = async (): Promise<ExtractionResult> => {
-          if (!preUploadedStoragePath) {
-            setExtractionStatus('Uploading large file for processing...');
-            setUploadProgress(15);
-            preUploadedStoragePath = await uploadMaterialFileToStorage(user!.id, uploadFile, {
-              preBuffered: uploadBuffer,
-              onProgress: (pct) => {
-                setUploadProgress(15 + Math.round(pct * 0.45));
-              },
-            });
-            stagedStoragePathRef.current = preUploadedStoragePath;
-          }
-
-          setUploadProgress(62);
-          setUploadState('extracting');
-          const signedStorageUrl = await getMaterialSignedUrl(preUploadedStoragePath);
-          setExtractionStatus(typeLabel);
-          setUploadProgress(70);
-
-          const controller = new AbortController();
-          activeOpAbortRef.current = controller;
-          const timer = setTimeout(() => controller.abort(), 120000);
-          try {
-            const extractRes = await fetch(resolveApiUrl('/api/materials/extract'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              cache: 'no-store',
-              signal: controller.signal,
-              body: JSON.stringify({
-                signedStorageUrl,
-                fileName: uploadFile.name,
-                mimeType: uploadFile.type,
-                fileSizeBytes: uploadFile.size,
-                ...(editableTitle.trim() ? { title: editableTitle.trim() } : {}),
-              }),
-            });
-            setUploadProgress(95);
-            return await parseApiJsonResponse<ExtractionResult>(
-              extractRes,
-              'extracting study content from your file'
+        const extracted = await uploadAndExtractMaterialFile({
+          file: uploadFile,
+          preparedBuffer: uploadBuffer ?? undefined,
+          title: editableTitle.trim() || undefined,
+          userId: user?.id,
+          isSupabaseConfigured: isConfigured,
+          stagedStoragePath: preUploadedStoragePath,
+          onStagedPath: (path) => {
+            preUploadedStoragePath = path;
+            stagedStoragePathRef.current = path;
+          },
+          onProgress: (pct) => setUploadProgress(pct),
+          onStageChange: (stage) => {
+            setUploadState(stage);
+            setExtractionStatus(
+              stage === 'uploading' ? 'Uploading study file...' : typeLabel
             );
-          } finally {
-            clearTimeout(timer);
-          }
-        };
-
-        const shouldStageLargeHostedUpload =
-          !isLocalOrigin && uploadFile.size > HOSTED_DIRECT_UPLOAD_LIMIT_BYTES;
-
-        if (shouldStageLargeHostedUpload) {
-          if (!user || !isConfigured) {
-            throw new Error(
-              `Files larger than 3.8 MB require signing in with your Brainstine account (file is ${(uploadFile.size / (1024 * 1024)).toFixed(1)} MB). Please sign in or choose a smaller file.`
-            );
-          }
-          try {
-            result = await runStorageStagingExtraction();
-          } catch (stagingErr) {
-            setExtractionStatus(typeLabel);
-            setUploadState('extracting');
-            try {
-              result = await uploadDirectWithXhrAndFallback(uploadFile);
-            } catch {
-              throw stagingErr;
-            }
-          }
-        } else {
-          setExtractionStatus(typeLabel);
-          setUploadState('extracting');
-          try {
-            result = await uploadDirectWithXhrAndFallback(uploadFile);
-          } catch (directErr) {
-            if (uploadFile.size > HOSTED_DIRECT_UPLOAD_LIMIT_BYTES && user && isConfigured) {
-              result = await runStorageStagingExtraction();
-            } else {
-              throw directErr;
-            }
-          }
+          },
+          signal: controller.signal,
+        });
+        result = extracted.result;
+        if (extracted.storagePath) {
+          preUploadedStoragePath = extracted.storagePath;
+          stagedStoragePathRef.current = extracted.storagePath;
         }
       } else {
         setUploadState('extracting');
@@ -698,10 +491,20 @@ export function StudySummarizer({
               title: pastedTitle.trim() || 'Pasted Study Notes',
             }),
           });
-          result = await parseApiJsonResponse<ExtractionResult>(
-            res,
-            'processing your pasted study notes'
-          );
+          if (!res.ok) {
+            const bodyText = await res.text().catch(() => '');
+            let parsedErr = '';
+            try {
+              const parsed = JSON.parse(bodyText) as { error?: string };
+              parsedErr = parsed.error || '';
+            } catch {
+              parsedErr = '';
+            }
+            throw new Error(
+              parsedErr || 'Could not extract sections from your pasted notes. Please try again.'
+            );
+          }
+          result = (await res.json()) as ExtractionResult;
         } finally {
           clearTimeout(timer);
         }
@@ -749,6 +552,7 @@ export function StudySummarizer({
           });
           if (extractSeq !== documentSessionSeqRef.current) return;
           setSavedMaterialId(materialRecord.id);
+          onMaterialAdded?.(materialRecord);
 
           await recordStudyActivity({
             userId: user.id,
@@ -963,7 +767,9 @@ export function StudySummarizer({
     }
   };
 
-  const selectedFileCheck = selectedFile ? validateFile(selectedFile) : null;
+  const selectedFileCheck = selectedFile
+    ? validateMaterialFile(selectedFile, { allowAudio: true })
+    : null;
 
   return (
     <div className="space-y-6">
@@ -1047,9 +853,9 @@ export function StudySummarizer({
         {errorMsg && (
           <div
             role="alert"
-            className="mt-5 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="mt-4 flex flex-col gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 sm:flex-row sm:items-center sm:justify-between dark:border-red-400 dark:text-red-300"
           >
-            <div className="flex items-start gap-2.5 min-w-0">
+            <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
               <span className="break-words">{errorMsg}</span>
             </div>
@@ -1057,7 +863,7 @@ export function StudySummarizer({
               <button
                 type="button"
                 onClick={extractContent}
-                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap dark:border-red-800 dark:bg-red-950 dark:text-red-200 dark:hover:bg-red-900/60"
+                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap dark:border-red-800 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-950/40"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Retry Upload</span>
@@ -1069,10 +875,10 @@ export function StudySummarizer({
         {noticeMsg && !errorMsg && (() => {
           const isWarning = noticeMsg.toLowerCase().includes('could not sync') || noticeMsg.toLowerCase().includes('issue') || noticeMsg.toLowerCase().includes('warning');
           return (
-            <div className={`mt-5 flex items-start gap-2.5 rounded-xl border p-3.5 text-sm ${
+            <div className={`mt-4 flex items-start gap-2 border-l-2 pl-3.5 py-1 text-sm ${
               isWarning
-                ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                ? 'border-amber-500 text-amber-800 dark:border-amber-400 dark:text-amber-200'
+                : 'border-emerald-500 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
             }`}>
               {isWarning ? (
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
@@ -1195,15 +1001,15 @@ export function StudySummarizer({
             )}
 
             {extracting && (
-              <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/70 p-4 dark:border-blue-900/60 dark:bg-blue-950/30">
-                <div className="flex items-center justify-between text-xs font-medium text-blue-900 select-none dark:text-blue-200">
+              <div className="space-y-2 py-1">
+                <div className="flex items-center justify-between text-xs font-medium text-blue-700 select-none dark:text-cyan-300">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     {extractionStatus || 'Extracting content...'}
                   </span>
                   <span className="font-mono tabular-nums">{uploadProgress}%</span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-200 dark:bg-blue-900">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                   <div
                     className="h-full rounded-full bg-blue-600 transition-all duration-300 dark:bg-cyan-400"
                     style={{ width: `${uploadProgress}%` }}
@@ -1472,7 +1278,7 @@ export function StudySummarizer({
             <div
               role="radiogroup"
               aria-label="Summary style"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
             >
               {STYLE_OPTIONS.map((opt) => {
                 const active = summaryLevel === opt.id;
@@ -1532,7 +1338,7 @@ export function StudySummarizer({
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <FileText className="h-4 w-4" aria-hidden="true" />
                   <span>Generate Summary</span>
                 </>
               )}

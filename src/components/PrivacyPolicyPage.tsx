@@ -106,7 +106,7 @@ export function PrivacyPolicyPage({
           </h1>
 
           <p className="mt-4 text-base leading-relaxed text-slate-600 dark:text-slate-300 academic-selectable">
-            Brainstine (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;) operates an AI-powered academic study
+            Brainstine (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;) operates an academic study
             workspace designed to help students organize course materials, generate structured study summaries, practice
             with quizzes and timed examinations, and study with an Academic Chatbot and Personal AI Tutor. This Privacy
             Policy explains clearly what personal and study information we collect, why we collect it, how it is processed

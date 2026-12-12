@@ -380,14 +380,14 @@ async function runTests() {
       const signupExistsJson = (await signupExistsRes.json()) as { code: string };
       assert.equal(signupExistsJson.code, 'user_already_exists');
 
-      // G) /api/auth/magic-link & /api/auth/reset-password
+      // G) /api/auth/reset-password (and verify obsolete /api/auth/magic-link is removed)
       mockMode = 'healthy_login';
       const magicRes = await fetch(`${apiBase}/api/auth/magic-link`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'student@university.edu' }),
       });
-      assert.equal(magicRes.status, 200);
+      assert.equal(magicRes.status, 404);
 
       const resetRes = await fetch(`${apiBase}/api/auth/reset-password`, {
         method: 'POST',
@@ -396,7 +396,7 @@ async function runTests() {
       });
       assert.equal(resetRes.status, 200);
 
-      console.log('PASS: Same-origin Auth Proxy endpoints and OAuth preflight resilience verified');
+      console.log('PASS: Same-origin Auth Proxy endpoints and recovery resilience verified');
     } finally {
       await new Promise<void>((resolve) => apiServer.close(() => resolve()));
       await new Promise<void>((resolve) => mockSupabase.server.close(() => resolve()));

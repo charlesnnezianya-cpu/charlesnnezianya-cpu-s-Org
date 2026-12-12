@@ -198,9 +198,9 @@ export function SavedSummariesView({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="flex items-start gap-2 border-l-2 border-red-500 pl-3.5 py-1 text-xs text-red-700 dark:border-red-400 dark:text-red-300"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -252,9 +252,9 @@ export function SavedSummariesView({
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+          className="mt-4 flex items-start gap-2 border-l-2 border-red-500 pl-3.5 py-1 text-xs text-red-700 dark:border-red-400 dark:text-red-300"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -305,14 +305,14 @@ export function SavedSummariesView({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50/70 p-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
+        <div className="py-12 text-center">
           <BookOpen className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
           <p className="mt-3 font-display text-base font-semibold text-slate-900 select-none dark:text-white">
             {summaries.length === 0 ? 'No saved summaries yet' : 'No summaries match your filter'}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {summaries.length === 0
-              ? 'Generate a document summary in the Document Summarizer and it will appear here automatically.'
+              ? 'Generate a document summary in the AI Summarizer and it will appear here automatically.'
               : 'Try adjusting your search keywords or summary depth filter.'}
           </p>
         </div>

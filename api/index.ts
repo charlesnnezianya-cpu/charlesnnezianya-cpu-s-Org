@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import type { IncomingMessage, ServerResponse } from 'http';
+import type { Response } from 'express';
 import { createApiApp } from '../server/createApiApp.ts';
+import { sendSafeApiError } from '../server/errorHandler.ts';
 
 const app = createApiApp();
 
@@ -34,21 +36,44 @@ export const config = {
 };
 
 export default function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finishSafely = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+
+    const failSafely = (err: unknown) => {
+      try {
+        if (!res.headersSent && !res.writableEnded) {
+          sendSafeApiError(res as unknown as Response, 'api.unhandled', err);
+        }
+      } catch {
+        if (!res.headersSent && !res.writableEnded) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Something went wrong. Please try again.' }));
+        }
+      } finally {
+        finishSafely();
+      }
+    };
+
     try {
       normalizeVercelApiUrl(req);
-      res.once('finish', () => resolve());
-      res.once('close', () => resolve());
-      res.once('error', (err) => reject(err));
+      res.once('finish', finishSafely);
+      res.once('close', finishSafely);
+      res.once('error', failSafely);
       app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1], (err?: unknown) => {
         if (err) {
-          reject(err);
+          failSafely(err);
         } else {
-          resolve();
+          finishSafely();
         }
       });
     } catch (syncErr) {
-      reject(syncErr);
+      failSafely(syncErr);
     }
   });
 }

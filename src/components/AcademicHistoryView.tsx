@@ -6,13 +6,13 @@ import {
   Calendar,
   Check,
   FileCheck2,
+  FileText,
   GraduationCap,
   History,
   ListChecks,
   MessageSquareText,
   Pencil,
   Search,
-  Sparkles,
   Trash2,
   TrendingUp,
   X,
@@ -530,9 +530,9 @@ export function AcademicHistoryView({
         {errorMsg && (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="mt-4 flex items-start gap-2 border-l-2 border-red-500 pl-3.5 py-1 text-xs text-red-700 dark:border-red-400 dark:text-red-300"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -635,7 +635,7 @@ export function AcademicHistoryView({
 
         {/* Records List */}
         {filteredRecords.length === 0 ? (
-          <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50/70 p-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
+          <div className="py-12 text-center">
             <History className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
             <p className="mt-3 font-display text-base font-semibold text-slate-900 select-none dark:text-white">
               {allRecords.length === 0 ? 'No academic records yet' : 'No records match your filters'}
@@ -653,7 +653,7 @@ export function AcademicHistoryView({
                 rec.kind === 'assessment' ? (
                   <ListChecks className="h-4 w-4" aria-hidden="true" />
                 ) : rec.kind === 'summary' ? (
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <FileText className="h-4 w-4" aria-hidden="true" />
                 ) : rec.kind === 'chat' ? (
                   <MessageSquareText className="h-4 w-4" aria-hidden="true" />
                 ) : (
@@ -677,7 +677,7 @@ export function AcademicHistoryView({
                   className="flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center"
                 >
                   <div className="flex min-w-0 items-start gap-3.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100/80 text-blue-700 dark:bg-slate-800/80 dark:text-cyan-400">
                       {icon}
                     </div>
 

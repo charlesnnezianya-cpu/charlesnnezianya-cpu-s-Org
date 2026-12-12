@@ -95,13 +95,16 @@ import {
   type WelcomeAuthEvent,
 } from './welcomeEmailService.ts';
 import {
+  consumeWebAuthnChallenge,
   generateWebAuthnChallenge,
   getCredentialByEmail,
   getCredentialById,
   getCredentialByUserId,
   registerCredential,
   removeCredentialByUserId,
-  verifyAndConsumeChallenge,
+  updateCredentialSignCount,
+  verifyWebAuthnAssertion,
+  verifyWebAuthnRegistration,
 } from './biometricStore.ts';
 
 async function mapWithConcurrency<T, R>(
@@ -1501,72 +1504,6 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/magic-link', async (req: Request, res: Response) => {
-    const rate = checkAuthRateLimit(req, 'magic_link', 20);
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
-      return res.status(429).json({
-        error: 'Too many sign-in link requests. Please wait a moment and try again.',
-        code: 'over_request_rate_limit',
-      });
-    }
-
-    const sbCfg = getSupabaseServerConfig();
-    if (!sbCfg) {
-      return res.status(503).json({
-        error: 'Magic link sign-in is temporarily unavailable. Please try again shortly.',
-        code: 'auth_not_configured',
-      });
-    }
-
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-    if (!email || !email.includes('@') || email.length > 254) {
-      return res.status(400).json({
-        error: 'Please enter a valid email address.',
-        code: 'invalid_email',
-      });
-    }
-
-    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
-
-    try {
-      const upstreamRes = await fetchWithTimeout(
-        `${sbCfg.url}/auth/v1/otp?redirect_to=${encodeURIComponent(safeRedirectTo)}`,
-        {
-          method: 'POST',
-          headers: {
-            apikey: sbCfg.anonKey,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email,
-            create_user: true,
-          }),
-        },
-        12000
-      );
-
-      const rawText = await upstreamRes.text().catch(() => '');
-      if (!upstreamRes.ok) {
-        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
-        return res.status(mapped.status).json({
-          error: mapped.message,
-          code: mapped.code,
-        });
-      }
-
-      return res.json({ ok: true });
-    } catch (err: unknown) {
-      logServerWarn('auth.magic_link_proxy', 'Upstream magic-link proxy request failed', {
-        reason: err instanceof Error ? err.message : String(err),
-      });
-      return res.status(503).json({
-        error: 'Unable to send the sign-in magic link right now. Please try again in a moment.',
-        code: 'auth_upstream_unavailable',
-      });
-    }
-  });
-
   app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     const rate = checkAuthRateLimit(req, 'reset_password', 20);
     if (!rate.allowed) {
@@ -1630,74 +1567,18 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/resend', async (req: Request, res: Response) => {
-    const rate = checkAuthRateLimit(req, 'resend_email', 15);
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
-      return res.status(429).json({
-        error: 'Too many verification link requests. Please wait a moment and try again.',
-        code: 'over_request_rate_limit',
-      });
-    }
-
-    const sbCfg = getSupabaseServerConfig();
-    if (!sbCfg) {
-      return res.status(503).json({
-        error: 'Verification service is temporarily unavailable. Please try again shortly.',
-        code: 'auth_not_configured',
-      });
-    }
-
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-    if (!email || !email.includes('@') || email.length > 254) {
-      return res.status(400).json({
-        error: 'Please enter a valid email address.',
-        code: 'invalid_email',
-      });
-    }
-
-    const safeRedirectTo = resolveSafeAuthRedirectTo(req.body?.redirectTo, req);
-
-    try {
-      const upstreamRes = await fetchWithTimeout(
-        `${sbCfg.url}/auth/v1/resend`,
-        {
-          method: 'POST',
-          headers: {
-            apikey: sbCfg.anonKey,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            type: 'signup',
-            email,
-            email_redirect_to: safeRedirectTo,
-          }),
-        },
-        12000
-      );
-
-      const rawText = await upstreamRes.text().catch(() => '');
-      if (!upstreamRes.ok) {
-        const mapped = mapSupabaseAuthErrorPayload(upstreamRes.status, rawText);
-        return res.status(mapped.status).json({
-          error: mapped.message,
-          code: mapped.code,
-        });
-      }
-
-      return res.json({ ok: true });
-    } catch (err: unknown) {
-      logServerWarn('auth.resend_proxy', 'Upstream resend proxy request failed', {
-        reason: err instanceof Error ? err.message : String(err),
-      });
-      return res.status(503).json({
-        error: 'Unable to resend verification email right now. Please try again in a moment.',
-        code: 'auth_upstream_unavailable',
-      });
-    }
   // =========================================================================
   // WEBAUTHN / REAL BIOMETRIC AUTHENTICATION ENDPOINTS
   // =========================================================================
+
+  const resolveWebAuthnRpId = (req: Request): string => {
+    const rawHost =
+      (req.get('x-forwarded-host') || req.get('host') || req.hostname || 'localhost')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+    return rawHost.replace(/:\d+$/, '') || 'localhost';
+  };
 
   app.post('/api/auth/webauthn/register-options', async (req: Request, res: Response) => {
     const verified = await fetchVerifiedSupabaseUserFromBearer(req.headers.authorization);
@@ -1705,18 +1586,26 @@ export function createApiApp() {
       return res.status(401).json({ error: 'Authentication required to register device biometrics.' });
     }
 
-    const userId = verified.id;
-    const email = verified.email || (typeof req.body?.email === 'string' ? req.body.email.trim() : '');
-    const displayName = (typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '') || email.split('@')[0] || 'Learner';
+    const userId = verified.user.id;
+    const email = verified.user.email || (typeof req.body?.email === 'string' ? req.body.email.trim() : '');
+    if (!email) {
+      return res.status(400).json({ error: 'Account email is required for biometric registration.' });
+    }
+    const displayName =
+      (typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '') ||
+      verified.user.user_metadata?.display_name ||
+      email.split('@')[0] ||
+      'Learner';
+    const rpId = resolveWebAuthnRpId(req);
 
-    const challenge = generateWebAuthnChallenge({ userId, email, type: 'register' });
+    const challenge = generateWebAuthnChallenge({ userId, email, rpId, type: 'register' });
     const userIdBase64Url = Buffer.from(userId).toString('base64url');
 
     return res.json({
       challenge,
       rp: {
         name: 'Brainstine',
-        id: req.hostname,
+        id: rpId,
       },
       user: {
         id: userIdBase64Url,
@@ -1732,26 +1621,52 @@ export function createApiApp() {
       return res.status(401).json({ error: 'Authentication required to verify biometric registration.' });
     }
 
-    const { credentialId, rawId, expectedChallenge, deviceLabel } = req.body || {};
-    if (!credentialId || !rawId || !expectedChallenge) {
+    const {
+      credentialId,
+      rawId,
+      clientDataJSON,
+      attestationObject,
+      expectedChallenge,
+      deviceLabel,
+    } = req.body || {};
+
+    if (!credentialId || !rawId || !clientDataJSON || !attestationObject || !expectedChallenge) {
       return res.status(400).json({ error: 'Missing required WebAuthn registration parameters.' });
     }
 
-    const validChallenge = verifyAndConsumeChallenge(expectedChallenge, 'register');
-    if (!validChallenge) {
+    const challengeRecord = consumeWebAuthnChallenge(String(expectedChallenge), 'register');
+    if (!challengeRecord || challengeRecord.userId !== verified.user.id) {
       return res.status(400).json({ error: 'Invalid or expired biometric challenge. Please try again.' });
     }
 
-    registerCredential({
-      credentialId: String(credentialId),
-      rawId: String(rawId),
-      userId: verified.id,
-      email: verified.email || '',
-      deviceLabel: typeof deviceLabel === 'string' ? deviceLabel.slice(0, 100) : 'Device Biometrics',
-      registeredAt: new Date().toISOString(),
-    });
+    try {
+      const regResult = verifyWebAuthnRegistration({
+        clientDataJSON: String(clientDataJSON),
+        attestationObject: String(attestationObject),
+        expectedChallenge: String(expectedChallenge),
+        expectedRpId: challengeRecord.rpId,
+        isAllowedOrigin: (origin) => isOriginAllowed(origin, req),
+      });
 
-    return res.json({ ok: true, credentialId });
+      registerCredential({
+        credentialId: String(credentialId),
+        rawId: regResult.credentialIdBase64Url || String(rawId),
+        userId: verified.user.id,
+        email: verified.user.email || challengeRecord.email || '',
+        deviceLabel: typeof deviceLabel === 'string' ? deviceLabel.slice(0, 100) : 'Device Biometrics',
+        registeredAt: new Date().toISOString(),
+        publicKeyPem: regResult.publicKeyPem,
+        alg: regResult.alg,
+        signCount: regResult.signCount,
+        rpId: challengeRecord.rpId,
+      });
+
+      return res.json({ ok: true, credentialId: String(credentialId) });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to verify device biometric credential.',
+      });
+    }
   });
 
   app.post('/api/auth/webauthn/login-options', async (req: Request, res: Response) => {
@@ -1770,16 +1685,23 @@ export function createApiApp() {
 
     if (!cred) {
       return res.status(404).json({
+        code: 'biometric_not_enrolled',
         error: 'No biometric credential registered for this account on this device. Please sign in with your password.',
       });
     }
 
-    const challenge = generateWebAuthnChallenge({ email: cred.email, userId: cred.userId, type: 'login' });
+    const rpId = cred.rpId || resolveWebAuthnRpId(req);
+    const challenge = generateWebAuthnChallenge({
+      email: cred.email,
+      userId: cred.userId,
+      rpId,
+      type: 'login',
+    });
 
     return res.json({
       challenge,
       credentialId: cred.credentialId,
-      rpId: req.hostname,
+      rpId,
     });
   });
 
@@ -1796,22 +1718,49 @@ export function createApiApp() {
       });
     }
 
-    const { credentialId, expectedChallenge, email } = req.body || {};
-    if (!credentialId || !expectedChallenge) {
+    const {
+      credentialId,
+      clientDataJSON,
+      authenticatorData,
+      signature,
+      expectedChallenge,
+    } = req.body || {};
+
+    if (!credentialId || !clientDataJSON || !authenticatorData || !signature || !expectedChallenge) {
       return res.status(400).json({ error: 'Missing required biometric verification data.' });
     }
 
-    const validChallenge = verifyAndConsumeChallenge(expectedChallenge, 'login');
-    if (!validChallenge) {
+    const challengeRecord = consumeWebAuthnChallenge(String(expectedChallenge), 'login');
+    if (!challengeRecord) {
       return res.status(400).json({ error: 'Biometric verification challenge expired. Please retry.' });
     }
 
-    let cred = getCredentialById(credentialId);
-    if (!cred && email) {
-      cred = getCredentialByEmail(email);
+    const cred = getCredentialById(String(credentialId));
+    if (!cred || (challengeRecord.userId && cred.userId !== challengeRecord.userId)) {
+      return res.status(404).json({
+        code: 'biometric_not_enrolled',
+        error: 'Credential not recognized for this device. Please sign in with your password.',
+      });
     }
-    if (!cred) {
-      return res.status(404).json({ error: 'Credential not recognized for this device.' });
+
+    try {
+      const { newSignCount } = verifyWebAuthnAssertion({
+        clientDataJSON: String(clientDataJSON),
+        authenticatorData: String(authenticatorData),
+        signature: String(signature),
+        expectedChallenge: String(expectedChallenge),
+        expectedRpId: challengeRecord.rpId || cred.rpId,
+        storedCredential: cred,
+        isAllowedOrigin: (origin) => isOriginAllowed(origin, req),
+      });
+      updateCredentialSignCount(cred.credentialId, newSignCount);
+    } catch (verifyErr: unknown) {
+      return res.status(401).json({
+        error:
+          verifyErr instanceof Error
+            ? verifyErr.message
+            : 'Biometric signature could not be verified. Please use your password.',
+      });
     }
 
     try {
@@ -1868,7 +1817,7 @@ export function createApiApp() {
       const verifyData = (await verifyRes.json()) as {
         access_token?: string;
         refresh_token?: string;
-        user?: any;
+        user?: unknown;
       };
 
       if (!verifyData.access_token || !verifyData.refresh_token) {
@@ -1899,7 +1848,7 @@ export function createApiApp() {
       return res.status(401).json({ error: 'Authentication required.' });
     }
 
-    removeCredentialByUserId(verified.id);
+    removeCredentialByUserId(verified.user.id);
     return res.json({ ok: true });
   });
 
@@ -1909,7 +1858,7 @@ export function createApiApp() {
       return res.status(401).json({ error: 'Authentication required.' });
     }
 
-    const cred = getCredentialByUserId(verified.id);
+    const cred = getCredentialByUserId(verified.user.id);
     return res.json({
       enrolled: Boolean(cred),
       credentialId: cred?.credentialId,
@@ -2225,10 +2174,52 @@ export function createApiApp() {
             logServerWarn('materials.extract.pdf_local', 'Local PDF extraction/OCR failed', pdfErr);
           }
 
+          if (!extractedText && isGeminiConfigured() && file.buffer.byteLength <= 18 * 1024 * 1024) {
+            try {
+              const ai = getGeminiClient();
+              const base64Pdf = file.buffer.toString('base64');
+              const { result: pdfAiResponse } = await runWithGeminiModel(
+                (model, signal) =>
+                  ai.models.generateContent({
+                    model,
+                    contents: {
+                      parts: [
+                        {
+                          inlineData: {
+                            mimeType: 'application/pdf',
+                            data: base64Pdf,
+                          },
+                        },
+                        {
+                          text: 'Extract all legible academic text, headings, definitions, formulas, and tables from this PDF document faithfully. Mark page sections with [Page N] where identifiable. If the PDF contains no legible text or is completely blank/encrypted, output strictly: [NO_TEXT_DETECTED]. Never emit conversational filler.',
+                        },
+                      ],
+                    },
+                    config: {
+                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+                      abortSignal: signal,
+                    },
+                  }),
+                { maxRetries: 1, timeoutMs: 45000 }
+              );
+              const candidateText = (pdfAiResponse.text ?? '').trim();
+              if (
+                candidateText &&
+                !/\[NO_TEXT_DETECTED\]/i.test(candidateText) &&
+                isReadableAcademicText(candidateText)
+              ) {
+                extractedText = candidateText;
+                extractionMethod = 'pdf-ocr';
+              }
+            } catch (aiPdfErr) {
+              logServerWarn('materials.extract.pdf_ai_fallback', 'AI PDF extraction fallback failed', aiPdfErr);
+            }
+          }
+
           if (!extractedText) {
             return res.status(422).json({
               error:
-                'Could not extract readable text from this PDF using local text parsing or offline OCR. Please ensure pages are legible and unencrypted.',
+                'Could not extract readable text from this PDF. Please ensure pages are clear, unencrypted, and contain legible text.',
             });
           }
         } else if (materialType === 'image') {
@@ -2241,13 +2232,59 @@ export function createApiApp() {
           }
 
           if (
+            (!extractedText || !isReadableAcademicText(extractedText) || extractedText.length < 10) &&
+            isGeminiConfigured() &&
+            file.buffer.byteLength <= 15 * 1024 * 1024
+          ) {
+            try {
+              const ai = getGeminiClient();
+              const base64Img = file.buffer.toString('base64');
+              const { result: imgAiResponse } = await runWithGeminiModel(
+                (model, signal) =>
+                  ai.models.generateContent({
+                    model,
+                    contents: {
+                      parts: [
+                        {
+                          inlineData: {
+                            mimeType: normalizedMime,
+                            data: base64Img,
+                          },
+                        },
+                        {
+                          text: 'Extract all legible text, equations, labels, and notes visible in this image accurately. If no legible text appears, output strictly: [NO_TEXT_DETECTED]. Never emit conversational filler.',
+                        },
+                      ],
+                    },
+                    config: {
+                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+                      abortSignal: signal,
+                    },
+                  }),
+                { maxRetries: 1, timeoutMs: 35000 }
+              );
+              const candidateImgText = (imgAiResponse.text ?? '').trim();
+              if (
+                candidateImgText &&
+                !/\[NO_TEXT_DETECTED\]/i.test(candidateImgText) &&
+                candidateImgText.length >= 10
+              ) {
+                extractedText = candidateImgText;
+                extractionMethod = 'image-ocr';
+              }
+            } catch (aiImgErr) {
+              logServerWarn('materials.extract.image_ai_fallback', 'AI image OCR fallback failed', aiImgErr);
+            }
+          }
+
+          if (
             !extractedText ||
             !isReadableAcademicText(extractedText) ||
             extractedText.length < 10
           ) {
             return res.status(422).json({
               error:
-                'No legible academic text could be detected in this image via local OCR. Please upload a clearer, higher-contrast photo or scan.',
+                'No legible academic text could be detected in this image. Please upload a clearer, higher-contrast photo or scan.',
             });
           }
         } else if (materialType === 'audio') {

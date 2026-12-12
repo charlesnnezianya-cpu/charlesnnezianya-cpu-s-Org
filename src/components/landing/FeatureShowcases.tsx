@@ -9,7 +9,6 @@ import {
   ListChecks,
   MessageSquareText,
   RotateCcw,
-  Sparkles,
   XCircle,
 } from 'lucide-react';
 import type { AuthModalMode } from '../AuthModal';
@@ -164,7 +163,7 @@ export function FeatureShowcases({ onOpenAuth }: FeatureShowcasesProps) {
         <RevealBlock className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-14">
           <div className="lg:col-span-5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-sky-400 uppercase">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <FileText className="h-4 w-4" aria-hidden="true" />
               <span>Document Summarizer</span>
             </div>
             <h2

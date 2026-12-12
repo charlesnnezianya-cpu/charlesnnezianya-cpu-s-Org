@@ -16,10 +16,11 @@ import {
   Paperclip,
   Pause,
   Play,
+  RefreshCw,
   Send,
-  Sparkles,
   Square,
   Trash2,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
@@ -29,10 +30,16 @@ import {
   useChatbotSpeechPlayback,
   useChatbotVoiceInput,
 } from '../lib/chatbotVoice';
+import {
+  inferMaterialMimeType,
+  uploadAndExtractMaterialFile,
+  validateMaterialFile,
+} from '../lib/materialUpload';
 import { postSseStream } from '../lib/sseClient';
 import {
   createAiMessage,
   createAiSession,
+  createStudyMaterialRecord,
   deleteAiSession,
   getMaterialSignedUrl,
   getOptionalAccessToken,
@@ -60,6 +67,7 @@ import { notifyChatbotReply } from '../lib/pushNotifications';
 import { AcademicContentRenderer } from './AcademicContentRenderer';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import {
+  compressImageFile,
   SnapAttachmentPreview,
   SnapTriggerButtons,
 } from './SnapPhotoControl';
@@ -72,6 +80,7 @@ interface AiChatWorkspaceProps {
   geminiConfigured: boolean;
   initialSessionId?: string | null;
   onConsumeInitialSession?: () => void;
+  onMaterialAdded?: (material: StudyMaterialRecord) => void;
   onActivityRecorded: () => void;
   onSendImageToTutor: (attachment: SnapImageAttachment) => void;
 }
@@ -82,6 +91,7 @@ export function AiChatWorkspace({
   geminiConfigured,
   initialSessionId,
   onConsumeInitialSession,
+  onMaterialAdded,
   onActivityRecorded,
   onSendImageToTutor,
 }: AiChatWorkspaceProps) {
@@ -103,10 +113,16 @@ export function AiChatWorkspace({
   const [deleteTarget, setDeleteTarget] = useState<AiSessionRecord | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
 
-  // Document Context attachment
+  // Document Context attachment & direct PDF upload
   const [contextPickerOpen, setContextPickerOpen] = useState(false);
   const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(null);
   const [selectedSummaryId, setSelectedSummaryId] = useState<string | null>(null);
+  const [localMaterials, setLocalMaterials] = useState<StudyMaterialRecord[]>([]);
+  const [docUploadBusy, setDocUploadBusy] = useState(false);
+  const [docUploadProgress, setDocUploadProgress] = useState(0);
+  const [docUploadStage, setDocUploadStage] = useState<'uploading' | 'extracting'>('uploading');
+  const [docUploadError, setDocUploadError] = useState<string | null>(null);
+  const [lastFailedDocFile, setLastFailedDocFile] = useState<File | null>(null);
 
   // Image Snap/Upload Context
   const [pendingImage, setPendingImage] = useState<SnapImageAttachment | null>(null);
@@ -125,6 +141,8 @@ export function AiChatWorkspace({
   const abortControllerRef = useRef<AbortController | null>(null);
   const sessionEpochRef = useRef(0);
   const pendingPersistRef = useRef<Promise<void> | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+  const stagedDocPathRef = useRef<string | null>(null);
 
   const handleVoiceError = useCallback((msg: string) => {
     setError(msg);
@@ -167,9 +185,19 @@ export function AiChatWorkspace({
     [sessions, activeSessionId]
   );
 
+  const availableMaterials = useMemo(() => {
+    const merged = [...localMaterials, ...materials];
+    const seen = new Set<string>();
+    return merged.filter((m) => {
+      if (seen.has(m.id)) return false;
+      seen.add(m.id);
+      return true;
+    });
+  }, [localMaterials, materials]);
+
   const activeDocumentContext = useMemo(() => {
     if (selectedMaterialId) {
-      const mat = materials.find((m) => m.id === selectedMaterialId);
+      const mat = availableMaterials.find((m) => m.id === selectedMaterialId);
       if (mat) {
         return {
           id: mat.id,
@@ -191,13 +219,16 @@ export function AiChatWorkspace({
       }
     }
     return null;
-  }, [materials, summaries, selectedMaterialId, selectedSummaryId]);
+  }, [availableMaterials, summaries, selectedMaterialId, selectedSummaryId]);
 
   useEffect(() => {
-    if (selectedMaterialId && !materials.some((m) => m.id === selectedMaterialId)) {
+    if (
+      selectedMaterialId &&
+      !availableMaterials.some((m) => m.id === selectedMaterialId)
+    ) {
       setSelectedMaterialId(null);
     }
-  }, [materials, selectedMaterialId]);
+  }, [availableMaterials, selectedMaterialId]);
 
   useEffect(() => {
     if (selectedSummaryId && !summaries.some((s) => s.id === selectedSummaryId)) {
@@ -376,7 +407,8 @@ export function AiChatWorkspace({
     setSelectedSummaryId(summaryId);
     setContextPickerOpen(false);
 
-    if (user && isSupabaseConfigured && activeSessionId) {
+    const isLocalEphemeral = Boolean(materialId && materialId.startsWith('local-doc-'));
+    if (user && isSupabaseConfigured && activeSessionId && !isLocalEphemeral) {
       try {
         await updateAiSession(user.id, activeSessionId, {
           attached_material_id: materialId,
@@ -385,6 +417,117 @@ export function AiChatWorkspace({
       } catch (err) {
         console.warn('Could not persist chat session context attachment:', err);
       }
+    }
+  };
+
+  const handleDocumentFileChosen = async (file: File | null) => {
+    if (!file || docUploadBusy) return;
+
+    const isSameRetry = Boolean(lastFailedDocFile && lastFailedDocFile === file);
+    if (!isSameRetry) {
+      stagedDocPathRef.current = null;
+    }
+
+    setDocUploadError(null);
+    setError(null);
+    setLastFailedDocFile(file);
+
+    const validation = validateMaterialFile(file);
+    if (!validation.valid) {
+      const errMsg = validation.error || 'Unsupported file type.';
+      setDocUploadError(errMsg);
+      setError(errMsg);
+      return;
+    }
+
+    setDocUploadBusy(true);
+    setDocUploadStage('uploading');
+    setDocUploadProgress(12);
+
+    try {
+      let preparedFile = file;
+      const inferredMime = inferMaterialMimeType(file.name, file.type);
+      if (validation.type === 'image' && inferredMime !== 'image/gif') {
+        preparedFile = await compressImageFile(file);
+      }
+      const finalMime = inferMaterialMimeType(
+        preparedFile.name,
+        preparedFile.type || inferredMime
+      );
+
+      const { result: extracted, storagePath } = await uploadAndExtractMaterialFile({
+        file: preparedFile,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        userId: user?.id || null,
+        isSupabaseConfigured,
+        stagedStoragePath: stagedDocPathRef.current,
+        onStagedPath: (path) => {
+          stagedDocPathRef.current = path;
+        },
+        onStageChange: (stageLabel) => setDocUploadStage(stageLabel),
+        onProgress: (pct) => setDocUploadProgress(pct),
+      });
+
+      if (!extracted.extractedText || extracted.extractedText.trim().length < 20) {
+        throw new Error(
+          'Could not extract readable text from this file. Please try another document.'
+        );
+      }
+
+      let attachedRecord: StudyMaterialRecord = {
+        id: `local-doc-${Date.now()}`,
+        user_id: user?.id || 'local',
+        title: extracted.title || file.name.replace(/\.[^/.]+$/, ''),
+        material_type: extracted.materialType || validation.type || 'pdf',
+        file_name: preparedFile.name,
+        file_size: preparedFile.size,
+        mime_type: extracted.mimeType || finalMime,
+        storage_path: storagePath || stagedDocPathRef.current,
+        extracted_text: extracted.extractedText,
+        word_count: extracted.wordCount,
+        chunk_count: extracted.chunkCount ?? 1,
+        created_at: new Date().toISOString(),
+      };
+
+      if (user && isSupabaseConfigured) {
+        try {
+          const saved = await createStudyMaterialRecord({
+            userId: user.id,
+            title: attachedRecord.title,
+            materialType: attachedRecord.material_type,
+            fileName: attachedRecord.file_name,
+            fileSize: attachedRecord.file_size,
+            mimeType: attachedRecord.mime_type,
+            storagePath: attachedRecord.storage_path,
+            extractedText: attachedRecord.extracted_text,
+            wordCount: attachedRecord.word_count,
+            chunkCount: attachedRecord.chunk_count,
+          });
+          attachedRecord = saved;
+          onMaterialAdded?.(saved);
+          onActivityRecorded();
+        } catch (dbErr) {
+          console.warn('Chat document uploaded and attached locally; cloud sync deferred:', dbErr);
+        }
+      }
+
+      setLocalMaterials((prev) => [
+        attachedRecord,
+        ...prev.filter((m) => m.id !== attachedRecord.id),
+      ]);
+      await handleAttachContext(attachedRecord.id, null);
+      setLastFailedDocFile(null);
+      stagedDocPathRef.current = null;
+      setDocUploadProgress(100);
+      if (docFileInputRef.current) {
+        docFileInputRef.current.value = '';
+      }
+    } catch (err: unknown) {
+      const msg = sanitizeUserErrorMessage(err, 'extracting uploaded file');
+      setDocUploadError(msg);
+      setError(msg);
+    } finally {
+      setDocUploadBusy(false);
     }
   };
 
@@ -482,6 +625,10 @@ export function AiChatWorkspace({
 
       const accessToken = isSupabaseConfigured ? await getOptionalAccessToken() : null;
 
+      const isLocalAttachment = Boolean(
+        selectedMaterialId && selectedMaterialId.startsWith('local-doc-')
+      );
+
       const data = await postSseStream<{
         reply: string;
         suggestedTitle?: string;
@@ -495,7 +642,8 @@ export function AiChatWorkspace({
           message: displayUserContent,
           history: historyForApi,
           documentContext: activeDocumentContext,
-          attachedDocumentId: selectedMaterialId || selectedSummaryId || null,
+          attachedDocumentId:
+            (!isLocalAttachment ? selectedMaterialId : null) || selectedSummaryId || null,
           userId: user?.id || null,
           image: imageToSend
             ? { data: imageToSend.base64, mimeType: imageToSend.mimeType }
@@ -589,6 +737,10 @@ export function AiChatWorkspace({
             }
 
             if (!resolvedSessionId) {
+              const persistMaterialId =
+                selectedMaterialId && !selectedMaterialId.startsWith('local-doc-')
+                  ? selectedMaterialId
+                  : null;
               const created = await createAiSession({
                 userId: user.id,
                 sessionType: 'chat',
@@ -597,7 +749,7 @@ export function AiChatWorkspace({
                   displayUserContent.slice(0, 48) ||
                   'Academic Study Chat',
                 subjectArea: subjectArea || 'General Studies',
-                attachedMaterialId: selectedMaterialId,
+                attachedMaterialId: persistMaterialId,
                 attachedSummaryId: selectedSummaryId,
                 activeImagePath: uploadedImagePath,
                 activeImageMime: outgoingImage?.mimeType || null,
@@ -736,7 +888,7 @@ export function AiChatWorkspace({
   const previewAttachment = pendingImage || activeSessionImage;
 
   return (
-    <div className="flex flex-col gap-4 lg:h-[calc(100vh-8.5rem)] lg:flex-row">
+    <div className="flex flex-col gap-4 lg:h-[calc(100vh-10.75rem)] lg:flex-row">
       {/* Left Conversation History Sidebar */}
       <aside
         className={`${
@@ -871,10 +1023,10 @@ export function AiChatWorkspace({
               >
                 <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden min-[380px]:inline">
-                  {activeDocumentContext ? 'Study Doc Attached' : 'Attach Study Doc'}
+                  {activeDocumentContext ? 'Study Doc Attached' : 'PDF / Study Doc'}
                 </span>
                 <span className="min-[380px]:hidden">
-                  {activeDocumentContext ? 'Attached' : 'Attach Doc'}
+                  {activeDocumentContext ? 'Attached' : 'PDF / Doc'}
                 </span>
               </button>
 
@@ -894,7 +1046,47 @@ export function AiChatWorkspace({
                     </button>
                   </div>
 
-                  <div className="mt-2 max-h-60 space-y-2 overflow-y-auto">
+                  <div className="mt-2.5 space-y-2">
+                    <button
+                      type="button"
+                      disabled={docUploadBusy}
+                      onClick={() => docFileInputRef.current?.click()}
+                      className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#0F1E3D] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#192F5D] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      {docUploadBusy ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>
+                            {docUploadStage === 'uploading'
+                              ? `Uploading (${docUploadProgress}%)...`
+                              : 'Extracting text...'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Upload PDF or Study File</span>
+                        </>
+                      )}
+                    </button>
+
+                    {docUploadError && (
+                      <div className="flex items-start justify-between gap-2 border-l-2 border-red-500 pl-2.5 py-0.5 text-[11px] text-red-700 dark:border-red-400 dark:text-red-300">
+                        <span className="break-words">{docUploadError}</span>
+                        {lastFailedDocFile && (
+                          <button
+                            type="button"
+                            onClick={() => handleDocumentFileChosen(lastFailedDocFile)}
+                            className="shrink-0 font-semibold underline hover:no-underline"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 max-h-56 space-y-2 overflow-y-auto">
                     {activeDocumentContext && (
                       <button
                         type="button"
@@ -905,19 +1097,19 @@ export function AiChatWorkspace({
                       </button>
                     )}
 
-                    {materials.length === 0 && summaries.length === 0 ? (
+                    {availableMaterials.length === 0 && summaries.length === 0 ? (
                       <p className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                        No uploaded materials or saved summaries found yet.
+                        Upload a PDF or select saved materials and summaries here.
                       </p>
                     ) : (
                       <>
-                        {materials.length > 0 && (
+                        {availableMaterials.length > 0 && (
                           <div>
                             <p className="px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                              Uploaded Materials
+                              Study Materials
                             </p>
                             <div className="mt-1 space-y-1">
-                              {materials.map((m) => (
+                              {availableMaterials.map((m) => (
                                 <button
                                   key={m.id}
                                   type="button"
@@ -953,7 +1145,7 @@ export function AiChatWorkspace({
                                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                                   }`}
                                 >
-                                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                                  <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                   <span className="truncate">{s.title}</span>
                                 </button>
                               ))}
@@ -979,9 +1171,20 @@ export function AiChatWorkspace({
           </div>
         </header>
 
+        <input
+          ref={docFileInputRef}
+          type="file"
+          accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.md"
+          onChange={(e) => {
+            void handleDocumentFileChosen(e.target.files?.[0] || null);
+          }}
+          className="sr-only"
+          aria-label="Upload PDF or study document for chat"
+        />
+
         {!geminiConfigured && (
-          <div className="mx-3.5 sm:mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="mx-3.5 sm:mx-5 mt-3.5 flex items-start gap-2.5 border-l-2 border-amber-500 pl-3 py-1 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <div>
               <p className="font-semibold">AI Academic Chat Temporarily Unavailable</p>
               <p className="mt-0.5">
@@ -1014,7 +1217,7 @@ export function AiChatWorkspace({
                   />
                 ) : (
                   <div className="flex aspect-video max-h-60 w-full flex-col items-center justify-center bg-gradient-to-br from-[#0F1E3D] via-[#163462] to-[#0B1730] p-6 text-white sm:max-h-72 lg:max-h-80">
-                    <Sparkles className="h-9 w-9 text-cyan-300" aria-hidden="true" />
+                    <MessageSquareText className="h-9 w-9 text-cyan-300" aria-hidden="true" />
                     <p className="mt-2 font-display text-sm font-semibold text-white">
                       AI Academic Chatbot
                     </p>
@@ -1303,17 +1506,52 @@ export function AiChatWorkspace({
 
         {/* Bottom Composer */}
         <div className="border-t border-slate-200 bg-white px-3.5 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800 dark:bg-[#0D162B]">
+          {docUploadBusy && (
+            <div className="mb-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-blue-700 dark:text-cyan-300">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  {docUploadStage === 'uploading'
+                    ? 'Uploading study file...'
+                    : 'Extracting study content...'}
+                </span>
+                <span className="font-mono tabular-nums">{docUploadProgress}%</span>
+              </div>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-blue-600 transition-all duration-300 dark:bg-cyan-400"
+                  style={{ width: `${docUploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
-              className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-200"
+              className="mb-2.5 flex items-center justify-between gap-2 border-l-2 border-rose-500 pl-3 py-0.5 text-xs text-rose-700 dark:border-rose-400 dark:text-rose-300"
             >
-              <span>{error}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="break-words">{error}</span>
+                {docUploadError === error && lastFailedDocFile && (
+                  <button
+                    type="button"
+                    onClick={() => handleDocumentFileChosen(lastFailedDocFile)}
+                    className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:no-underline"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => setError(null)}
+                onClick={() => {
+                  setError(null);
+                  setDocUploadError(null);
+                }}
                 aria-label="Dismiss error"
-                className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-md hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1397,6 +1635,22 @@ export function AiChatWorkspace({
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="order-2 flex items-center justify-between gap-2 sm:order-1 sm:justify-start">
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={sending || docUploadBusy}
+                  onClick={() => docFileInputRef.current?.click()}
+                  aria-label="Upload PDF or study file"
+                  title="Upload PDF, image, or TXT/MD file"
+                  className="inline-flex h-11 min-w-11 sm:h-10 sm:min-w-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 select-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  {docUploadBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                  ) : (
+                    <FileText className="h-4 w-4 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                  )}
+                  <span className="hidden md:inline">PDF</span>
+                </button>
+
                 <SnapTriggerButtons
                   disabled={sending}
                   onImageSelected={(att) => {

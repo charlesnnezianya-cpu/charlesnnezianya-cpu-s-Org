@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   Layers,
   ListChecks,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -104,19 +103,19 @@ export function MaterialsLibraryView({
       </div>
 
       {errorMsg && (
-        <p className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+        <p className="mt-4 border-l-2 border-red-500 pl-3.5 py-1 text-xs text-red-700 dark:border-red-400 dark:text-red-300">
           {errorMsg}
         </p>
       )}
 
       {materials.length === 0 ? (
-        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50/70 p-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
+        <div className="py-12 text-center">
           <FolderOpen className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
           <p className="mt-3 font-display text-base font-semibold text-slate-900 select-none dark:text-white">
             No uploaded materials yet
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Upload PDFs, handwritten notes, or lecture audio in the Document Summarizer to store them
+            Upload PDFs, handwritten notes, or lecture audio in the AI Summarizer to store them
             here securely.
           </p>
         </div>
@@ -157,7 +156,7 @@ export function MaterialsLibraryView({
                       onClick={() => onSummarizeMaterial(mat)}
                       className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#192F5D] dark:bg-blue-600 dark:hover:bg-blue-500"
                     >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Summarize</span>
                     </button>
 

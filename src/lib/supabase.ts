@@ -113,17 +113,24 @@ export async function getOptionalAccessToken(): Promise<string | null> {
 }
 
 export async function fetchUserProfile(userId: string): Promise<UserProfile | null> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle();
+  const cached = getCachedWorkspaceItems<UserProfile>(userId, 'profile')[0] || null;
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
 
-  if (error) {
-    return null;
+    if (!error && data) {
+      const profile = data as UserProfile;
+      setCachedWorkspaceItems(userId, 'profile', [profile]);
+      return profile;
+    }
+  } catch {
+    // Fall back to cached profile
   }
-  return data as UserProfile | null;
+  return cached;
 }
 
 export async function upsertUserProfile(profile: {
@@ -133,32 +140,56 @@ export async function upsertUserProfile(profile: {
   phone?: string | null;
   theme_preference?: ThemeMode;
 }): Promise<UserProfile> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('profiles')
-    .upsert(
-      {
-        id: profile.id,
-        email: profile.email,
-        display_name: profile.display_name,
-        ...(profile.phone !== undefined ? { phone: profile.phone } : {}),
-        ...(profile.theme_preference ? { theme_preference: profile.theme_preference } : {}),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
-    )
-    .select()
-    .single();
+  const existing = getCachedWorkspaceItems<UserProfile>(profile.id, 'profile')[0];
+  const localProfile: UserProfile = {
+    ...(existing || {}),
+    id: profile.id,
+    email: profile.email,
+    display_name: profile.display_name,
+    ...(profile.phone !== undefined ? { phone: profile.phone } : {}),
+    ...(profile.theme_preference ? { theme_preference: profile.theme_preference } : {}),
+    updated_at: new Date().toISOString(),
+  };
+  setCachedWorkspaceItems(profile.id, 'profile', [localProfile]);
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save your profile changes right now. Please try again.'
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('profiles')
+      .upsert(
+        {
+          id: profile.id,
+          email: profile.email,
+          display_name: profile.display_name,
+          ...(profile.phone !== undefined ? { phone: profile.phone } : {}),
+          ...(profile.theme_preference ? { theme_preference: profile.theme_preference } : {}),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
       )
-    );
+      .select()
+      .single();
+
+    if (!error && data) {
+      const saved = data as UserProfile;
+      setCachedWorkspaceItems(profile.id, 'profile', [saved]);
+      return saved;
+    }
+
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          error.message,
+          'We could not save your profile changes right now. Please try again.'
+        )
+      );
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      throw err;
+    }
   }
-  return data as UserProfile;
+  return localProfile;
 }
 
 function inferStorageMimeType(fileName: string, rawType?: string | null): string {
@@ -516,6 +547,7 @@ export async function saveStudySummaryRecord(input: {
   summary: StructuredSummary;
 }): Promise<StudySummaryRecord> {
   const localId = `sum-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const nowIso = new Date().toISOString();
   const fallbackRecord: StudySummaryRecord = {
     id: localId,
     user_id: input.userId,
@@ -525,7 +557,8 @@ export async function saveStudySummaryRecord(input: {
     summary_level: input.summary.summaryLevel,
     structured_content: input.summary,
     markdown_content: input.summary.markdown,
-    created_at: new Date().toISOString(),
+    created_at: nowIso,
+    updated_at: nowIso,
   };
 
   upsertCachedWorkspaceItem(input.userId, 'summaries', fallbackRecord);
@@ -615,55 +648,91 @@ export async function renameStudySummary(
   summaryId: string,
   newTitle: string
 ): Promise<StudySummaryRecord> {
-  const client = requireSupabase();
   const cleanTitle = newTitle.trim();
   if (!cleanTitle) {
     throw new Error('Summary title cannot be empty.');
   }
 
-  const { data: existing, error: fetchError } = await client
-    .from('study_summaries')
-    .select('*')
-    .eq('id', summaryId)
-    .eq('user_id', userId)
-    .single();
+  const cachedList = getCachedWorkspaceItems<StudySummaryRecord>(userId, 'summaries');
+  const cachedTarget = cachedList.find((s) => s.id === summaryId);
+  const updatedCached: StudySummaryRecord | null = cachedTarget
+    ? {
+        ...cachedTarget,
+        title: cleanTitle,
+        structured_content: {
+          ...(cachedTarget.structured_content || ({} as StructuredSummary)),
+          title: cleanTitle,
+        },
+        updated_at: new Date().toISOString(),
+      }
+    : null;
 
-  if (fetchError || !existing) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        fetchError?.message,
-        'We could not find that summary.'
-      )
-    );
+  if (updatedCached) {
+    upsertCachedWorkspaceItem(userId, 'summaries', updatedCached);
   }
 
-  const prevStructured = (existing.structured_content || {}) as StructuredSummary;
-  const updatedStructured: StructuredSummary = {
-    ...prevStructured,
-    title: cleanTitle,
-  };
+  try {
+    const client = requireSupabase();
+    const { data: existing, error: fetchError } = await client
+      .from('study_summaries')
+      .select('*')
+      .eq('id', summaryId)
+      .eq('user_id', userId)
+      .single();
 
-  const { data, error } = await client
-    .from('study_summaries')
-    .update({
+    if (fetchError || !existing) {
+      if (updatedCached) return updatedCached;
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          fetchError?.message,
+          'We could not find that summary.'
+        )
+      );
+    }
+
+    const prevStructured = (existing.structured_content || {}) as StructuredSummary;
+    const updatedStructured: StructuredSummary = {
+      ...prevStructured,
       title: cleanTitle,
-      structured_content: updatedStructured,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', summaryId)
-    .eq('user_id', userId)
-    .select()
-    .single();
+    };
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not rename this summary right now. Please try again.'
-      )
-    );
+    const { data, error } = await client
+      .from('study_summaries')
+      .update({
+        title: cleanTitle,
+        structured_content: updatedStructured,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', summaryId)
+      .eq('user_id', userId)
+      .select()
+      .single();
+
+    if (!error && data) {
+      const saved = data as StudySummaryRecord;
+      upsertCachedWorkspaceItem(userId, 'summaries', saved);
+      return saved;
+    }
+    if (updatedCached && (!error || isIgnorableSchemaOrNetworkError(error))) {
+      return updatedCached;
+    }
+    if (error) {
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          error.message,
+          'We could not rename this summary right now. Please try again.'
+        )
+      );
+    }
+  } catch (err) {
+    if (updatedCached && isIgnorableSchemaOrNetworkError(err)) {
+      return updatedCached;
+    }
+    if (updatedCached) return updatedCached;
+    throw err;
   }
-  return data as StudySummaryRecord;
+
+  return updatedCached!;
 }
 
 export async function updateStudySummaryVisuals(
@@ -672,47 +741,71 @@ export async function updateStudySummaryVisuals(
   visualAids: SummaryVisualAid[]
 ): Promise<void> {
   if (!visualAids || visualAids.length === 0) return;
-  const client = requireSupabase();
-  const { data: existing, error: fetchError } = await client
-    .from('study_summaries')
-    .select('structured_content')
-    .eq('id', summaryId)
-    .eq('user_id', userId)
-    .single();
-
-  if (fetchError || !existing) return;
-
-  const prevStructured = (existing.structured_content || {}) as StructuredSummary;
-  const updatedStructured: StructuredSummary = {
-    ...prevStructured,
-    visualAids,
-  };
-
-  await client
-    .from('study_summaries')
-    .update({
-      structured_content: updatedStructured,
+  const cachedList = getCachedWorkspaceItems<StudySummaryRecord>(userId, 'summaries');
+  const cachedTarget = cachedList.find((s) => s.id === summaryId);
+  if (cachedTarget) {
+    upsertCachedWorkspaceItem(userId, 'summaries', {
+      ...cachedTarget,
+      structured_content: {
+        ...cachedTarget.structured_content,
+        visualAids,
+      },
       updated_at: new Date().toISOString(),
-    })
-    .eq('id', summaryId)
-    .eq('user_id', userId);
+    });
+  }
+
+  try {
+    const client = requireSupabase();
+    const { data: existing, error: fetchError } = await client
+      .from('study_summaries')
+      .select('structured_content')
+      .eq('id', summaryId)
+      .eq('user_id', userId)
+      .single();
+
+    if (fetchError || !existing) return;
+
+    const prevStructured = (existing.structured_content || {}) as StructuredSummary;
+    const updatedStructured: StructuredSummary = {
+      ...prevStructured,
+      visualAids,
+    };
+
+    await client
+      .from('study_summaries')
+      .update({
+        structured_content: updatedStructured,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', summaryId)
+      .eq('user_id', userId);
+  } catch {
+    // Cached update preserved
+  }
 }
 
 export async function deleteStudySummary(userId: string, summaryId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client
-    .from('study_summaries')
-    .delete()
-    .eq('id', summaryId)
-    .eq('user_id', userId);
+  removeCachedWorkspaceItem(userId, 'summaries', summaryId);
+  try {
+    const client = requireSupabase();
+    const { error } = await client
+      .from('study_summaries')
+      .delete()
+      .eq('id', summaryId)
+      .eq('user_id', userId);
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not delete this summary right now. Please try again.'
-      )
-    );
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          error.message,
+          'We could not delete this summary right now. Please try again.'
+        )
+      );
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      throw err;
+    }
   }
 }
 
@@ -724,34 +817,51 @@ export async function recordStudyActivity(input: {
   materialType: MaterialSourceType;
   summaryLevel?: SummaryLevel | null;
 }): Promise<void> {
-  const client = requireSupabase();
-  let { error } = await client.from('study_activities').insert({
+  const localActivity: StudyActivityRecord = {
+    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     user_id: input.userId,
     activity_type: input.activityType,
     title: input.title,
     detail: input.detail,
     material_type: input.materialType,
     summary_level: input.summaryLevel ?? null,
-  });
+    created_at: new Date().toISOString(),
+  };
+  const existing = getCachedWorkspaceItems<StudyActivityRecord>(input.userId, 'activities');
+  setCachedWorkspaceItems(input.userId, 'activities', [localActivity, ...existing].slice(0, 50));
 
-  if (
-    error &&
-    input.summaryLevel === 'simple' &&
-    (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
-  ) {
-    const retry = await client.from('study_activities').insert({
+  try {
+    const client = requireSupabase();
+    let { error } = await client.from('study_activities').insert({
       user_id: input.userId,
       activity_type: input.activityType,
       title: input.title,
       detail: input.detail,
       material_type: input.materialType,
-      summary_level: 'short',
+      summary_level: input.summaryLevel ?? null,
     });
-    error = retry.error;
-  }
 
-  if (error) {
-    console.warn('Activity log insert warning:', error.message);
+    if (
+      error &&
+      input.summaryLevel === 'simple' &&
+      (error.code === '23514' || error.message.toLowerCase().includes('summary_level'))
+    ) {
+      const retry = await client.from('study_activities').insert({
+        user_id: input.userId,
+        activity_type: input.activityType,
+        title: input.title,
+        detail: input.detail,
+        material_type: input.materialType,
+        summary_level: 'short',
+      });
+      error = retry.error;
+    }
+
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      console.warn('Activity log insert warning:', error.message);
+    }
+  } catch {
+    // Local cache already saved
   }
 }
 
@@ -1200,71 +1310,96 @@ export async function updateAiSession(
     active_image_mime: string | null;
   }>
 ): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client
-    .from('ai_sessions')
-    .update({
+  const cachedSessions = getCachedWorkspaceItems<AiSessionRecord>(userId, 'sessions');
+  const existing = cachedSessions.find((s) => s.id === sessionId);
+  if (existing) {
+    upsertCachedWorkspaceItem(userId, 'sessions', {
+      ...existing,
       ...updates,
       updated_at: new Date().toISOString(),
-    })
-    .eq('id', sessionId)
-    .eq('user_id', userId);
+    });
+  }
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not update this session right now. Please try again.'
-      )
-    );
+  try {
+    const client = requireSupabase();
+    const { error } = await client
+      .from('ai_sessions')
+      .update({
+        ...updates,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          error.message,
+          'We could not update this session right now. Please try again.'
+        )
+      );
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      throw err;
+    }
   }
 }
 
 export async function deleteAiSession(userId: string, sessionId: string): Promise<void> {
-  const client = requireSupabase();
+  removeCachedWorkspaceItem(userId, 'sessions', sessionId);
+  setCachedWorkspaceItems(userId, `messages_${sessionId}`, []);
 
   try {
-    const [{ data: sessionRow }, { data: msgRows }] = await Promise.all([
-      client
-        .from('ai_sessions')
-        .select('active_image_path')
-        .eq('id', sessionId)
-        .eq('user_id', userId)
-        .maybeSingle(),
-      client
-        .from('ai_messages')
-        .select('image_path')
-        .eq('session_id', sessionId)
-        .eq('user_id', userId),
-    ]);
+    const client = requireSupabase();
 
-    const paths = new Set<string>();
-    if (sessionRow?.active_image_path) {
-      paths.add(String(sessionRow.active_image_path));
-    }
-    for (const row of msgRows || []) {
-      if (row?.image_path) paths.add(String(row.image_path));
-    }
-    if (paths.size > 0) {
-      await client.storage.from('study-materials').remove(Array.from(paths));
-    }
-  } catch {
-    // Non-critical image cleanup warning intentionally ignored
-  }
+    try {
+      const [{ data: sessionRow }, { data: msgRows }] = await Promise.all([
+        client
+          .from('ai_sessions')
+          .select('active_image_path')
+          .eq('id', sessionId)
+          .eq('user_id', userId)
+          .maybeSingle(),
+        client
+          .from('ai_messages')
+          .select('image_path')
+          .eq('session_id', sessionId)
+          .eq('user_id', userId),
+      ]);
 
-  const { error } = await client
-    .from('ai_sessions')
-    .delete()
-    .eq('id', sessionId)
-    .eq('user_id', userId);
+      const paths = new Set<string>();
+      if (sessionRow?.active_image_path) {
+        paths.add(String(sessionRow.active_image_path));
+      }
+      for (const row of msgRows || []) {
+        if (row?.image_path) paths.add(String(row.image_path));
+      }
+      if (paths.size > 0) {
+        await client.storage.from('study-materials').remove(Array.from(paths));
+      }
+    } catch {
+      // Non-critical image cleanup warning intentionally ignored
+    }
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not delete this session right now. Please try again.'
-      )
-    );
+    const { error } = await client
+      .from('ai_sessions')
+      .delete()
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      throw new Error(
+        formatFriendlyStorageOrDbError(
+          error.message,
+          'We could not delete this session right now. Please try again.'
+        )
+      );
+    }
+  } catch (err) {
+    if (!isIgnorableSchemaOrNetworkError(err)) {
+      throw err;
+    }
   }
 }
 
@@ -1272,23 +1407,24 @@ export async function listAiMessages(
   userId: string,
   sessionId: string
 ): Promise<AiMessageRecord[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('ai_messages')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('session_id', sessionId)
-    .order('created_at', { ascending: true });
+  const local = getCachedWorkspaceItems<AiMessageRecord>(userId, `messages_${sessionId}`);
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('ai_messages')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('session_id', sessionId)
+      .order('created_at', { ascending: true });
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not load messages for this session right now. Please try again.'
-      )
-    );
+    if (!error && data) {
+      setCachedWorkspaceItems(userId, `messages_${sessionId}`, data);
+      return data as AiMessageRecord[];
+    }
+  } catch {
+    // Return cached messages
   }
-  return (data ?? []) as AiMessageRecord[];
+  return local;
 }
 
 export async function createAiMessage(input: {
@@ -1300,29 +1436,57 @@ export async function createAiMessage(input: {
   imageMime?: string | null;
   actionTag?: string | null;
 }): Promise<AiMessageRecord> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('ai_messages')
-    .insert({
-      session_id: input.sessionId,
-      user_id: input.userId,
-      role: input.role,
-      content: input.content,
-      image_path: input.imagePath ?? null,
-      image_mime: input.imageMime ?? null,
-      action_tag: input.actionTag ?? null,
-    })
-    .select()
-    .single();
+  const localId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fallbackRecord: AiMessageRecord = {
+    id: localId,
+    session_id: input.sessionId,
+    user_id: input.userId,
+    role: input.role,
+    content: input.content,
+    image_path: input.imagePath ?? null,
+    image_mime: input.imageMime ?? null,
+    action_tag: input.actionTag ?? null,
+    created_at: new Date().toISOString(),
+  };
 
-  if (error) {
-    throw new Error(
-      formatFriendlyStorageOrDbError(
-        error.message,
-        'We could not save your message right now. Please try again.'
-      )
-    );
+  const existing = getCachedWorkspaceItems<AiMessageRecord>(
+    input.userId,
+    `messages_${input.sessionId}`
+  );
+  setCachedWorkspaceItems(input.userId, `messages_${input.sessionId}`, [...existing, fallbackRecord]);
+
+  try {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('ai_messages')
+      .insert({
+        session_id: input.sessionId,
+        user_id: input.userId,
+        role: input.role,
+        content: input.content,
+        image_path: input.imagePath ?? null,
+        image_mime: input.imageMime ?? null,
+        action_tag: input.actionTag ?? null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const saved = data as AiMessageRecord;
+      const updated = getCachedWorkspaceItems<AiMessageRecord>(
+        input.userId,
+        `messages_${input.sessionId}`
+      ).map((m) => (m.id === localId ? saved : m));
+      setCachedWorkspaceItems(input.userId, `messages_${input.sessionId}`, updated);
+      return saved;
+    }
+
+    if (error && !isIgnorableSchemaOrNetworkError(error)) {
+      console.warn('Supabase AI message save warning, kept locally:', error.message);
+    }
+  } catch {
+    // Local cache already saved
   }
-  return data as AiMessageRecord;
+  return fallbackRecord;
 }
 

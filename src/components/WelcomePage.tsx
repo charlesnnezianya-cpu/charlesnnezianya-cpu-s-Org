@@ -13,7 +13,6 @@ import {
   Moon,
   Play,
   RotateCcw,
-  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
@@ -504,7 +503,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                 </h1>
 
                 <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-slate-300 min-[390px]:mt-3 sm:mt-4 sm:text-base academic-selectable">
-                  Your AI-powered study companion for summaries, quizzes, exams and more.
+                  Your study companion for summaries, quizzes, exams, and guided tutoring.
                 </p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap min-[390px]:mt-3.5 sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
@@ -737,7 +736,6 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
           />
           <div className="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
             <div className="mb-3 inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-sky-400 uppercase">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>Your Study Workspace</span>
             </div>
             <h2

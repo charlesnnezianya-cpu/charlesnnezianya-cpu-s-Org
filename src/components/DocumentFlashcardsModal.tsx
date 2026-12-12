@@ -10,7 +10,6 @@ import {
   RotateCcw,
   RotateCw,
   Shuffle,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { stripSummarySourceAndPageRefs } from '../lib/summarySanitizer';

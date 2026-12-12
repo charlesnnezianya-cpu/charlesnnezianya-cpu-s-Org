@@ -94,7 +94,7 @@ export function isDirectTransportError(rawInput: unknown): boolean {
     if (errObj.name === 'AuthRetryableFetchError') {
       return true;
     }
-    if (typeof errObj.status === 'number' && (errObj.status === 0 || errObj.status >= 500)) {
+    if (typeof errObj.status === 'number' && errObj.status === 0) {
       return true;
     }
   }

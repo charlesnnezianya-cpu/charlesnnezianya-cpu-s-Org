@@ -27,13 +27,16 @@ import {
   sanitizeUserErrorMessage,
 } from '../lib/apiClient';
 import {
+  inferMaterialMimeType,
+  uploadAndExtractMaterialFile,
+  validateMaterialFile,
+} from '../lib/materialUpload';
+import {
   createStudyMaterialRecord,
   deleteQuiz,
   deleteQuizAttempt,
-  getMaterialSignedUrl,
   getOptionalAccessToken,
   recordStudyActivity,
-  uploadMaterialFileToStorage,
 } from '../lib/supabase';
 import type {
   ActiveAssessmentSummary,
@@ -170,8 +173,10 @@ interface QuizExamSystemProps {
     materialId?: string;
     summaryId?: string;
     inlineSummary?: StructuredSummary;
+    inlineText?: { title: string; text: string };
   } | null;
   onConsumePreselection?: () => void;
+  onMaterialAdded?: (material: StudyMaterialRecord) => void;
   onDataChanged: () => void;
   onActiveAttemptChange?: (active: boolean) => void;
 }
@@ -184,52 +189,6 @@ function formatSeconds(totalSec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function inferQuizUploadMimeType(fileName: string, rawType?: string | null): string {
-  const cleaned = (rawType || '').split(';')[0].trim().toLowerCase();
-  if (cleaned && cleaned !== 'application/octet-stream') {
-    return cleaned === 'image/jpg' ? 'image/jpeg' : cleaned;
-  }
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.heic')) return 'image/heic';
-  if (lower.endsWith('.heif')) return 'image/heif';
-  if (lower.endsWith('.md')) return 'text/markdown';
-  if (lower.endsWith('.txt')) return 'text/plain';
-  return 'application/octet-stream';
-}
-
-function validateQuizUploadFile(file: File): {
-  valid: boolean;
-  type?: MaterialSourceType;
-  error?: string;
-} {
-  if (file.size > 25 * 1024 * 1024) {
-    return {
-      valid: false,
-      error: `"${file.name}" exceeds the 25 MB maximum upload limit. Please compress or split the file.`,
-    };
-  }
-  const lowerName = file.name.toLowerCase();
-  const lowerMime = (file.type || '').toLowerCase();
-  if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) {
-    return { valid: true, type: 'pdf' };
-  }
-  if (lowerMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/.test(lowerName)) {
-    return { valid: true, type: 'image' };
-  }
-  if (lowerMime === 'text/plain' || lowerMime === 'text/markdown' || /\.(txt|md)$/.test(lowerName)) {
-    return { valid: true, type: 'text' };
-  }
-  return {
-    valid: false,
-    error: `Unsupported file type for "${file.name}". Please upload a PDF, PNG/JPG/WEBP image, or TXT/MD file.`,
-  };
-}
-
 export function QuizExamSystem({
   materials,
   summaries,
@@ -240,6 +199,7 @@ export function QuizExamSystem({
   onConsumeAttemptToOpen,
   preselectedSource,
   onConsumePreselection,
+  onMaterialAdded,
   onDataChanged,
   onActiveAttemptChange,
 }: QuizExamSystemProps) {
@@ -249,7 +209,7 @@ export function QuizExamSystem({
   const [setupTab, setSetupTab] = useState<'create' | 'saved' | 'history'>('create');
 
   // Setup state
-  const [sourceMode, setSourceMode] = useState<QuizSourceMode>('material');
+  const [sourceMode, setSourceMode] = useState<QuizSourceMode>('upload');
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>('');
   const [selectedSummaryId, setSelectedSummaryId] = useState<string>('');
   const [pastedText, setPastedText] = useState<string>('');
@@ -408,21 +368,34 @@ export function QuizExamSystem({
     if (preselectedSource) {
       setStage('setup');
       setSetupTab('create');
-      setSourceMode(preselectedSource.mode);
-      if (preselectedSource.materialId) {
-        setSelectedMaterialId(preselectedSource.materialId);
-      }
-      if (preselectedSource.summaryId) {
-        setSelectedSummaryId(preselectedSource.summaryId);
-      }
-      if (preselectedSource.inlineSummary) {
+      if (preselectedSource.inlineText) {
+        setSourceMode('text');
+        setTopicTitle(preselectedSource.inlineText.title);
+        setPastedText(preselectedSource.inlineText.text);
+      } else if (preselectedSource.inlineSummary) {
         setSourceMode('text');
         setTopicTitle(preselectedSource.inlineSummary.title);
         setPastedText(preselectedSource.inlineSummary.markdown);
+      } else if (preselectedSource.mode === 'material') {
+        const matched = preselectedSource.materialId
+          ? materials.find((m) => m.id === preselectedSource.materialId)
+          : undefined;
+        if (matched) {
+          setSourceMode('text');
+          setTopicTitle(matched.title);
+          setPastedText(matched.extracted_text);
+        } else {
+          setSourceMode('upload');
+        }
+      } else {
+        setSourceMode(preselectedSource.mode);
+        if (preselectedSource.summaryId) {
+          setSelectedSummaryId(preselectedSource.summaryId);
+        }
       }
       onConsumePreselection?.();
     }
-  }, [preselectedSource, onConsumePreselection]);
+  }, [preselectedSource, materials, onConsumePreselection]);
 
   useEffect(() => {
     if (materials.length === 0) {
@@ -669,15 +642,6 @@ export function QuizExamSystem({
   }, [nowMs, elapsedSeconds, stage, activeQuiz, grading]);
 
   const resolvedSource = useMemo(() => {
-    if (sourceMode === 'material') {
-      const mat = materials.find((m) => m.id === selectedMaterialId);
-      return {
-        text: mat?.extracted_text || '',
-        title: mat?.title || '',
-        materialId: mat?.id || null,
-        summaryId: null,
-      };
-    }
     if (sourceMode === 'summary') {
       const sum = summaries.find((s) => s.id === selectedSummaryId);
       return {
@@ -761,7 +725,6 @@ export function QuizExamSystem({
     uploadFile,
   ]);
 
-  const HOSTED_DIRECT_UPLOAD_LIMIT_BYTES = Math.floor(3.8 * 1024 * 1024);
   const stagedStoragePathRef = useRef<string | null>(null);
 
   const handleQuizFileChosen = async (file: File | null) => {
@@ -780,150 +743,49 @@ export function QuizExamSystem({
     setExtractedUploadTitle('');
     setUploadedMaterialId(null);
 
-    const validation = validateQuizUploadFile(file);
+    const validation = validateMaterialFile(file);
     if (!validation.valid) {
       setUploadErrorMsg(validation.error || 'Unsupported file.');
       return;
     }
 
     setUploading(true);
-    setExtractingUpload(true);
-    setUploadProgress(15);
+    setExtractingUpload(false);
+    setUploadProgress(12);
 
     try {
       let preparedFile = file;
-      const inferredMime = inferQuizUploadMimeType(file.name, file.type);
+      const inferredMime = inferMaterialMimeType(file.name, file.type);
 
       if (validation.type === 'image' && inferredMime !== 'image/gif') {
         preparedFile = await compressImageFile(file);
       }
 
-      const arrayBuffer = await preparedFile.arrayBuffer();
-      if (arrayBuffer.byteLength === 0) {
-        throw new Error(`"${file.name}" is empty (0 bytes). Please choose a valid study file.`);
-      }
+      const finalMime = inferMaterialMimeType(
+        preparedFile.name,
+        preparedFile.type || inferredMime
+      );
 
-      const finalMime = inferQuizUploadMimeType(preparedFile.name, preparedFile.type || inferredMime);
-      if (preparedFile.type !== finalMime) {
-        preparedFile = new File([arrayBuffer], preparedFile.name, {
-          type: finalMime,
-          lastModified: preparedFile.lastModified || Date.now(),
-        });
-      }
-
-      const isLocalOrigin =
-        window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1' ||
-        window.location.hostname === '[::1]';
-
-      let extractRes!: Response;
-      const shouldUseStorageStaging =
-        !isLocalOrigin && preparedFile.size > HOSTED_DIRECT_UPLOAD_LIMIT_BYTES;
-
-      if (shouldUseStorageStaging) {
-        if (!user || !isConfigured) {
-          throw new Error(
-            `Files larger than 3.8 MB require signing in with your Brainstine account (file is ${(preparedFile.size / (1024 * 1024)).toFixed(1)} MB). Please sign in or choose a smaller file.`
-          );
-        }
-
-        let stagingSuccess = false;
-        let storagePath = stagedStoragePathRef.current;
-        if (!storagePath) {
-          try {
-            setUploadProgress(25);
-            storagePath = await uploadMaterialFileToStorage(user.id, preparedFile, {
-              preBuffered: arrayBuffer,
-              onProgress: (pct) => {
-                setUploadProgress(25 + Math.round(pct * 0.4));
-              },
-            });
-            stagedStoragePathRef.current = storagePath;
-            stagingSuccess = true;
-          } catch (storageErr) {
-            console.warn('Quiz storage staging failed, falling back to direct upload:', storageErr);
+      const { result: extracted, storagePath } = await uploadAndExtractMaterialFile({
+        file: preparedFile,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        userId: user?.id || null,
+        isSupabaseConfigured: isConfigured,
+        stagedStoragePath: stagedStoragePathRef.current,
+        onStagedPath: (path) => {
+          stagedStoragePathRef.current = path;
+        },
+        onStageChange: (stageLabel) => {
+          if (stageLabel === 'extracting') {
+            setUploading(false);
+            setExtractingUpload(true);
+          } else {
+            setUploading(true);
+            setExtractingUpload(false);
           }
-        } else {
-          stagingSuccess = true;
-        }
-
-        if (stagingSuccess && storagePath) {
-          try {
-            setUploadProgress(70);
-            const signedStorageUrl = await getMaterialSignedUrl(storagePath);
-
-            setUploadProgress(85);
-            const extractController = new AbortController();
-            const extractTimer = setTimeout(() => extractController.abort(), 120000);
-            try {
-              extractRes = await fetch(resolveApiUrl('/api/materials/extract'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                cache: 'no-store',
-                signal: extractController.signal,
-                body: JSON.stringify({
-                  signedStorageUrl,
-                  fileName: preparedFile.name,
-                  mimeType: finalMime,
-                  fileSizeBytes: preparedFile.size,
-                  title: file.name.replace(/\.[^/.]+$/, ''),
-                }),
-              });
-            } finally {
-              clearTimeout(extractTimer);
-            }
-          } catch (signedErr) {
-            console.warn('Quiz signed URL extraction failed, falling back to direct upload:', signedErr);
-            stagingSuccess = false;
-          }
-        }
-
-        if (!stagingSuccess) {
-          const formData = new FormData();
-          formData.append('file', preparedFile, preparedFile.name);
-          formData.append('title', file.name.replace(/\.[^/.]+$/, ''));
-
-          setUploadProgress(50);
-          const directController = new AbortController();
-          const directTimer = setTimeout(() => directController.abort(), 120000);
-          try {
-            extractRes = await fetch(resolveApiUrl('/api/materials/extract'), {
-              method: 'POST',
-              signal: directController.signal,
-              body: formData,
-            });
-          } finally {
-            clearTimeout(directTimer);
-          }
-        }
-      } else {
-        const formData = new FormData();
-        formData.append('file', preparedFile, preparedFile.name);
-        formData.append('title', file.name.replace(/\.[^/.]+$/, ''));
-
-        setUploadProgress(50);
-        const directController = new AbortController();
-        const directTimer = setTimeout(() => directController.abort(), 120000);
-        try {
-          extractRes = await fetch(resolveApiUrl('/api/materials/extract'), {
-            method: 'POST',
-            signal: directController.signal,
-            body: formData,
-          });
-        } finally {
-          clearTimeout(directTimer);
-        }
-      }
-
-      setUploadProgress(95);
-      const extracted = await parseApiJsonResponse<{
-        title: string;
-        extractedText: string;
-        wordCount: number;
-        chunkCount?: number;
-        materialType?: MaterialSourceType;
-        mimeType?: string;
-      }>(extractRes, 'extracting uploaded study material');
+        },
+        onProgress: (pct) => setUploadProgress(pct),
+      });
 
       if (!extracted.extractedText || extracted.extractedText.trim().length < 20) {
         throw new Error(
@@ -934,7 +796,7 @@ export function QuizExamSystem({
       setExtractedUploadText(extracted.extractedText);
       setExtractedUploadTitle(extracted.title);
       setUploadSuccessMsg(
-        `Successfully extracted ${extracted.wordCount.toLocaleString()} words from "${extracted.title}". Ready for quiz generation.`
+        `Extracted ${extracted.wordCount.toLocaleString()} words from "${extracted.title}". Ready for quiz generation.`
       );
       setUploadProgress(100);
 
@@ -947,26 +809,20 @@ export function QuizExamSystem({
             fileName: preparedFile.name,
             fileSize: preparedFile.size,
             mimeType: extracted.mimeType || finalMime,
-            storagePath: stagedStoragePathRef.current,
+            storagePath: storagePath || stagedStoragePathRef.current,
             extractedText: extracted.extractedText,
             wordCount: extracted.wordCount,
             chunkCount: extracted.chunkCount ?? 1,
           });
           setUploadedMaterialId(savedMat.id);
+          onMaterialAdded?.(savedMat);
           onDataChanged();
         } catch (dbErr) {
           console.warn('Material save notice:', dbErr);
         }
       }
     } catch (err: unknown) {
-      stagedStoragePathRef.current = null;
-      setUploadErrorMsg(
-        formatClientApiError(
-          err,
-          'extracting uploaded file',
-          'Document extraction timed out while waiting for the server. Your file remains selected—please click Retry to try again.'
-        )
-      );
+      setUploadErrorMsg(sanitizeUserErrorMessage(err, 'extracting uploaded file'));
     } finally {
       setUploading(false);
       setExtractingUpload(false);
@@ -984,13 +840,11 @@ export function QuizExamSystem({
     }
     if (sourceMode !== 'topic' && resolvedSource.text.trim().length < 30) {
       setErrorMsg(
-        sourceMode === 'material'
-          ? 'Please select a study material or choose another quiz source.'
-          : sourceMode === 'upload'
-            ? 'Please upload and extract a valid file or choose another quiz source.'
-            : sourceMode === 'summary'
-              ? 'Please save a summary first or choose another quiz source.'
-              : 'Please paste at least 30 characters of study material.'
+        sourceMode === 'upload'
+          ? 'Please upload and extract a valid file or choose another quiz source.'
+          : sourceMode === 'summary'
+            ? 'Please save a summary first or choose another quiz source.'
+            : 'Please paste at least 30 characters of study material.'
       );
       return;
     }
@@ -1689,9 +1543,9 @@ export function QuizExamSystem({
         {cloudNotice && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            className="flex items-start gap-2.5 border-l-2 border-amber-500 pl-3.5 py-1 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <span>{cloudNotice}</span>
           </div>
         )}
@@ -1699,9 +1553,9 @@ export function QuizExamSystem({
         {activeQuiz.insufficientSourceNote && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-cyan-200"
+            className="flex items-start gap-2.5 border-l-2 border-blue-500 pl-3.5 py-1 text-xs text-blue-800 dark:border-cyan-400 dark:text-cyan-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
             <span>{activeQuiz.insufficientSourceNote}</span>
           </div>
         )}
@@ -1709,9 +1563,9 @@ export function QuizExamSystem({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="flex items-start gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 dark:border-red-400 dark:text-red-300"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -2002,9 +1856,9 @@ export function QuizExamSystem({
         {restoredNotice && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+            className="flex items-start gap-2.5 border-l-2 border-emerald-500 pl-3.5 py-1 text-xs text-emerald-700 dark:border-emerald-400 dark:text-emerald-300"
           >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <span>{restoredNotice}</span>
           </div>
         )}
@@ -2012,9 +1866,9 @@ export function QuizExamSystem({
         {activeQuiz.insufficientSourceNote && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-cyan-200"
+            className="flex items-start gap-2.5 border-l-2 border-blue-500 pl-3.5 py-1 text-xs text-blue-800 dark:border-cyan-400 dark:text-cyan-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
             <span>{activeQuiz.insufficientSourceNote}</span>
           </div>
         )}
@@ -2022,9 +1876,9 @@ export function QuizExamSystem({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="flex items-start gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 dark:border-red-400 dark:text-red-300"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -2331,9 +2185,9 @@ export function QuizExamSystem({
         {restoredNotice && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+            className="flex items-start gap-2.5 border-l-2 border-emerald-500 pl-3.5 py-1 text-xs text-emerald-700 dark:border-emerald-400 dark:text-emerald-300"
           >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <span>{restoredNotice}</span>
           </div>
         )}
@@ -2341,9 +2195,9 @@ export function QuizExamSystem({
         {activeQuiz.insufficientSourceNote && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-cyan-200"
+            className="flex items-start gap-2.5 border-l-2 border-blue-500 pl-3.5 py-1 text-xs text-blue-800 dark:border-cyan-400 dark:text-cyan-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
             <span>{activeQuiz.insufficientSourceNote}</span>
           </div>
         )}
@@ -2351,9 +2205,9 @@ export function QuizExamSystem({
         {cloudNotice && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            className="flex items-start gap-2.5 border-l-2 border-amber-500 pl-3.5 py-1 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <span>{cloudNotice}</span>
           </div>
         )}
@@ -2361,9 +2215,9 @@ export function QuizExamSystem({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="flex items-start gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 dark:border-red-400 dark:text-red-300"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -2741,9 +2595,9 @@ export function QuizExamSystem({
         {cloudNotice && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            className="flex items-start gap-2.5 border-l-2 border-amber-500 pl-3.5 py-1 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             <span>{cloudNotice}</span>
           </div>
         )}
@@ -3335,7 +3189,7 @@ export function QuizExamSystem({
         {errorMsg && (
           <div
             role="alert"
-            className="mt-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+            className="mt-5 flex items-start gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 dark:border-red-400 dark:text-red-300"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <span>{errorMsg}</span>
@@ -3349,14 +3203,13 @@ export function QuizExamSystem({
               <p className="mb-2.5 text-xs font-semibold text-slate-700 select-none dark:text-slate-300">
                 1. Assessment Source
               </p>
-              <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 sm:grid-cols-5 select-none">
+              <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 sm:grid-cols-4 select-none">
                 {(
                   [
-                    { id: 'material' as QuizSourceMode, label: 'Uploaded Material' },
                     { id: 'upload' as QuizSourceMode, label: 'Upload File' },
-                    { id: 'summary' as QuizSourceMode, label: 'Saved Summary' },
                     { id: 'text' as QuizSourceMode, label: 'Paste Text' },
                     { id: 'topic' as QuizSourceMode, label: 'Subject / Topic' },
+                    { id: 'summary' as QuizSourceMode, label: 'Saved Summary' },
                   ] as const
                 ).map((item) => {
                   const active = sourceMode === item.id;
@@ -3382,38 +3235,12 @@ export function QuizExamSystem({
               </div>
 
               <div className="mt-4">
-                {sourceMode === 'material' && (
-                  <div>
-                    {materials.length === 0 ? (
-                      <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                        No uploaded study materials found yet. Upload a document in the Document
-                        Summarizer first, or switch to Paste Text or Subject / Topic.
-                      </p>
-                    ) : (
-                      <select
-                        value={selectedMaterialId}
-                        onChange={(e) => setSelectedMaterialId(e.target.value)}
-                        className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      >
-                        {materials.length > 1 && (
-                          <option value="">Select a study material...</option>
-                        )}
-                        {materials.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.title} ({m.material_type.toUpperCase()} · {m.word_count.toLocaleString()} words)
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                )}
-
                 {sourceMode === 'summary' && (
                   <div>
                     {summaries.length === 0 ? (
-                      <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                        No saved summaries yet. Save a generated summary first, or switch to Paste
-                        Text or Subject / Topic.
+                      <p className="py-3 text-xs text-slate-500 dark:text-slate-400">
+                        No saved summaries yet. Save a generated summary first, or switch to Upload
+                        File, Paste Text, or Subject / Topic.
                       </p>
                     ) : (
                       <select
@@ -3572,26 +3399,26 @@ export function QuizExamSystem({
                         )}
 
                         {uploadSuccessMsg && (
-                          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                          <div className="mt-3 flex items-start gap-2 border-l-2 border-emerald-500 pl-3 py-1 text-xs text-emerald-700 dark:border-emerald-400 dark:text-emerald-300">
                             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                             <span>{uploadSuccessMsg}</span>
                           </div>
                         )}
 
                         {uploadErrorMsg && (
-                          <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
-                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
-                            <div className="flex-1">
-                              <span>{uploadErrorMsg}</span>
-                              <button
-                                type="button"
-                                onClick={() => handleQuizFileChosen(uploadFile)}
-                                className="mt-2 inline-flex items-center gap-1 rounded-md bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-200 dark:bg-red-900 dark:text-red-200"
-                              >
-                                <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                                <span>Retry Upload</span>
-                              </button>
+                          <div className="mt-3 flex flex-col gap-2 border-l-2 border-red-500 pl-3 py-1 text-xs text-red-700 sm:flex-row sm:items-center sm:justify-between dark:border-red-400 dark:text-red-300">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                              <span className="break-words">{uploadErrorMsg}</span>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => handleQuizFileChosen(uploadFile)}
+                              className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap dark:border-red-800 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-950/40"
+                            >
+                              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                              <span>Retry Upload</span>
+                            </button>
                           </div>
                         )}
                       </div>
@@ -3776,7 +3603,7 @@ export function QuizExamSystem({
         {setupTab === 'saved' && (
           <div className="mt-6">
             {quizzes.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-8 text-center dark:border-slate-800 dark:bg-slate-900/40">
+              <div className="py-10 text-center">
                 <ListChecks className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                 <p className="mt-3 font-display text-sm font-semibold text-slate-900 dark:text-white">
                   No saved quizzes yet
@@ -3843,7 +3670,7 @@ export function QuizExamSystem({
         {setupTab === 'history' && (
           <div className="mt-6">
             {attempts.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-8 text-center dark:border-slate-800 dark:bg-slate-900/40">
+              <div className="py-10 text-center">
                 <History className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                 <p className="mt-3 font-display text-sm font-semibold text-slate-900 dark:text-white">
                   No completed examinations yet

@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, Bell, CheckCircle2, Download, LogOut, Save } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AlertCircle, Bell, CheckCircle2, Fingerprint, LogOut, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { sanitizeUserErrorMessage } from '../lib/apiClient';
+import {
+  checkBiometricAvailability,
+  clearLocalEnrolledBiometric,
+  fetchServerBiometricStatus,
+  registerDeviceBiometrics,
+  removeBiometricCredential,
+  type BiometricAvailability,
+} from '../lib/biometrics';
 import { upsertUserProfile } from '../lib/supabase';
 import { ThemeSelector } from './ThemeSelector';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -14,7 +22,7 @@ import {
 } from '../lib/pushNotifications';
 
 export function ProfileSettingsView() {
-  const { user, profile, updateDisplayName, updatePassword, signOut } = useAuth();
+  const { user, session, profile, updateDisplayName, updatePassword, signOut } = useAuth();
   const { theme } = useTheme();
 
   const [displayName, setDisplayName] = useState(profile?.display_name || '');
@@ -25,6 +33,10 @@ export function ProfileSettingsView() {
   const [savingPassword, setSavingPassword] = useState(false);
 
   const [pushEnabled, setPushEnabled] = useState(getNotificationPreference());
+  const [biometricStatus, setBiometricStatus] = useState<BiometricAvailability | null>(null);
+  const [serverBiometricEnrolled, setServerBiometricEnrolled] = useState<boolean>(false);
+  const [biometricLoading, setBiometricLoading] = useState<boolean>(true);
+  const [biometricActionBusy, setBiometricActionBusy] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -34,6 +46,85 @@ export function ProfileSettingsView() {
       setDisplayName(profile.display_name);
     }
   }, [profile]);
+
+  const refreshBiometricState = useCallback(async () => {
+    setBiometricLoading(true);
+    try {
+      const localAvail = await checkBiometricAvailability(user?.email || profile?.email);
+      setBiometricStatus(localAvail);
+
+      if (session?.access_token) {
+        const srv = await fetchServerBiometricStatus(session.access_token);
+        if (srv) {
+          setServerBiometricEnrolled(srv.enrolled);
+          if (!srv.enrolled && localAvail.isEnrolledOnDevice) {
+            clearLocalEnrolledBiometric();
+            const updatedLocal = await checkBiometricAvailability(user?.email || profile?.email);
+            setBiometricStatus(updatedLocal);
+          }
+        }
+      }
+    } finally {
+      setBiometricLoading(false);
+    }
+  }, [user?.email, profile?.email, session?.access_token]);
+
+  useEffect(() => {
+    void refreshBiometricState();
+  }, [refreshBiometricState]);
+
+  const handleEnableBiometrics = async () => {
+    if (!user || !session?.access_token) {
+      setFeedback({ type: 'error', text: 'Your session is missing. Please sign in again.' });
+      return;
+    }
+    setFeedback(null);
+    setBiometricActionBusy(true);
+    try {
+      await registerDeviceBiometrics({
+        userId: user.id,
+        email: user.email || profile?.email || '',
+        displayName: profile?.display_name || user.email?.split('@')[0] || 'Student',
+        accessToken: session.access_token,
+      });
+      await refreshBiometricState();
+      setFeedback({
+        type: 'success',
+        text: 'Biometric login enabled for this device. You can now use your device fingerprint or face unlock.',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to enable biometric login.',
+      });
+    } finally {
+      setBiometricActionBusy(false);
+    }
+  };
+
+  const handleRemoveBiometrics = async () => {
+    if (!user) return;
+    setFeedback(null);
+    setBiometricActionBusy(true);
+    try {
+      await removeBiometricCredential({
+        userId: user.id,
+        accessToken: session?.access_token,
+      });
+      await refreshBiometricState();
+      setFeedback({
+        type: 'success',
+        text: 'Biometric login credential removed for this device.',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to remove biometric credential.',
+      });
+    } finally {
+      setBiometricActionBusy(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,16 +225,16 @@ export function ProfileSettingsView() {
       {feedback && (
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm ${
+          className={`flex items-start gap-2.5 border-l-2 pl-3.5 py-1 text-sm ${
             feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-              : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200'
+              ? 'border-emerald-500 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
+              : 'border-red-500 text-red-700 dark:border-red-400 dark:text-red-300'
           }`}
         >
           {feedback.type === 'success' ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
           )}
           <span>{feedback.text}</span>
         </div>
@@ -290,12 +381,91 @@ export function ProfileSettingsView() {
         </div>
       </section>
 
-      {/* Password Security */}
+      {/* Security & Biometric Login */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
-        <h2 className="font-display text-lg font-bold text-slate-900 select-none dark:text-white">
-          Security & Password
-        </h2>
-        <form onSubmit={handleUpdatePassword} className="mt-4 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-900 select-none dark:text-white">
+              Security &amp; Biometric Login
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+              Use your phone or computer&apos;s enrolled fingerprint or face unlock alongside your password.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Fingerprint className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <p className="text-sm font-semibold text-slate-900 select-none dark:text-white">
+                  Biometric Login
+                </p>
+              </div>
+              {biometricLoading ? (
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Checking device biometric capability...
+                </p>
+              ) : !biometricStatus?.isSupported || !biometricStatus.hasPlatformSensor ? (
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Not supported on this browser or device without an enrolled screen lock / biometric sensor. Password sign-in remains active.
+                </p>
+              ) : biometricStatus.isEnrolledOnDevice && serverBiometricEnrolled ? (
+                <div className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                    Active on {biometricStatus.deviceLabel || 'this device'}
+                  </p>
+                  {biometricStatus.registeredAt && (
+                    <p className="text-slate-500 dark:text-slate-400">
+                      Registered on {new Date(biometricStatus.registeredAt).toLocaleDateString()}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Ready to enable using the fingerprint or face already set up on this device. Brainstine never accesses or stores biometric images.
+                </p>
+              )}
+            </div>
+
+            {!biometricLoading && biometricStatus?.isSupported && biometricStatus.hasPlatformSensor && (
+              <div className="shrink-0">
+                {biometricStatus.isEnrolledOnDevice && serverBiometricEnrolled ? (
+                  <button
+                    type="button"
+                    disabled={biometricActionBusy}
+                    onClick={handleRemoveBiometrics}
+                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{biometricActionBusy ? 'Removing...' : 'Disable & Remove'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={biometricActionBusy}
+                    onClick={handleEnableBiometrics}
+                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0F1E3D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#192F5D] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {biometricActionBusy ? 'Verify on device...' : 'Enable Biometric Login'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <form onSubmit={handleUpdatePassword} className="mt-6 space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 select-none dark:text-slate-400">
+            Update Password
+          </h3>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label

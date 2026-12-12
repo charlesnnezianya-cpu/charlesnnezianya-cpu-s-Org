@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, Loader2 } from 'lucide-react';
 import { stripUnsupportedDisplaySymbols } from '../lib/scientificFormatter';
 import type { EducationalDiagramSpec } from '../types/brainstine';
 import { EducationalDiagramRenderer } from './EducationalDiagramRenderer';
@@ -587,7 +587,7 @@ function renderSegmentedContent(displayContent: string, pendingDiagram: boolean)
 
       {pendingDiagram && (
         <div className="my-2 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 select-none">
-          <Sparkles className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-sky-400" aria-hidden="true" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1D4ED8] dark:text-sky-400" aria-hidden="true" />
           <span>Rendering educational diagram…</span>
         </div>
       )}
