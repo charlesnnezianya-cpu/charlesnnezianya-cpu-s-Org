@@ -61,7 +61,7 @@ const ACCEPTED_EXTENSIONS =
 
 const STYLE_LABELS: Record<SummaryLevel, string> = {
   short: 'Short',
-  simple: 'Simple',
+  simple: 'Detailed',
   detailed: 'Detailed',
   comprehensive: 'Comprehensive',
 };
@@ -75,11 +75,6 @@ const STYLE_OPTIONS: ReadonlyArray<{
     id: 'short',
     label: 'Short',
     description: 'Core essentials, central concepts, and key facts',
-  },
-  {
-    id: 'simple',
-    label: 'Simple',
-    description: 'Easy-to-understand explanations with plain language and analogies',
   },
   {
     id: 'detailed',
@@ -154,7 +149,8 @@ export function StudySummarizer({
   const [showSectionFilter, setShowSectionFilter] = useState(false);
   const [showRawTextDrawer, setShowRawTextDrawer] = useState(false);
 
-  const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>('detailed');
+  const [summaryLevel, setSummaryLevel] = useState<SummaryLevel>('comprehensive');
+  const [styleSelectorOpen, setStyleSelectorOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [summary, setSummary] = useState<StructuredSummary | null>(null);
   const [savingSummary, setSavingSummary] = useState(false);
@@ -1256,62 +1252,85 @@ export function StudySummarizer({
             </div>
           )}
 
-          {/* Summary Style Options: Simple, Detailed, Comprehensive */}
+          {/* Summary Style Collapsible Accordion: Short, Detailed, Comprehensive */}
           <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold tracking-wide text-slate-700 uppercase dark:text-slate-300">
-                Summary Style
-              </p>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Selected: <span className="font-semibold text-slate-800 dark:text-slate-200">{STYLE_LABELS[summaryLevel]}</span>
-              </span>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label="Summary style"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
+            <button
+              type="button"
+              onClick={() => setStyleSelectorOpen((prev) => !prev)}
+              aria-expanded={styleSelectorOpen}
+              className="flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-800/80"
             >
-              {STYLE_OPTIONS.map((opt) => {
-                const active = summaryLevel === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setSummaryLevel(opt.id)}
-                    className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
-                      active
-                        ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`font-display text-sm font-semibold ${
-                          active
-                            ? 'text-[#1D4ED8] dark:text-cyan-300'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {opt.label}
-                      </span>
-                      <span
-                        className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
-                          active
-                            ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
-                            : 'border-slate-300 dark:border-slate-600'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {opt.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
+              <div className="flex items-center gap-2">
+                <span className="tracking-wide uppercase text-slate-600 dark:text-slate-400">
+                  Summary Style
+                </span>
+                <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-800 dark:bg-blue-950 dark:text-cyan-300">
+                  {STYLE_LABELS[summaryLevel]}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-medium">
+                  {styleSelectorOpen ? 'Hide options' : 'Change style'}
+                </span>
+                {styleSelectorOpen ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+              </div>
+            </button>
+
+            {styleSelectorOpen && (
+              <div
+                role="radiogroup"
+                aria-label="Summary style"
+                className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-3"
+              >
+                {STYLE_OPTIONS.map((opt) => {
+                  const active = summaryLevel === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setSummaryLevel(opt.id);
+                        setStyleSelectorOpen(false);
+                      }}
+                      className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
+                        active
+                          ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`font-display text-sm font-semibold ${
+                            active
+                              ? 'text-[#1D4ED8] dark:text-cyan-300'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </span>
+                        <span
+                          className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
+                            active
+                              ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        {opt.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Action Row */}
