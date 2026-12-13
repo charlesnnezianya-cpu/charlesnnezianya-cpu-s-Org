@@ -372,6 +372,97 @@ async function runTutorRagTests() {
     assert.strictEqual(t9.sources.length, 0, 'Unrelated organic chemistry query must NOT inject biology chunks even when attachedDocumentId is present');
     assert.strictEqual(t9.knowledgeSource, 'general_knowledge');
     console.log('Test 9 [AttachedDocumentId Unrelated Domain Isolation]: PASS');
+
+    // Test 10: Part 2 Ordinal Follow-up Continuity + Incomplete Reply Auto-Retry on /api/ai/tutor
+    const ordinalState = analyzeTutorPedagogicalState({
+      message: 'Explain the second one in more detail.',
+      currentTopic: 'Cellular Bioenergetics',
+      currentStep: 2,
+      tutorMode: 'standard',
+      history: [
+        { role: 'user', content: 'List the core stages of aerobic respiration.' },
+        {
+          role: 'assistant',
+          content: [
+            'Here are the three core stages:',
+            '1. **Glycolysis** — breaks glucose into pyruvate in the cytosol.',
+            '2. **Citric Acid Cycle** — oxidizes acetyl-CoA in the mitochondrial matrix.',
+            '3. **Oxidative Phosphorylation** — synthesizes ATP along the inner membrane.',
+          ].join('\n'),
+        },
+      ],
+      hasImage: false,
+    });
+    assert.strictEqual(ordinalState.pedagogicalAction, 'concept_question');
+    assert.ok(
+      ordinalState.resolvedFollowUpEntity?.toLowerCase().includes('citric acid cycle'),
+      `Expected ordinal resolution to "Citric Acid Cycle" (got ${ordinalState.resolvedFollowUpEntity})`
+    );
+    assert.ok(
+      ordinalState.tutorPromptDirective.includes('without repeating generic introductions'),
+      'Follow-up directive must forbid repeating generic introductions'
+    );
+
+    let tutorAttempts = 0;
+    const prevFetchForRetry = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('https://api.groq.com/')) {
+        tutorAttempts += 1;
+        const truncatedReply = JSON.stringify({
+          reply: '### Citric Acid Cycle\n\nHere is the pathway summary:\n```ts\nconst nadh = 3;',
+          topicTitle: 'Citric Acid Cycle',
+          subjectArea: 'Biology',
+          currentStageLabel: 'Matrix Oxidation',
+          advanceStep: false,
+        });
+        const completeReply = JSON.stringify({
+          reply:
+            '### Citric Acid Cycle (Matrix Oxidation)\n\nUnlike glycolysis in the cytosol, the Citric Acid Cycle oxidizes acetyl-CoA inside the mitochondrial matrix, generating NADH and FADH2.',
+          topicTitle: 'Citric Acid Cycle',
+          subjectArea: 'Biology',
+          currentStageLabel: 'Matrix Oxidation',
+          advanceStep: true,
+        });
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: tutorAttempts === 1 ? truncatedReply : completeReply } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return prevFetchForRetry(input, init);
+    }) as typeof fetch;
+
+    try {
+      const retryRes = await originalFetch(`${baseUrl}/api/ai/tutor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Explain the second stage in detail.',
+          currentTopic: 'Cellular Bioenergetics',
+          currentStep: 2,
+          tutorMode: 'standard',
+          history: [
+            { role: 'user', content: 'List the core stages.' },
+            {
+              role: 'assistant',
+              content: '1. Glycolysis\n2. Citric Acid Cycle\n3. Oxidative Phosphorylation',
+            },
+          ],
+          documentContext: bioDoc,
+          userId: 'student-1',
+        }),
+      });
+      assert.strictEqual(retryRes.status, 200);
+      const retryBody = (await retryRes.json()) as { reply: string };
+      assert.strictEqual(tutorAttempts, 2, 'Truncated reply with unclosed code fence must trigger automatic retry');
+      assert.ok(retryBody.reply.includes('mitochondrial matrix'), 'Retry response must deliver the complete answer');
+    } finally {
+      globalThis.fetch = prevFetchForRetry;
+    }
+
+    console.log('Test 10 [Ordinal Follow-Up Continuity & Incomplete Reply Auto-Retry]: PASS');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     globalThis.fetch = originalFetch;
@@ -382,7 +473,7 @@ async function runTutorRagTests() {
     }
   }
 
-  console.log('\n[TutorRAG Test Suite] All 9 test groups passed successfully!');
+  console.log('\n[TutorRAG Test Suite] All 10 test groups passed successfully!');
 }
 
 runTutorRagTests().catch((err) => {

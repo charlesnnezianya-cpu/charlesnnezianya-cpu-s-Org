@@ -69,18 +69,18 @@ export function SubjectVisualBanner({
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-slate-950/20"
         />
 
-        <figcaption className="absolute inset-x-0 bottom-0 p-3.5 sm:p-5 text-white">
-          <p className="text-[11px] font-semibold tracking-wide text-sky-300">
+        <figcaption className="absolute inset-x-0 bottom-0 p-3.5 sm:p-5 text-white drop-shadow-xs">
+          <p className="text-[11px] font-semibold tracking-wide text-sky-200">
             {asset.subjectLabel}
           </p>
           <p className="mt-0.5 font-display text-sm font-semibold leading-snug text-white sm:text-base">
             {title || asset.caption}
           </p>
           {subtitle && (
-            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-200/95">
+            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-100">
               {subtitle}
             </p>
           )}

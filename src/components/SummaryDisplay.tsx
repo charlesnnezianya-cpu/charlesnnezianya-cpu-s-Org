@@ -430,73 +430,61 @@ export function SummaryDisplay({
                         </h4>
 
                         {concept.sourcePoints.length > 0 && (
-                          <ul className="space-y-2 pl-6">
+                          <div className="space-y-3">
                             {concept.sourcePoints.map((pt, pIdx) => (
-                              <li
+                              <p
                                 key={pIdx}
-                                className="relative text-sm leading-[1.7] text-slate-700 academic-selectable dark:text-slate-300"
+                                className="text-[14.5px] leading-[1.78] text-slate-700 academic-selectable dark:text-slate-300"
                               >
-                                <span
-                                  className="absolute -left-4 top-0 text-slate-400 select-none dark:text-slate-500"
-                                  aria-hidden="true"
-                                >
-                                  –
-                                </span>
                                 <ScientificText text={pt} />
-                              </li>
+                              </p>
                             ))}
-                          </ul>
+                          </div>
+                        )}
+
+                        {concept.aiClarification && (
+                          <p className="text-[14.5px] leading-[1.78] text-slate-700 academic-selectable dark:text-slate-300/95">
+                            <ScientificText text={concept.aiClarification} />
+                          </p>
                         )}
 
                         {concept.subsections && concept.subsections.length > 0 && (
-                          <div className="mt-2.5 space-y-3 pl-6">
+                          <div className="mt-3 space-y-4 border-l-2 border-slate-200/80 pl-4 dark:border-slate-800">
                             {concept.subsections.map((sub, sIdx) => (
-                              <div key={sIdx} className="space-y-2">
-                                <h5 className="font-display text-xs font-semibold tracking-wide text-slate-800 dark:text-slate-200">
+                              <div key={sIdx} className="space-y-2.5">
+                                <h5 className="font-display text-[13.5px] font-semibold tracking-wide text-slate-800 dark:text-slate-200">
                                   <ScientificText text={sub.heading} />
                                 </h5>
                                 {sub.points.length > 0 && (
-                                  <ul className="mt-1 space-y-1.5 pl-4">
+                                  <div className="space-y-2.5">
                                     {sub.points.map((subPt, spIdx) => (
-                                      <li
+                                      <p
                                         key={spIdx}
-                                        className="relative text-sm leading-[1.68] text-slate-700 academic-selectable dark:text-slate-300"
+                                        className="text-[14px] leading-[1.75] text-slate-700 academic-selectable dark:text-slate-300"
                                       >
-                                        <span
-                                          className="absolute -left-3.5 top-0 text-slate-400 select-none dark:text-slate-500"
-                                          aria-hidden="true"
-                                        >
-                                          –
-                                        </span>
                                         <ScientificText text={subPt} />
-                                      </li>
+                                      </p>
                                     ))}
-                                  </ul>
+                                  </div>
                                 )}
                                 {sub.nestedSubsections && sub.nestedSubsections.length > 0 && (
-                                  <div className="mt-2 space-y-2.5 border-l border-slate-200 pl-4 dark:border-slate-800">
+                                  <div className="mt-2 space-y-3 border-l border-slate-200 pl-4 dark:border-slate-800">
                                     {sub.nestedSubsections.map((nested, nIdx) => (
-                                      <div key={nIdx}>
-                                        <h6 className="font-display text-[11.5px] font-semibold text-slate-700 dark:text-slate-300">
+                                      <div key={nIdx} className="space-y-1.5">
+                                        <h6 className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300">
                                           <ScientificText text={nested.heading} />
                                         </h6>
                                         {nested.points.length > 0 && (
-                                          <ul className="mt-1 space-y-1 pl-3.5">
+                                          <div className="space-y-2">
                                             {nested.points.map((nPt, npIdx) => (
-                                              <li
+                                              <p
                                                 key={npIdx}
-                                                className="relative text-[13.5px] leading-[1.65] text-slate-600 academic-selectable dark:text-slate-300/90"
+                                                className="text-[13.5px] leading-[1.72] text-slate-600 academic-selectable dark:text-slate-300/90"
                                               >
-                                                <span
-                                                  className="absolute -left-3 top-0 text-slate-400 select-none dark:text-slate-500"
-                                                  aria-hidden="true"
-                                                >
-                                                  ·
-                                                </span>
                                                 <ScientificText text={nPt} />
-                                              </li>
+                                              </p>
                                             ))}
-                                          </ul>
+                                          </div>
                                         )}
                                       </div>
                                     ))}
@@ -507,14 +495,8 @@ export function SummaryDisplay({
                           </div>
                         )}
 
-                        {concept.aiClarification && (
-                          <p className="ml-6 text-[13.5px] leading-[1.7] text-slate-600 academic-selectable dark:text-slate-300/95">
-                            <ScientificText text={concept.aiClarification} />
-                          </p>
-                        )}
-
                         {concept.examples && concept.examples.length > 0 && (
-                          <div className="ml-6 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/40">
+                          <div className="ml-6 border-l-2 border-blue-200 bg-slate-50/70 px-4 py-2.5 dark:border-cyan-500/40 dark:bg-slate-900/35">
                             <p className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300">
                               {concept.examples.length > 1 ? 'Examples' : 'Example'}
                             </p>
@@ -560,7 +542,7 @@ export function SummaryDisplay({
                 {summary.importantDefinitions.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-slate-200/80 bg-slate-50/50 px-4 py-3 text-sm leading-[1.68] text-slate-700 academic-selectable dark:border-slate-800/90 dark:bg-slate-900/35 dark:text-slate-300"
+                    className="rounded-lg bg-slate-50/70 px-4 py-3 text-sm leading-[1.68] text-slate-700 academic-selectable dark:bg-slate-900/35 dark:text-slate-300"
                   >
                     <dt className="inline font-display font-semibold text-slate-900 dark:text-white">
                       <ScientificText text={item.term} />
@@ -614,7 +596,7 @@ export function SummaryDisplay({
                           {cls.types.map((typeItem, tIdx) => (
                             <div
                               key={tIdx}
-                              className="rounded-xl border border-slate-200/80 bg-slate-50/50 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/35"
+                              className="border-l-2 border-blue-200 bg-slate-50/50 px-4 py-3 dark:border-slate-700 dark:bg-slate-900/30"
                             >
                               <h5 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                                 <span className="mr-2 font-mono text-xs text-blue-700 select-none tabular-nums dark:text-cyan-400">
@@ -714,28 +696,15 @@ export function SummaryDisplay({
             {expandedSections.characteristics && (
               <div className="space-y-4 pb-6 max-w-[74ch]">
                 {characteristics.map((group, idx) => (
-                  <div key={idx}>
+                  <div key={idx} className="space-y-2">
                     {characteristics.length > 1 && (
-                      <h4 className="mb-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                         <ScientificText text={group.topic} />
                       </h4>
                     )}
-                    <ul className="space-y-2 pl-5">
-                      {group.points.map((pt, pIdx) => (
-                        <li
-                          key={pIdx}
-                          className="relative text-sm leading-[1.7] text-slate-700 academic-selectable dark:text-slate-300"
-                        >
-                          <span
-                            className="absolute -left-4 top-0 text-slate-400 select-none dark:text-slate-500"
-                            aria-hidden="true"
-                          >
-                            –
-                          </span>
-                          <ScientificText text={pt} />
-                        </li>
-                      ))}
-                    </ul>
+                    <p className="text-[14.5px] leading-[1.78] text-slate-700 academic-selectable dark:text-slate-300">
+                      <ScientificText text={group.points.join(' ')} />
+                    </p>
                   </div>
                 ))}
               </div>
@@ -812,7 +781,7 @@ export function SummaryDisplay({
                 {summary.formulasOrFrameworks.map((formula, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-slate-200/90 bg-slate-50/70 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/50"
+                    className="rounded-lg border-l-2 border-blue-500/70 bg-slate-50/70 px-4 py-3.5 dark:border-cyan-400/70 dark:bg-slate-900/45"
                   >
                     <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                       <span className="font-display text-xs font-semibold tracking-wide text-slate-600 select-text dark:text-slate-300">
@@ -868,22 +837,11 @@ export function SummaryDisplay({
                     hasVisuals ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start' : 'max-w-[74ch]'
                   }`}
                 >
-                  <ul className={`space-y-2 pl-5 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
-                    {summary.importantFacts.map((fact, idx) => (
-                      <li
-                        key={idx}
-                        className="relative text-sm leading-[1.7] text-slate-700 academic-selectable dark:text-slate-300"
-                      >
-                        <span
-                          className="absolute -left-4 top-0 text-slate-400 select-none dark:text-slate-500"
-                          aria-hidden="true"
-                        >
-                          –
-                        </span>
-                        <ScientificText text={fact} />
-                      </li>
-                    ))}
-                  </ul>
+                  <div className={`space-y-3 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
+                    <p className="text-[14.5px] leading-[1.78] text-slate-700 academic-selectable dark:text-slate-300">
+                      <ScientificText text={summary.importantFacts.join(' ')} />
+                    </p>
+                  </div>
                   {hasVisuals && (
                     <aside className="space-y-4 lg:col-span-5">
                       {factVisuals.map((vis) => (
@@ -989,7 +947,7 @@ export function SummaryDisplay({
                 {distinctions.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 text-sm leading-[1.68] text-slate-700 academic-selectable dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300"
+                    className="rounded-lg bg-slate-50/70 px-4 py-3 text-sm leading-[1.68] text-slate-700 academic-selectable dark:bg-slate-900/35 dark:text-slate-300"
                   >
                     <span className="font-display font-semibold text-slate-900 dark:text-white">
                       <ScientificText text={item.pairTitle} />
@@ -1098,21 +1056,16 @@ export function SummaryDisplay({
           <section>
             {renderSectionHeader('recap', 'Final Recap', finalRecap.length)}
             {expandedSections.recap && (
-              <ol className="space-y-2 pb-6 max-w-[74ch]">
+              <div className="space-y-3 pb-6 max-w-[74ch]">
                 {finalRecap.map((item, idx) => (
-                  <li
+                  <p
                     key={idx}
-                    className="flex items-start gap-2.5 text-sm leading-[1.7] text-slate-800 academic-selectable dark:text-slate-200"
+                    className="text-[14.5px] leading-[1.78] text-slate-800 academic-selectable dark:text-slate-200"
                   >
-                    <span className="mt-0.5 font-mono text-xs font-semibold text-blue-700 select-none tabular-nums dark:text-cyan-400">
-                      {String(idx + 1).padStart(2, '0')}.
-                    </span>
-                    <span>
-                      <ScientificText text={item} />
-                    </span>
-                  </li>
+                    <ScientificText text={item} />
+                  </p>
                 ))}
-              </ol>
+              </div>
             )}
           </section>
         )}

@@ -542,6 +542,97 @@ export function fuseRelatedUnits(
 }
 
 /**
+ * Synthesizes analyzed academic units into cohesive, natural essay-style prose paragraphs
+ * rather than fragmented single-sentence bullet items.
+ * - Short: 1 crisp conceptual synthesis paragraph (max ~2 tightly fused sentences).
+ * - Detailed: 1-2 balanced analytical paragraphs connecting core principles, definitions, and distinctions.
+ * - Comprehensive: 2-4 thorough multi-sentence essay paragraphs weaving mechanisms, evidence, and relationships.
+ */
+export function synthesizeAcademicParagraphs(
+  units: AnalyzedUnit[],
+  level: SummaryLevel,
+  options: {
+    maxSentences?: number;
+    maxParagraphs?: number;
+    definitions?: ExtractedDefinition[];
+    sanitizeFn?: (s: string) => string;
+  } = {}
+): string[] {
+  if (units.length === 0) return [];
+
+  const maxSentences =
+    options.maxSentences ??
+    (level === 'short' ? 2 : level === 'simple' ? 4 : level === 'detailed' ? 6 : 12);
+  const maxParagraphs =
+    options.maxParagraphs ??
+    (level === 'short' ? 1 : level === 'simple' ? 2 : level === 'detailed' ? 2 : 4);
+
+  const rawSentences = fuseRelatedUnits(units, level, {
+    maxItems: maxSentences,
+    definitions: options.definitions,
+  })
+    .map((s) => (options.sanitizeFn ? options.sanitizeFn(s) : s))
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 12);
+
+  if (rawSentences.length === 0) return [];
+  if (rawSentences.length === 1 || maxParagraphs === 1) {
+    return [rawSentences.map(finalizeSentencePunctuation).join(' ')];
+  }
+
+  const targetParagraphSize =
+    level === 'comprehensive'
+      ? 3
+      : level === 'detailed'
+        ? 3
+        : 2;
+
+  const paragraphs: string[] = [];
+  let currentSentences: string[] = [];
+
+  for (let i = 0; i < rawSentences.length; i++) {
+    const sentence = finalizeSentencePunctuation(rawSentences[i]);
+    if (currentSentences.length === 0) {
+      currentSentences.push(sentence);
+      continue;
+    }
+
+    const prevToks = contentTokens(currentSentences[currentSentences.length - 1]);
+    const currToks = contentTokens(sentence);
+    const sim = tokenSimilarity(prevToks, currToks);
+    const currentWords = currentSentences.join(' ').split(/\s+/).filter(Boolean).length;
+
+    const shouldSplitParagraph =
+      paragraphs.length + 1 < maxParagraphs &&
+      (currentSentences.length >= targetParagraphSize ||
+        currentWords >= (level === 'comprehensive' ? 88 : 68) ||
+        (currentSentences.length >= 2 && sim.jaccard < 0.04 && i < rawSentences.length - 1));
+
+    if (shouldSplitParagraph) {
+      paragraphs.push(currentSentences.join(' '));
+      currentSentences = [sentence];
+    } else {
+      currentSentences.push(sentence);
+    }
+  }
+
+  if (currentSentences.length > 0) {
+    paragraphs.push(currentSentences.join(' '));
+  }
+
+  // Merge a trailing orphan short sentence into the preceding paragraph if needed so prose reads fluidly
+  if (paragraphs.length > 1) {
+    const lastWords = paragraphs[paragraphs.length - 1].split(/\s+/).filter(Boolean).length;
+    if (lastWords < 18 && paragraphs[paragraphs.length - 2].split(/\s+/).filter(Boolean).length < 95) {
+      const tail = paragraphs.pop()!;
+      paragraphs[paragraphs.length - 1] = `${paragraphs[paragraphs.length - 1]} ${tail}`;
+    }
+  }
+
+  return paragraphs.slice(0, maxParagraphs);
+}
+
+/**
  * Composes an original, document-wide introduction synthesizing the central thesis,
  * cross-section topical arc, and key analytical anchors—never just echoing sentence 1 verbatim.
  */
@@ -731,7 +822,7 @@ export function composeFinalRecap(
     !isPairAlreadyMentioned(namedSecs[0], namedSecs[namedSecs.length - 1])
   ) {
     const arcNote = sanitizeFn(
-      `Core Arc: Progresses from ${namedSecs[0]} through ${namedSecs[namedSecs.length - 1]}.`
+      `Overall, the subject progresses systematically from ${namedSecs[0]} through ${namedSecs[namedSecs.length - 1]}.`
     );
     if (arcNote && !isTooCloseToRendered(arcNote)) {
       recap.push(arcNote);
@@ -745,7 +836,7 @@ export function composeFinalRecap(
     const concepts = rel.sharedConcepts.slice(0, 2).join(' and ');
     if (!concepts) continue;
     const note = sanitizeFn(
-      `Big Picture: ${rel.fromSection} and ${rel.toSection} connect around ${concepts}.`
+      `Across the broader framework, ${rel.fromSection} and ${rel.toSection} intersect closely around ${concepts}.`
     );
     if (note && !isTooCloseToRendered(note)) {
       recap.push(note);
@@ -761,7 +852,7 @@ export function composeFinalRecap(
         ? `${cluster.sectionHeadings.slice(0, 2).join(' and ')}`
         : 'multiple parts of the material';
     const note = sanitizeFn(
-      `Recurring Principle: ${cluster.conceptLabel} ties together ${scopeLabel}.`
+      `A unifying thread throughout ${scopeLabel} centers on ${cluster.conceptLabel}.`
     );
     if (note && !isTooCloseToRendered(note)) {
       recap.push(note);
@@ -775,7 +866,7 @@ export function composeFinalRecap(
       const firstStep = condenseAcademicSentence(proc.steps[0].rawText, 'short').replace(/\.$/, '');
       const lastStep = condenseAcademicSentence(proc.steps[proc.steps.length - 1].rawText, 'short').replace(/\.$/, '');
       const synth = sanitizeFn(
-        `Process Flow (${proc.heading}): Begins with ${firstStep.charAt(0).toLowerCase() + firstStep.slice(1)} and finishes as ${lastStep.charAt(0).toLowerCase() + lastStep.slice(1)}.`
+        `In terms of mechanism, ${proc.heading} begins as ${firstStep.charAt(0).toLowerCase() + firstStep.slice(1)} and culminates when ${lastStep.charAt(0).toLowerCase() + lastStep.slice(1)}.`
       );
       if (
         synth &&
@@ -811,16 +902,26 @@ export function composeFinalRecap(
   if (profile.formulas.length > 0 && recap.length < recapTarget) {
     const f = profile.formulas[0];
     const note = sanitizeFn(
-      `Quantitative Anchor: Apply ${f.name} (${f.expressionOrStructure}) in ${profile.subjectArea.toLowerCase()} analysis.`
+      `Quantitative synthesis centers on applying ${f.name} (${f.expressionOrStructure}) within ${profile.subjectArea.toLowerCase()} reasoning.`
     );
     if (note && !isTooCloseToRendered(note)) {
       recap.push(note);
     }
   }
 
-  return recap.slice(0, recapTarget).map((r) =>
+  const cleaned = recap.slice(0, recapTarget).map((r) =>
     level !== 'comprehensive' ? simplifyAcademicLanguage(r, profile.definitions) : r
   );
+  if (cleaned.length <= 1) return cleaned;
+  // Combine sentences into 1-2 cohesive closing essay paragraphs
+  if (cleaned.length <= 3) {
+    return [cleaned.map(finalizeSentencePunctuation).join(' ')];
+  }
+  const mid = Math.ceil(cleaned.length / 2);
+  return [
+    cleaned.slice(0, mid).map(finalizeSentencePunctuation).join(' '),
+    cleaned.slice(mid).map(finalizeSentencePunctuation).join(' '),
+  ];
 }
 
 /**
@@ -836,6 +937,7 @@ export function computeRenderedSummaryWordCount(
     ...summary.mainConcepts.flatMap((c) => [
       c.heading,
       ...c.sourcePoints,
+      c.aiClarification || '',
       ...(c.subsections?.flatMap((sub) => [
         sub.heading,
         ...sub.points,

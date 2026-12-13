@@ -196,6 +196,14 @@ export interface SummaryValidationReport {
   sectionsCovered: number;
   classificationsCovered: number;
   missingTopics: string[];
+  missingCategories?: string[];
+  missingSubtopics?: string[];
+  missingDefinitions?: string[];
+  missingFormulas?: string[];
+  missingRelationships?: string[];
+  inventedClassifications?: string[];
+  groupingErrors?: string[];
+  contradictions?: string[];
   notes: string[];
 }
 
@@ -281,7 +289,7 @@ export interface SummaryVisualCandidate {
 
 export interface SummaryVisualAid extends SummaryVisualCandidate {
   imageDataUrl: string;
-  resolution: '4K' | '2K' | '1K';
+  resolution: '4K' | '2K' | '1K' | 'HD' | 'Standard' | 'Vector';
   modelUsed: string;
   generatedAt: string;
   license?: string;
@@ -679,6 +687,17 @@ export interface AiSessionRecord {
   updated_at: string;
 }
 
+export interface EducationalVisualAid {
+  visualType: string;
+  methodUsed: 'ai_generation' | 'structured_svg_render' | 'retrieval' | 'fallback';
+  title: string;
+  caption: string;
+  imageUrl: string;
+  exactResolution?: string;
+  labels?: string[];
+  annotations?: string[];
+}
+
 export interface AiMessageRecord {
   id: string;
   session_id: string;
@@ -690,6 +709,7 @@ export interface AiMessageRecord {
   action_tag: string | null;
   created_at: string;
   localPreviewUrl?: string;
+  visualAid?: EducationalVisualAid | null;
 }
 
 export type QuizAssessmentMode = 'practice' | 'exam';

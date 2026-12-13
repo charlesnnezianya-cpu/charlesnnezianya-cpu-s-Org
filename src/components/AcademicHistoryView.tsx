@@ -763,8 +763,10 @@ export function AcademicHistoryView({
 
                       {rec.kind === 'tutor' && (
                         <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                          Level: {(rec.session.tutor_mode || 'standard').toUpperCase()} · Step{' '}
-                          {rec.session.tutor_step}
+                          Level:{' '}
+                          {(rec.session.tutor_mode || 'standard').charAt(0).toUpperCase() +
+                            (rec.session.tutor_mode || 'standard').slice(1)}{' '}
+                          · Step {rec.session.tutor_step}
                           {rec.session.tutor_stage_label
                             ? ` · ${rec.session.tutor_stage_label}`
                             : ''}

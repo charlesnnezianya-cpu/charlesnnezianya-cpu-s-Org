@@ -1525,7 +1525,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                 type="button"
                 onClick={() => handleStepDelta(-1)}
                 aria-label="Previous stage"
-                className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1536,7 +1536,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                 type="button"
                 onClick={() => handleStepDelta(1)}
                 aria-label="Next stage"
-                className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 items-center justify-center rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1545,7 +1545,7 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
                   type="button"
                   onClick={() => setSelectedNodeId(null)}
                   aria-label="Reset stage highlight"
-                  className="inline-flex min-h-9 min-w-9 sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 </button>
@@ -1562,21 +1562,27 @@ export const EducationalDiagramRenderer = React.memo(function EducationalDiagram
       </div>
 
       <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-slate-800 dark:bg-[#0B1426]">
-        {spec.type === 'comparison_matrix'
-          ? renderComparisonMatrix()
-          : spec.type === 'cartesian_plot'
-            ? renderCartesianPlotSvg()
-            : spec.type === 'candlestick_chart'
-              ? renderCandlestickChartSvg()
-              : spec.type === 'timeline'
-                ? renderTimeline()
-                : spec.type === 'data_chart'
-                  ? renderDataChartSvg()
-                  : spec.type === 'infographic'
-                    ? renderInfographic()
+        {spec.type === 'comparison_matrix' ? (
+          renderComparisonMatrix()
+        ) : spec.type === 'timeline' ? (
+          renderTimeline()
+        ) : spec.type === 'infographic' ? (
+          renderInfographic()
+        ) : (
+          <div className="overflow-x-auto">
+            <div className="min-w-[520px] sm:min-w-0">
+              {spec.type === 'cartesian_plot'
+                ? renderCartesianPlotSvg()
+                : spec.type === 'candlestick_chart'
+                  ? renderCandlestickChartSvg()
+                  : spec.type === 'data_chart'
+                    ? renderDataChartSvg()
                     : spec.type === 'scientific_system'
                       ? renderScientificSystemSvg()
                       : renderProcessOrConceptSvg()}
+            </div>
+          </div>
+        )}
       </div>
 
       {spec.type === 'cartesian_plot' && (spec.series?.length ?? 0) > 1 && (

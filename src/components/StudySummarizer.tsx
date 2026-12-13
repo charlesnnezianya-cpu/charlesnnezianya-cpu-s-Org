@@ -179,12 +179,24 @@ export function StudySummarizer({
       localStorage.setItem('brainstine_preferred_summary_level', summaryLevel);
     } catch {}
   }, [summaryLevel]);
-  const [styleSelectorOpen, setStyleSelectorOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [summary, setSummary] = useState<StructuredSummary | null>(null);
   const [savingSummary, setSavingSummary] = useState(false);
   const [summarySaved, setSummarySaved] = useState(false);
 
+  const [pendingMaterialSync, setPendingMaterialSync] = useState<{
+    title: string;
+    materialType: ExtractionResult['materialType'];
+    fileName: string | null;
+    fileSize: number | null;
+    mimeType: string | null;
+    storagePath: string | null;
+    extractedText: string;
+    wordCount: number;
+    chunkCount: number;
+    sectionCount: number;
+  } | null>(null);
+  const [retryingMaterialSync, setRetryingMaterialSync] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [heroImageError, setHeroImageError] = useState(false);
@@ -322,6 +334,7 @@ export function StudySummarizer({
     setEditableExtractedText('');
     setEditableTitle('');
     setSavedMaterialId(null);
+    setPendingMaterialSync(null);
     setSummary(null);
     setSummarySaved(false);
     setErrorMsg(null);
@@ -338,6 +351,7 @@ export function StudySummarizer({
     stagedStoragePathRef.current = null;
     setErrorMsg(null);
     setNoticeMsg(null);
+    setPendingMaterialSync(null);
     setExtraction(null);
     setExtractedSections([]);
     setSelectedSectionIndices(null);
@@ -545,14 +559,14 @@ export function StudySummarizer({
       scrollToStyleSelector();
 
       if (user && isConfigured) {
+        let resolvedStoragePath: string | null = preUploadedStoragePath;
         try {
           setExtractionStatus('Saving material to your study library...');
-          let storagePath: string | null = preUploadedStoragePath;
-          if (!storagePath && inputMode === 'file' && selectedFile) {
-            storagePath = await uploadMaterialFileToStorage(user.id, selectedFile, {
+          if (!resolvedStoragePath && inputMode === 'file' && selectedFile) {
+            resolvedStoragePath = await uploadMaterialFileToStorage(user.id, selectedFile, {
               preBuffered: bufferedBufferRef.current ?? undefined,
             });
-            stagedStoragePathRef.current = storagePath;
+            stagedStoragePathRef.current = resolvedStoragePath;
           }
           const materialRecord = await createStudyMaterialRecord({
             userId: user.id,
@@ -561,13 +575,14 @@ export function StudySummarizer({
             fileName: result.fileName,
             fileSize: result.fileSizeBytes,
             mimeType: result.mimeType,
-            storagePath,
+            storagePath: resolvedStoragePath,
             extractedText: result.extractedText,
             wordCount: result.wordCount,
             chunkCount: result.chunkCount,
           });
           if (extractSeq !== documentSessionSeqRef.current) return;
           setSavedMaterialId(materialRecord.id);
+          setPendingMaterialSync(null);
           onMaterialAdded?.(materialRecord);
 
           await recordStudyActivity({
@@ -582,8 +597,20 @@ export function StudySummarizer({
           onActivityRecorded?.();
         } catch (storageErr) {
           if (extractSeq !== documentSessionSeqRef.current) return;
+          setPendingMaterialSync({
+            title: result.title,
+            materialType: result.materialType,
+            fileName: result.fileName,
+            fileSize: result.fileSizeBytes,
+            mimeType: result.mimeType,
+            storagePath: resolvedStoragePath || stagedStoragePathRef.current,
+            extractedText: result.extractedText,
+            wordCount: result.wordCount,
+            chunkCount: result.chunkCount,
+            sectionCount: resolvedSections.length,
+          });
           setNoticeMsg(
-            `Content extracted, but your study library could not sync right now: ${sanitizeUserErrorMessage(
+            `Content extracted and ready, but your study library could not sync right now: ${sanitizeUserErrorMessage(
               storageErr,
               'saving your study material'
             )}`
@@ -610,6 +637,49 @@ export function StudySummarizer({
       extractingRef.current = false;
       setExtracting(false);
       setExtractionStatus('');
+    }
+  };
+
+  const handleRetryMaterialSync = async () => {
+    if (!user || !isConfigured || !pendingMaterialSync || retryingMaterialSync) return;
+    setRetryingMaterialSync(true);
+    try {
+      const materialRecord = await createStudyMaterialRecord({
+        userId: user.id,
+        title: pendingMaterialSync.title,
+        materialType: pendingMaterialSync.materialType,
+        fileName: pendingMaterialSync.fileName,
+        fileSize: pendingMaterialSync.fileSize,
+        mimeType: pendingMaterialSync.mimeType,
+        storagePath: pendingMaterialSync.storagePath,
+        extractedText: pendingMaterialSync.extractedText,
+        wordCount: pendingMaterialSync.wordCount,
+        chunkCount: pendingMaterialSync.chunkCount,
+      });
+      setSavedMaterialId(materialRecord.id);
+      setPendingMaterialSync(null);
+      setNoticeMsg('Material saved to your cloud study library.');
+      onMaterialAdded?.(materialRecord);
+
+      await recordStudyActivity({
+        userId: user.id,
+        activityType: pendingMaterialSync.fileName ? 'upload' : 'extract',
+        title: pendingMaterialSync.title,
+        detail: `Extracted ${pendingMaterialSync.wordCount.toLocaleString()} words (${pendingMaterialSync.sectionCount} ${
+          pendingMaterialSync.sectionCount === 1 ? 'section' : 'sections'
+        })`,
+        materialType: pendingMaterialSync.materialType,
+      });
+      onActivityRecorded?.();
+    } catch (err) {
+      setNoticeMsg(
+        `Cloud sync retry failed, though your extracted text stays ready here: ${sanitizeUserErrorMessage(
+          err,
+          'saving your study material'
+        )}`
+      );
+    } finally {
+      setRetryingMaterialSync(false);
     }
   };
 
@@ -890,19 +960,32 @@ export function StudySummarizer({
         )}
 
         {noticeMsg && !errorMsg && (() => {
-          const isWarning = noticeMsg.toLowerCase().includes('could not sync') || noticeMsg.toLowerCase().includes('issue') || noticeMsg.toLowerCase().includes('warning');
+          const isWarning = noticeMsg.toLowerCase().includes('could not sync') || noticeMsg.toLowerCase().includes('sync retry failed') || noticeMsg.toLowerCase().includes('issue') || noticeMsg.toLowerCase().includes('warning');
           return (
-            <div className={`mt-4 flex items-start gap-2 border-l-2 pl-3.5 py-1 text-sm ${
+            <div className={`mt-4 flex flex-col gap-2 border-l-2 pl-3.5 py-1 text-sm sm:flex-row sm:items-center sm:justify-between ${
               isWarning
                 ? 'border-amber-500 text-amber-800 dark:border-amber-400 dark:text-amber-200'
                 : 'border-emerald-500 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
             }`}>
-              {isWarning ? (
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <div className="flex items-start gap-2">
+                {isWarning ? (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                )}
+                <span>{noticeMsg}</span>
+              </div>
+              {pendingMaterialSync && user && isConfigured && (
+                <button
+                  type="button"
+                  disabled={retryingMaterialSync}
+                  onClick={() => void handleRetryMaterialSync()}
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/40"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${retryingMaterialSync ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{retryingMaterialSync ? 'Saving...' : 'Retry Cloud Save'}</span>
+                </button>
               )}
-              <span>{noticeMsg}</span>
             </div>
           );
         })()}
@@ -1282,85 +1365,63 @@ export function StudySummarizer({
             </div>
           )}
 
-          {/* Summary Style Collapsible Accordion: Short, Detailed, Comprehensive */}
-          <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setStyleSelectorOpen((prev) => !prev)}
-              aria-expanded={styleSelectorOpen}
-              className="flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-800/80"
-            >
-              <div className="flex items-center gap-2">
-                <span className="tracking-wide uppercase text-slate-600 dark:text-slate-400">
-                  Summary Style
-                </span>
-                <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-800 dark:bg-blue-950 dark:text-cyan-300">
-                  {STYLE_LABELS[summaryLevel]}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-                <span className="text-[11px] font-medium">
-                  {styleSelectorOpen ? 'Hide options' : 'Change style'}
-                </span>
-                {styleSelectorOpen ? (
-                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                )}
-              </div>
-            </button>
+          {/* Summary Style Selection: Direct Short, Detailed, Comprehensive */}
+          <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2 select-none">
+              <p className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Summary Style
+              </p>
+              <span className="text-xs font-medium text-blue-700 dark:text-cyan-300">
+                {STYLE_LABELS[summaryLevel]} selected
+              </span>
+            </div>
 
-            {styleSelectorOpen && (
-              <div
-                role="radiogroup"
-                aria-label="Summary style"
-                className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-3"
-              >
-                {STYLE_OPTIONS.map((opt) => {
-                  const active = summaryLevel === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setSummaryLevel(opt.id);
-                        setStyleSelectorOpen(false);
-                      }}
-                      className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
-                        active
-                          ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`font-display text-sm font-semibold ${
-                            active
-                              ? 'text-[#1D4ED8] dark:text-cyan-300'
-                              : 'text-slate-900 dark:text-white'
-                          }`}
-                        >
-                          {opt.label}
-                        </span>
-                        <span
-                          className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
-                            active
-                              ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
-                              : 'border-slate-300 dark:border-slate-600'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                        {opt.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div
+              role="radiogroup"
+              aria-label="Summary style"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            >
+              {STYLE_OPTIONS.map((opt) => {
+                const active = summaryLevel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setSummaryLevel(opt.id)}
+                    className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span
+                        className={`font-display text-sm font-semibold ${
+                          active
+                            ? 'text-[#1D4ED8] dark:text-cyan-300'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                      <span
+                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 transition-colors ${
+                          active
+                            ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Action Row */}

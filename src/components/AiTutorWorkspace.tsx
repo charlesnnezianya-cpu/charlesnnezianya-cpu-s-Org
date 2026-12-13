@@ -4,9 +4,11 @@ import {
   BookOpen,
   Check,
   Copy,
+  Download,
   FileText,
   GraduationCap,
   History,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Paperclip,
@@ -18,12 +20,18 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { copyTextToClipboard, formatClientApiError, sanitizeUserErrorMessage } from '../lib/apiClient';
+import {
+  copyTextToClipboard,
+  fetchWithRetry,
+  formatClientApiError,
+  sanitizeUserErrorMessage,
+} from '../lib/apiClient';
 import {
   inferMaterialMimeType,
   uploadAndExtractMaterialFile,
   validateMaterialFile,
 } from '../lib/materialUpload';
+import { exportTutorToPdf } from '../lib/pdfExport';
 import { postSseStream } from '../lib/sseClient';
 import {
   createAiMessage,
@@ -51,10 +59,7 @@ import type {
   TutorMode,
   TutorRagMeta,
 } from '../types/brainstine';
-import {
-  hasSubjectVisualMatch,
-  resolveSubjectVisual,
-} from '../lib/educationalVisuals';
+import { hasSubjectVisualMatch } from '../lib/educationalVisuals';
 import { AcademicContentRenderer } from './AcademicContentRenderer';
 import { notifyTutorReply } from '../lib/pushNotifications';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -179,6 +184,9 @@ export function AiTutorWorkspace({
   const [docUploadStage, setDocUploadStage] = useState<'uploading' | 'extracting'>('uploading');
   const [docUploadError, setDocUploadError] = useState<string | null>(null);
   const [lastFailedDocFile, setLastFailedDocFile] = useState<File | null>(null);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
+  const [pendingCloudMaterial, setPendingCloudMaterial] = useState<StudyMaterialRecord | null>(null);
+  const [retryingCloudSync, setRetryingCloudSync] = useState(false);
 
   const [pendingImage, setPendingImage] = useState<SnapImageAttachment | null>(null);
   const [activeSessionImage, setActiveSessionImage] = useState<SnapImageAttachment | null>(null);
@@ -188,6 +196,12 @@ export function AiTutorWorkspace({
   >({});
   const [expandedSourceKey, setExpandedSourceKey] = useState<string | null>(null);
   const [heroImageError, setHeroImageError] = useState(false);
+  const [exportingPdfId, setExportingPdfId] = useState<string | null>(null);
+  const [visualGenConfigured, setVisualGenConfigured] = useState(false);
+  const [generatingVisualForId, setGeneratingVisualForId] = useState<string | null>(null);
+  const [generatedVisualsByMsgId, setGeneratedVisualsByMsgId] = useState<
+    Record<string, { imageDataUrl: string; caption: string }>
+  >({});
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
@@ -201,6 +215,21 @@ export function AiTutorWorkspace({
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/visuals/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configured?: boolean } | null) => {
+        if (active && data && typeof data.configured === 'boolean') {
+          setVisualGenConfigured(data.configured);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -364,6 +393,7 @@ export function AiTutorWorkspace({
     setPendingImage(null);
     setActiveSessionImage(null);
     setMessageRagById({});
+    setGeneratedVisualsByMsgId({});
     setExpandedSourceKey(null);
     setError(null);
     setHistoryOpen(false);
@@ -393,6 +423,7 @@ export function AiTutorWorkspace({
     setPendingImage(null);
     setActiveSessionImage(null);
     setMessageRagById({});
+    setGeneratedVisualsByMsgId({});
     setExpandedSourceKey(null);
     setError(null);
     setHistoryOpen(false);
@@ -591,6 +622,9 @@ export function AiTutorWorkspace({
         created_at: new Date().toISOString(),
       };
 
+      setCloudSyncNotice(null);
+      setPendingCloudMaterial(null);
+
       if (user && isSupabaseConfigured) {
         try {
           const saved = await createStudyMaterialRecord({
@@ -610,6 +644,10 @@ export function AiTutorWorkspace({
           onActivityRecorded();
         } catch (dbErr) {
           console.warn('Tutor document uploaded and attached locally; cloud sync deferred:', dbErr);
+          setPendingCloudMaterial(attachedRecord);
+          setCloudSyncNotice(
+            'Your document was extracted and is active in AI Tutor, but cloud history saving failed.'
+          );
         }
       }
 
@@ -635,6 +673,141 @@ export function AiTutorWorkspace({
       setError(msg);
     } finally {
       setDocUploadBusy(false);
+    }
+  };
+
+  const handleRetryCloudMaterialSync = async () => {
+    if (!user || !isSupabaseConfigured || !pendingCloudMaterial || retryingCloudSync) return;
+    setRetryingCloudSync(true);
+    setError(null);
+    const localTempId = pendingCloudMaterial.id;
+    try {
+      const saved = await createStudyMaterialRecord({
+        userId: user.id,
+        title: pendingCloudMaterial.title,
+        materialType: pendingCloudMaterial.material_type,
+        fileName: pendingCloudMaterial.file_name,
+        fileSize: pendingCloudMaterial.file_size,
+        mimeType: pendingCloudMaterial.mime_type,
+        storagePath: pendingCloudMaterial.storage_path,
+        extractedText: pendingCloudMaterial.extracted_text,
+        wordCount: pendingCloudMaterial.word_count,
+        chunkCount: pendingCloudMaterial.chunk_count,
+      });
+      setLocalMaterials((prev) => [saved, ...prev.filter((m) => m.id !== localTempId && m.id !== saved.id)]);
+      if (selectedMaterialId === localTempId) {
+        await handleAttachContext(saved.id, null);
+      }
+      setPendingCloudMaterial(null);
+      setCloudSyncNotice(null);
+      onMaterialAdded?.(saved);
+      onActivityRecorded();
+    } catch (err: unknown) {
+      setCloudSyncNotice(
+        `Still unable to sync to your cloud library: ${sanitizeUserErrorMessage(
+          err,
+          'saving your study material'
+        )}. You can continue studying locally or retry.`
+      );
+    } finally {
+      setRetryingCloudSync(false);
+    }
+  };
+
+  const buildPdfImageSourcesForMessage = (msg: AiMessageRecord) => {
+    const imgs: Array<{ url: string; caption?: string }> = [];
+    const uploadedSrc =
+      msg.localPreviewUrl || (msg.image_path ? signedImageUrls[msg.image_path] : undefined);
+    if (uploadedSrc) {
+      imgs.push({ url: uploadedSrc, caption: 'Uploaded Study Image' });
+    }
+    const genVis = generatedVisualsByMsgId[msg.id];
+    if (genVis?.imageDataUrl) {
+      imgs.push({ url: genVis.imageDataUrl, caption: genVis.caption });
+    }
+    return imgs;
+  };
+
+  const handleExportTutorPdf = async (targetMsgId?: string) => {
+    if (exportingPdfId || messages.length === 0) return;
+    const lockId = targetMsgId || 'session';
+    setExportingPdfId(lockId);
+    try {
+      const targetMessages = targetMsgId
+        ? messages.filter((m) => m.id === targetMsgId)
+        : messages;
+      if (targetMessages.length === 0) return;
+
+      await exportTutorToPdf({
+        title: currentTopic || 'AI Tutor Lesson Notes',
+        subjectArea,
+        tutorMode,
+        currentStep: tutorStep,
+        documentTitle: activeDocumentContext?.title,
+        messages: targetMessages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          knowledgeSource: messageRagById[m.id]?.ragMeta?.knowledgeSource,
+          stageLabel:
+            m.role === 'assistant'
+              ? TUTOR_MODES.find((mode) => mode.id === (m.action_tag || tutorMode))?.label
+              : undefined,
+          sources: messageRagById[m.id]?.sources?.map((s) => ({
+            documentTitle: s.documentTitle,
+            pageNumber: s.pageNumber,
+          })),
+          imageSources: buildPdfImageSourcesForMessage(m),
+        })),
+      });
+    } catch (err) {
+      setError(sanitizeUserErrorMessage(err, 'generating your PDF notes'));
+    } finally {
+      setExportingPdfId(null);
+    }
+  };
+
+  const handleGenerateVisualForMessage = async (msg: AiMessageRecord) => {
+    if (!visualGenConfigured || generatingVisualForId) return;
+    setGeneratingVisualForId(msg.id);
+    setError(null);
+    try {
+      const token = isSupabaseConfigured ? await getOptionalAccessToken() : null;
+      const conceptSnippet = msg.content.replace(/[#>*_`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+      const res = await fetchWithRetry(
+        '/api/visuals/generate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            conceptTitle: currentTopic || 'Academic Concept',
+            subjectDiscipline: subjectArea || 'Academic Studies',
+            prompt: `Clear educational illustration for: ${currentTopic || subjectArea}. Context: ${conceptSnippet}`,
+            aspectRatio: '16:9',
+          }),
+        },
+        { contextAction: 'generating a study visual', timeoutMs: 45000 }
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Could not generate a visual aid right now.');
+      }
+      const data = (await res.json()) as { imageDataUrl?: string };
+      if (data.imageDataUrl) {
+        setGeneratedVisualsByMsgId((prev) => ({
+          ...prev,
+          [msg.id]: {
+            imageDataUrl: data.imageDataUrl!,
+            caption: `Study visual: ${currentTopic || subjectArea}`,
+          },
+        }));
+      }
+    } catch (err) {
+      setError(sanitizeUserErrorMessage(err, 'generating a visual aid'));
+    } finally {
+      setGeneratingVisualForId(null);
     }
   };
 
@@ -1082,7 +1255,7 @@ export function AiTutorWorkspace({
                         {session.title}
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        Step {session.tutor_step} · {(session.tutor_mode || 'standard').toUpperCase()} · {session.subject_area}
+                        Step {session.tutor_step} · {(TUTOR_MODES.find((m) => m.id === (session.tutor_mode || 'standard'))?.label || 'Standard').replace(' Mode', '')} · {session.subject_area}
                       </p>
                     </div>
                     <button
@@ -1208,13 +1381,23 @@ export function AiTutorWorkspace({
 
                     <div className="mt-2.5 max-h-56 space-y-2 overflow-y-auto">
                       {activeDocumentContext && (
-                        <button
-                          type="button"
-                          onClick={() => handleAttachContext(null, null)}
-                          className="w-full rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
-                        >
-                          Remove Material Link
-                        </button>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={docUploadBusy}
+                            onClick={() => docFileInputRef.current?.click()}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            Replace File
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAttachContext(null, null)}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-center text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       )}
                       {availableMaterials.length === 0 && summaries.length === 0 ? (
                         <p className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -1284,6 +1467,23 @@ export function AiTutorWorkspace({
                   );
                 })}
               </div>
+
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(exportingPdfId)}
+                  onClick={() => void handleExportTutorPdf()}
+                  title="Download full tutoring lesson as PDF"
+                  className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  {exportingPdfId === 'session' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">Export PDF</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1406,7 +1606,9 @@ export function AiTutorWorkspace({
                         <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 select-none dark:text-cyan-400">
                           <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>
-                            Brainstine Tutor · {(msg.action_tag || tutorMode).toUpperCase()}
+                            Brainstine Tutor ·{' '}
+                            {TUTOR_MODES.find((m) => m.id === (msg.action_tag || tutorMode))?.label ||
+                              'Guided Study'}
                           </span>
                         </div>
                       )}
@@ -1419,6 +1621,19 @@ export function AiTutorWorkspace({
                             className="max-h-64 w-auto object-contain"
                           />
                         </div>
+                      )}
+
+                      {!isUser && generatedVisualsByMsgId[msg.id] && (
+                        <figure className="mb-3 overflow-hidden rounded-xl border border-slate-200/80 bg-white dark:border-slate-700 dark:bg-slate-950/50">
+                          <img
+                            src={generatedVisualsByMsgId[msg.id].imageDataUrl}
+                            alt={generatedVisualsByMsgId[msg.id].caption}
+                            className="max-h-72 w-full object-contain bg-slate-950/5"
+                          />
+                          <figcaption className="px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {generatedVisualsByMsgId[msg.id].caption}
+                          </figcaption>
+                        </figure>
                       )}
 
                       {isUser ? (
@@ -1497,7 +1712,7 @@ export function AiTutorWorkspace({
                     </div>
 
                     {!isUser && (
-                      <div className="mt-1.5 pl-1 select-none">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-1 select-none">
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, msg.content)}
@@ -1515,6 +1730,34 @@ export function AiTutorWorkspace({
                             </>
                           )}
                         </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(exportingPdfId)}
+                          onClick={() => void handleExportTutorPdf(msg.id)}
+                          className="inline-flex min-h-9 sm:min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                        >
+                          {exportingPdfId === msg.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          <span>Save PDF</span>
+                        </button>
+                        {visualGenConfigured && !generatedVisualsByMsgId[msg.id] && (
+                          <button
+                            type="button"
+                            disabled={Boolean(generatingVisualForId)}
+                            onClick={() => void handleGenerateVisualForMessage(msg)}
+                            className="inline-flex min-h-9 sm:min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-50 disabled:opacity-50 dark:text-cyan-300 dark:hover:bg-slate-800"
+                          >
+                            {generatingVisualForId === msg.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <ImageIcon className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>Study Visual</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1561,6 +1804,39 @@ export function AiTutorWorkspace({
                   className="h-full rounded-full bg-blue-600 transition-all duration-300 dark:bg-cyan-400"
                   style={{ width: `${docUploadProgress}%` }}
                 />
+              </div>
+            </div>
+          )}
+
+          {cloudSyncNotice && (
+            <div
+              role="status"
+              className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-l-2 border-amber-500 pl-3 py-0.5 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span className="break-words">{cloudSyncNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {pendingCloudMaterial && (
+                  <button
+                    type="button"
+                    disabled={retryingCloudSync}
+                    onClick={() => void handleRetryCloudMaterialSync()}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${retryingCloudSync ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{retryingCloudSync ? 'Syncing...' : 'Retry Cloud Save'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCloudSyncNotice(null)}
+                  aria-label="Dismiss sync notice"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           )}
@@ -1654,7 +1930,7 @@ export function AiTutorWorkspace({
                     overrideMode,
                   });
                 }}
-                className="min-h-9 sm:min-h-8 shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap transition-colors hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500 dark:hover:bg-slate-800 dark:hover:text-cyan-300"
+                className="min-h-10 sm:min-h-8 shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap transition-colors hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500 dark:hover:bg-slate-800 dark:hover:text-cyan-300"
               >
                 {item.label}
               </button>

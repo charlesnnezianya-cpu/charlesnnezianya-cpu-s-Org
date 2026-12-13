@@ -391,3 +391,59 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
   return false;
 }
+
+export async function fetchWithRetry(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  optionsOrRetries: number | { retries?: number; backoffMs?: number; contextAction?: string; timeoutMs?: number } = 3,
+  backoffMsParam = 1000
+): Promise<Response> {
+  let retries = 3;
+  let backoffMs = backoffMsParam;
+  let timeoutMs = 0;
+
+  if (typeof optionsOrRetries === 'number') {
+    retries = optionsOrRetries;
+  } else if (optionsOrRetries && typeof optionsOrRetries === 'object') {
+    if (typeof optionsOrRetries.retries === 'number') retries = optionsOrRetries.retries;
+    if (typeof optionsOrRetries.backoffMs === 'number') backoffMs = optionsOrRetries.backoffMs;
+    if (typeof optionsOrRetries.timeoutMs === 'number') timeoutMs = optionsOrRetries.timeoutMs;
+  }
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const existingSignal = init?.signal;
+    if (existingSignal) {
+      if (existingSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+      existingSignal.addEventListener('abort', () => controller.abort());
+    }
+    let timer: NodeJS.Timeout | undefined;
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
+
+    try {
+      const res = await fetch(input, {
+        ...init,
+        signal: controller.signal,
+      });
+      if (timer) clearTimeout(timer);
+
+      if ((res.status >= 500 || res.status === 429) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, backoffMs * Math.pow(2, attempt)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastError = err;
+      if (attempt < retries && (isDirectTransportError(err) || (err instanceof Error && err.name === 'AbortError' && timeoutMs > 0))) {
+        await new Promise((r) => setTimeout(r, backoffMs * Math.pow(2, attempt)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError || new Error('Network request failed after retries.');
+}

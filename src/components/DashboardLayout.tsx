@@ -36,6 +36,7 @@ import {
 import type {
   AiSessionRecord,
   DashboardSection,
+  QuizAssessmentMode,
   QuizAttemptRecord,
   QuizRecord,
   QuizSourceMode,
@@ -121,6 +122,7 @@ export function DashboardLayout({
 
   // Active exam/quiz navigation protection
   const [activeExamInProgress, setActiveExamInProgress] = useState(false);
+  const [activeExamIsTimed, setActiveExamIsTimed] = useState(false);
   const [pendingNavSection, setPendingNavSection] = useState<DashboardSection | null>(null);
   const loadGenerationRef = useRef(0);
 
@@ -335,11 +337,23 @@ export function DashboardLayout({
     [activeExamInProgress, activeSection, markVisitedSection]
   );
 
+  const handleActiveAttemptChange = useCallback(
+    (
+      active: boolean,
+      meta?: { assessmentMode: QuizAssessmentMode | null; isTimed: boolean }
+    ) => {
+      setActiveExamInProgress(active);
+      setActiveExamIsTimed(Boolean(active && meta?.isTimed));
+    },
+    []
+  );
+
   const confirmLeaveActiveExam = () => {
     if (!pendingNavSection) return;
     const target = pendingNavSection;
     setPendingNavSection(null);
     setActiveExamInProgress(false);
+    setActiveExamIsTimed(false);
     markVisitedSection(target);
     setActiveSection(target);
   };
@@ -789,7 +803,7 @@ export function DashboardLayout({
                     onConsumePreselection={() => setQuizPreselection(null)}
                     onMaterialAdded={handleMaterialAdded}
                     onDataChanged={loadWorkspaceData}
-                    onActiveAttemptChange={setActiveExamInProgress}
+                    onActiveAttemptChange={handleActiveAttemptChange}
                   />
                 </div>
               )}
@@ -904,11 +918,12 @@ export function DashboardLayout({
                   id="leave-exam-title"
                   className="font-display text-lg font-bold text-slate-900 dark:text-white"
                 >
-                  Assessment in Progress
+                  {activeExamIsTimed ? 'Timed Exam in Progress' : 'Practice Quiz in Progress'}
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  You currently have an active quiz or exam attempt. Leaving now will discard your
-                  unsubmitted responses and stop the timer.
+                  {activeExamIsTimed
+                    ? 'You currently have a timed examination in progress. Leaving now will discard your unsubmitted responses and stop the exam timer.'
+                    : 'You currently have an untimed practice quiz in progress. Leaving now will discard your current unsubmitted progress.'}
                 </p>
               </div>
             </div>
@@ -918,7 +933,7 @@ export function DashboardLayout({
                 onClick={() => setPendingNavSection(null)}
                 className="min-h-11 rounded-xl bg-[#0F1E3D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#192F5D] dark:bg-[#1D4ED8] dark:hover:bg-blue-500"
               >
-                Stay on Assessment
+                {activeExamIsTimed ? 'Stay on Exam' : 'Stay on Quiz'}
               </button>
               <button
                 type="button"

@@ -1,11 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createCanvas } from '@napi-rs/canvas';
-import { generateExtractiveSummary } from './summaryEngine.ts';
+import { generateExtractiveSummary, auditSummaryCompleteness } from './summaryEngine.ts';
 import { buildExtractedDocumentSections, analyzeDocumentIntelligence } from './documentEngine.ts';
 import { reconstructKnowledgeHierarchy, stitchCausalChains } from './condensationEngine.ts';
 import { extractTextFromImageLocal } from './localOcrService.ts';
 import { formatScientificText } from '../src/lib/scientificFormatter.ts';
 import { isVisualAidRelevantToSummary } from '../src/lib/visualLearningEngine.ts';
+import {
+  classifyHonestResolutionTier,
+  inspectImageBufferMetadata,
+  getVisualGenerationStatus,
+} from './imageGenerationEngine.ts';
 
 async function runSummaryEngineTests() {
   console.log('[SummaryEngine Test Suite] Starting comprehensive document-only tests...');
@@ -119,10 +126,13 @@ Momentum is defined as the product of mass and velocity of an object moving at s
     }
   }
   const noisySummary = generateExtractiveSummary('Cellular Respiration', 'Biology', noisyLines.join('\n'), 'detailed');
-  const allRenderedItems = [
+  const allRenderedSentences = [
     ...noisySummary.importantFacts,
     ...noisySummary.mainConcepts.flatMap((c) => c.sourcePoints),
-  ];
+  ]
+    .flatMap((block) => block.split(/(?<=[.!?])\s+/))
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 20);
   assert.ok(
     !JSON.stringify(noisySummary).includes('UNIVERSITY LECTURE SERIES 2026'),
     'Repeating page header chrome must be stripped'
@@ -136,7 +146,7 @@ Momentum is defined as the product of mass and velocity of an object moving at s
     noisySummary.importantFacts.length,
     'Facts must contain zero duplicates'
   );
-  assert.ok(allRenderedItems.length >= 2, 'Should retain unique substantive biological facts');
+  assert.ok(allRenderedSentences.length >= 2, 'Should retain unique substantive biological facts');
   console.log('Test 4 [Repetitive Document & Header Noise Removal]: PASS');
 
   // 5. Short & Empty Document Handling (No Forced Sections)
@@ -178,21 +188,26 @@ References: https://storage.example.supabase.co/storage/v1/object/sign/study-mat
   assert.ok(histDump.includes('Chapter 3') || histDump.includes('17'), 'Legitimate chapter/article numbers must be preserved');
   console.log('Test 6 [Zero PDF/URL/Page Refs + Preserved Academic Numbers]: PASS');
 
-  // 7. Visual Learning Engine (4K Curated Educational Visuals + Algorithmic Vector Diagrams)
+  // 7. Visual Learning Engine (Honest Calibrated 1K Plates + Algorithmic Vector Diagrams)
   assert.ok((bioSummary.visualAids?.length ?? 0) >= 1, 'Should attach visual learning aids');
   assert.ok(
-    bioSummary.visualAids?.some((v) => v.resolution === '4K'),
-    'Visual aid must provide high resolution 4K metadata'
+    bioSummary.visualAids?.some((v) => v.resolution === '1K' && v.exactResolution === '1376x768'),
+    'Static educational raster plates must report calibrated 1K / 1376x768 metadata instead of false 4K'
+  );
+  assert.ok(
+    !bioSummary.visualAids?.some((v) => v.resolution === '4K'),
+    'Must never falsely label 1376x768 educational plates as 4K'
   );
   assert.ok(
     bioSummary.visualAids?.some((v) => v.verifiedLabels && v.verifiedLabels.length >= 3),
     'Visual aid must include verified component callouts'
   );
   assert.ok(
-    (bioSummary.visualDiagrams?.length ?? 0) >= 1,
-    'Should generate educational diagram spec for process steps'
+    (bioSummary.visualDiagrams?.length ?? 0) >= 1 &&
+      bioSummary.visualAids?.some((v) => v.modality === 'diagram' && v.resolution === 'Vector'),
+    'Should generate educational Vector diagram spec for process steps'
   );
-  console.log('Test 7 [Visual Learning Engine 4K Photography & Vector Diagrams]: PASS');
+  console.log('Test 7 [Visual Learning Engine Calibrated 1K Plates & Vector Diagrams]: PASS');
 
   // 8. Forex Trading & Candlestick Charts Anti-Contamination Regression Test
   // (Must classify as Financial Markets & Forex Trading, NEVER attach heart/cardiac/chemistry visuals,
@@ -1125,6 +1140,108 @@ Quantum key distribution protocols utilize photon polarization states to detect 
       'isComplete boolean must be computed'
     );
     console.log('Test 28 [Completeness Validator Audit & Missing Topic Detection]: PASS');
+  }
+
+  // 29. Natural Academic Essay Prose, Adversarial Completeness Audit & Honest Binary Image Verification
+  {
+    const proseEssayDoc = `[Page 1]
+## Thermoregulation in Endotherms
+Endotherms maintain a relatively stable internal body temperature primarily through metabolic heat production rather than passive ambient exchange. Hypothalamic thermoreceptors detect core blood temperature deviations and coordinate autonomic effector responses across vascular and muscular tissues.
+For instance, peripheral vasoconstriction reduces convective heat loss across the skin when ambient temperatures fall sharply below thermoneutrality. Conversely, evaporative cooling through sweating or panting dissipates excess thermal energy during strenuous muscular exertion.
+
+[Page 2]
+## Metabolic Scaling and Insulation
+Adipose insulation and piloerection trap a static boundary layer of air that slows conductive heat transfer to the external environment. Types of thermoregulatory effectors include vasomotor tone, sudomotor sweat glands, and shivering thermogenesis.
+Basal Metabolic Rate: BMR = k * M^0.75, where M represents organism body mass and k is a taxon-specific normalization constant.`;
+
+    const essayComp = generateExtractiveSummary(
+      'Endotherm_Thermoregulation.pdf',
+      'Biology',
+      proseEssayDoc,
+      'comprehensive'
+    );
+
+    // Ensure main concept sourcePoints flow as cohesive prose paragraphs in rendered markdown (not unprompted bullet lists)
+    const mainConceptsSection =
+      (essayComp.markdown.split('## Main Concepts')[1] || '').split(/\n##\s+/)[0] || '';
+    const conceptSectionBody =
+      mainConceptsSection.split(`### ${essayComp.mainConcepts[0]?.heading || ''}`)[1] || '';
+    assert.ok(
+      conceptSectionBody.trim().length > 40,
+      'Main concept body must contain substantial prose'
+    );
+    assert.ok(
+      !/^\s*[-*]\s+/m.test(conceptSectionBody.split('**Examples:**')[0] || ''),
+      'Main concept explanations must be written as connected academic essay prose paragraphs rather than fragmented bullets'
+    );
+
+    // Adversarial audit test: inject invented classification, misplaced grouping, and direct polarity contradiction
+    const profile = analyzeDocumentIntelligence(proseEssayDoc, {
+      title: 'Endotherm Thermoregulation',
+      subjectArea: 'Biology',
+    });
+    const adversarialAudit = auditSummaryCompleteness(profile, {
+      ...essayComp,
+      topicOverview:
+        'Endotherms cannot maintain a relatively stable internal body temperature through metabolic heat production.',
+      classificationsAndTypes: [
+        ...(essayComp.classificationsAndTypes || []),
+        {
+          topic: 'Fabricated Neural Circuits',
+          overviewStatement: 'Unsupported synthetic grouping.',
+          types: [
+            { name: 'Quantum Synapse', explanation: 'Invented category absent from source material.' },
+          ],
+        },
+        {
+          topic: 'Unrelated Digestive Glands',
+          overviewStatement: 'Misplaced grouping test.',
+          types: [
+            { name: 'Vasomotor tone', explanation: 'Placed deliberately under wrong parent group.' },
+          ],
+        },
+      ],
+      formulasOrFrameworks: [],
+    });
+
+    assert.equal(adversarialAudit.isComplete, false, 'Adversarial summary defects must fail completeness audit');
+    assert.ok(
+      adversarialAudit.inventedClassifications.length >= 1,
+      'Audit must detect invented classification groups/members absent from source'
+    );
+    assert.ok(
+      adversarialAudit.groupingErrors.length >= 1,
+      'Audit must detect misplaced classification members placed under wrong group'
+    );
+    assert.ok(
+      adversarialAudit.contradictions.length >= 1,
+      'Audit must detect direct factual/polarity contradictions against source'
+    );
+
+    // Real raster JPEG header inspection vs fake SVG rejection & honest unconfigured image status
+    const sampleJpgPath = path.join(process.cwd(), 'public', 'edu-visuals', 'bio-chloroplast.jpg');
+    const jpgBuffer = fs.readFileSync(sampleJpgPath);
+    const inspected = inspectImageBufferMetadata(jpgBuffer, 'image/jpeg');
+    assert.ok(inspected, 'Must parse real JPEG binary SOF dimensions');
+    assert.equal(inspected?.width, 1376);
+    assert.equal(inspected?.height, 768);
+    assert.equal(inspected?.resolutionTier, '1K');
+    assert.equal(classifyHonestResolutionTier(3840, 2160), '4K');
+    assert.equal(classifyHonestResolutionTier(1376, 768), '1K');
+
+    const fakeSvgPayload = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100"/></svg>', 'utf8');
+    assert.equal(
+      inspectImageBufferMetadata(fakeSvgPayload, 'image/png'),
+      null,
+      'Fake SVG masquerading as realistic raster photography must be rejected'
+    );
+
+    const visualStatus = getVisualGenerationStatus();
+    if (!process.env.IMAGE_GEN_API_URL && !process.env.HF_TOKEN && process.env.ENABLE_GEMINI_IMAGE_GEN !== 'true') {
+      assert.equal(visualStatus.configured, false, 'Must honestly report configured: false when no image backend is configured');
+    }
+
+    console.log('Test 29 [Academic Essay Prose, Adversarial Audit & Honest Image Verification]: PASS');
   }
 
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');

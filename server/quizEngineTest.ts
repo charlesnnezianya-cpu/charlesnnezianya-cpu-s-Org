@@ -3,7 +3,10 @@ import {
   buildAssessmentBlueprint,
   evaluateMathFormula,
   generateGroundedQuizQuestions,
+  shuffleAssessmentQuestions,
+  shuffleQuestionOptions,
 } from './quizEngine.ts';
+import { parseAiQuizBatch } from './hybridIntelligenceEngine.ts';
 
 function runQuizEngineTests() {
   console.log('[QuizEngine Test Suite] Starting intelligent deterministic quiz & exam verification...');
@@ -267,6 +270,62 @@ Chloroplast captures solar light energy to produce glucose molecules via photosy
     }
   }
   console.log('Test 9 [Scenario Infinitive Option Grammar Verification]: PASS');
+
+  // 10. Zero Mechanical Cloze / Boilerplate Explanations + Shuffle Sync + Strict AI Batch Parsing
+  const allGenerated = [...practiceQuestions, ...sfQuestions];
+  for (const q of allGenerated) {
+    assert.ok(
+      !/accurately completes the principle/i.test(q.question),
+      `Mechanical fill-in-the-blank prompt leaked: "${q.question}"`
+    );
+    assert.ok(
+      !/^Key property of\b/i.test(q.explanation || '') &&
+        !/Alternatives such as\b/i.test(q.explanation || ''),
+      `Boilerplate explanation phrase leaked: "${q.explanation}"`
+    );
+    assert.ok(
+      (q.explanation || '').trim().length >= 20,
+      `Explanation should provide genuine reasoning, got "${q.explanation}"`
+    );
+    const shuffledOpts = shuffleQuestionOptions(q);
+    assert.equal(
+      shuffledOpts.options?.[shuffledOpts.correctOptionIndex ?? -1],
+      shuffledOpts.expectedAnswer,
+      'shuffleQuestionOptions must preserve expectedAnswer === options[correctOptionIndex]'
+    );
+  }
+  const shuffledSet = shuffleAssessmentQuestions(practiceQuestions);
+  for (const sq of shuffledSet) {
+    assert.equal(
+      sq.options?.[sq.correctOptionIndex ?? -1],
+      sq.expectedAnswer,
+      'shuffleAssessmentQuestions must preserve answer alignment across every item'
+    );
+  }
+
+  const malformedBatchJson = JSON.stringify({
+    questions: [
+      {
+        question: 'Which enzyme fixes atmospheric carbon dioxide during the Calvin cycle?',
+        options: ['RuBisCO', 'ATP synthase', 'Cytochrome b6f', 'Pyruvate kinase'],
+        explanation: 'RuBisCO catalyzes the carboxylation of ribulose bisphosphate inside the chloroplast stroma.',
+      },
+      {
+        question: 'Which cellular compartment houses oxidative phosphorylation in eukaryotes?',
+        options: ['Mitochondrial inner membrane', 'Golgi lumen', 'Lysosomal matrix', 'Peroxisome'],
+        correctOptionIndex: 0,
+        explanation: 'The electron transport chain and ATP synthase operate across the inner mitochondrial membrane.',
+      },
+    ],
+  });
+  const parsedBatch = parseAiQuizBatch(malformedBatchJson, 'Bioenergetics', 'comprehension');
+  assert.equal(
+    parsedBatch.length,
+    1,
+    'parseAiQuizBatch must reject AI items missing correctOptionIndex & correctAnswer instead of defaulting to index 0'
+  );
+  assert.equal(parsedBatch[0]?.expectedAnswer, 'Mitochondrial inner membrane');
+  console.log('Test 10 [Zero Boilerplate, Shuffle Alignment & Strict AI Answer Verification]: PASS');
 
   console.log('[QuizEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }

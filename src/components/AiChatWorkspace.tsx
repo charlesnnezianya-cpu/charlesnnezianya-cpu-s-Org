@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   FileText,
   GraduationCap,
   History,
@@ -35,6 +36,7 @@ import {
   uploadAndExtractMaterialFile,
   validateMaterialFile,
 } from '../lib/materialUpload';
+import { exportChatToPdf } from '../lib/pdfExport';
 import { postSseStream } from '../lib/sseClient';
 import {
   createAiMessage,
@@ -61,10 +63,10 @@ import type {
   StudyMaterialRecord,
   StudySummaryRecord,
 } from '../types/brainstine';
-import { resolveSubjectVisual } from '../lib/educationalVisuals';
 import { stripUnsupportedDisplaySymbols } from '../lib/scientificFormatter';
 import { notifyChatbotReply } from '../lib/pushNotifications';
 import { AcademicContentRenderer } from './AcademicContentRenderer';
+import { SummaryVisualBlock } from './SummaryVisualBlock';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import {
   compressImageFile,
@@ -123,6 +125,9 @@ export function AiChatWorkspace({
   const [docUploadStage, setDocUploadStage] = useState<'uploading' | 'extracting'>('uploading');
   const [docUploadError, setDocUploadError] = useState<string | null>(null);
   const [lastFailedDocFile, setLastFailedDocFile] = useState<File | null>(null);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
+  const [pendingCloudMaterial, setPendingCloudMaterial] = useState<StudyMaterialRecord | null>(null);
+  const [retryingCloudSync, setRetryingCloudSync] = useState(false);
 
   // Image Snap/Upload Context
   const [pendingImage, setPendingImage] = useState<SnapImageAttachment | null>(null);
@@ -135,6 +140,7 @@ export function AiChatWorkspace({
   >({});
   const [expandedSourceKey, setExpandedSourceKey] = useState<string | null>(null);
   const [heroImageError, setHeroImageError] = useState(false);
+  const [exportingPdfId, setExportingPdfId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
@@ -520,6 +526,9 @@ export function AiChatWorkspace({
         created_at: new Date().toISOString(),
       };
 
+      setCloudSyncNotice(null);
+      setPendingCloudMaterial(null);
+
       if (user && isSupabaseConfigured) {
         try {
           const saved = await createStudyMaterialRecord({
@@ -539,6 +548,10 @@ export function AiChatWorkspace({
           onActivityRecorded();
         } catch (dbErr) {
           console.warn('Chat document uploaded and attached locally; cloud sync deferred:', dbErr);
+          setPendingCloudMaterial(attachedRecord);
+          setCloudSyncNotice(
+            'Your document was extracted and attached to this chat, but cloud library saving failed.'
+          );
         }
       }
 
@@ -564,6 +577,82 @@ export function AiChatWorkspace({
       setError(msg);
     } finally {
       setDocUploadBusy(false);
+    }
+  };
+
+  const handleRetryCloudMaterialSync = async () => {
+    if (!user || !isSupabaseConfigured || !pendingCloudMaterial || retryingCloudSync) return;
+    setRetryingCloudSync(true);
+    setError(null);
+    const localTempId = pendingCloudMaterial.id;
+    try {
+      const saved = await createStudyMaterialRecord({
+        userId: user.id,
+        title: pendingCloudMaterial.title,
+        materialType: pendingCloudMaterial.material_type,
+        fileName: pendingCloudMaterial.file_name,
+        fileSize: pendingCloudMaterial.file_size,
+        mimeType: pendingCloudMaterial.mime_type,
+        storagePath: pendingCloudMaterial.storage_path,
+        extractedText: pendingCloudMaterial.extracted_text,
+        wordCount: pendingCloudMaterial.word_count,
+        chunkCount: pendingCloudMaterial.chunk_count,
+      });
+      setLocalMaterials((prev) => [saved, ...prev.filter((m) => m.id !== localTempId && m.id !== saved.id)]);
+      if (selectedMaterialId === localTempId) {
+        await handleAttachContext(saved.id, null);
+      }
+      setPendingCloudMaterial(null);
+      setCloudSyncNotice(null);
+      onMaterialAdded?.(saved);
+      onActivityRecorded();
+    } catch (err: unknown) {
+      setCloudSyncNotice(
+        `Still unable to sync to your cloud library: ${sanitizeUserErrorMessage(
+          err,
+          'saving your study material'
+        )}. You can keep chatting locally or retry.`
+      );
+    } finally {
+      setRetryingCloudSync(false);
+    }
+  };
+
+  const handleExportChatPdf = async (targetMsgId?: string) => {
+    if (exportingPdfId || messages.length === 0) return;
+    const lockId = targetMsgId || 'session';
+    setExportingPdfId(lockId);
+    try {
+      const targetMessages = targetMsgId
+        ? messages.filter((m) => m.id === targetMsgId)
+        : messages;
+      if (targetMessages.length === 0) return;
+
+      await exportChatToPdf({
+        title: activeSession?.title || 'AI Academic Chat Notes',
+        subjectArea: activeSession?.subject_area,
+        documentTitle: activeDocumentContext?.title,
+        messages: targetMessages.map((m) => {
+          const uploadedSrc =
+            m.localPreviewUrl || (m.image_path ? signedImageUrls[m.image_path] : undefined);
+          return {
+            role: m.role,
+            content: m.content,
+            knowledgeSource: messageRagById[m.id]?.ragMeta?.knowledgeSource,
+            sources: messageRagById[m.id]?.sources?.map((s) => ({
+              documentTitle: s.documentTitle,
+              pageNumber: s.pageNumber,
+            })),
+            imageSources: uploadedSrc
+              ? [{ url: uploadedSrc, caption: 'Attached Study Image' }]
+              : [],
+          };
+        }),
+      });
+    } catch (err) {
+      setError(sanitizeUserErrorMessage(err, 'generating your PDF notes'));
+    } finally {
+      setExportingPdfId(null);
     }
   };
 
@@ -726,6 +815,7 @@ export function AiChatWorkspace({
 
       const sessionSnapshotId = activeSessionIdRef.current;
       const finalAssistantId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const visualAidPayload = (data as Record<string, unknown>).visualAid as AiMessageRecord['visualAid'] | undefined;
       const finalAssistantMsg: AiMessageRecord = {
         id: finalAssistantId,
         session_id: sessionSnapshotId || 'local',
@@ -736,6 +826,7 @@ export function AiChatWorkspace({
         image_mime: null,
         action_tag: options?.explanationStyle || options?.imageAction || null,
         created_at: new Date().toISOString(),
+        visualAid: visualAidPayload || null,
       };
 
       // Commit the ONE final validated answer immediately and clear loading state before persistence
@@ -1124,13 +1215,23 @@ export function AiChatWorkspace({
 
                   <div className="mt-2.5 max-h-56 space-y-2 overflow-y-auto">
                     {activeDocumentContext && (
-                      <button
-                        type="button"
-                        onClick={() => handleAttachContext(null, null)}
-                        className="w-full rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
-                      >
-                        Detach Current Document
-                      </button>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={docUploadBusy}
+                          onClick={() => docFileInputRef.current?.click()}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          Replace File
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAttachContext(null, null)}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-center text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     )}
 
                     {availableMaterials.length === 0 && summaries.length === 0 ? (
@@ -1194,6 +1295,23 @@ export function AiChatWorkspace({
                 </div>
               )}
             </div>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                disabled={Boolean(exportingPdfId)}
+                onClick={() => void handleExportChatPdf()}
+                title="Download full conversation as PDF"
+                className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {exportingPdfId === 'session' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">Export PDF</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1312,6 +1430,31 @@ export function AiChatWorkspace({
                       ) : (
                         <>
                           <AcademicContentRenderer content={msg.content} collapsibleSections />
+                          {msg.visualAid && (
+                            <div className="mt-4">
+                              <SummaryVisualBlock
+                                visual={{
+                                  id: `chat-visual-${msg.id}`,
+                                  targetSection: 'concepts',
+                                  conceptTitle: msg.visualAid.title,
+                                  subjectDiscipline: msg.visualAid.visualType,
+                                  visualType: 'illustration',
+                                  necessityReason: msg.visualAid.caption,
+                                  visualScore: 0.95,
+                                  caption: msg.visualAid.caption,
+                                  generationPrompt: msg.visualAid.title,
+                                  verifiedLabels: (msg.visualAid.labels || []).map((l) => ({ label: l, detail: 'Key component' })),
+                                  aspectRatio: '16:9',
+                                  imageDataUrl: msg.visualAid.imageUrl,
+                                  resolution: '1K',
+                                  exactResolution: msg.visualAid.exactResolution || '1024x1024',
+                                  modelUsed: 'Brainstine Universal Visual Learning Engine',
+                                  generatedAt: new Date().toISOString(),
+                                  modality: msg.visualAid.imageUrl.startsWith('data:image/svg+xml') ? 'diagram' : 'photography',
+                                }}
+                              />
+                            </div>
+                          )}
                           {(() => {
                             const ragInfo = messageRagById[msg.id];
                             if (!ragInfo) return null;
@@ -1397,6 +1540,20 @@ export function AiChatWorkspace({
                               <span>Copy</span>
                             </>
                           )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(exportingPdfId)}
+                          onClick={() => void handleExportChatPdf(msg.id)}
+                          className="inline-flex min-h-9 sm:min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                        >
+                          {exportingPdfId === msg.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          <span>Save PDF</span>
                         </button>
 
                         {/* Spoken AI Response Controls (Text-to-Speech) */}
@@ -1558,6 +1715,39 @@ export function AiChatWorkspace({
                   className="h-full rounded-full bg-blue-600 transition-all duration-300 dark:bg-cyan-400"
                   style={{ width: `${docUploadProgress}%` }}
                 />
+              </div>
+            </div>
+          )}
+
+          {cloudSyncNotice && (
+            <div
+              role="status"
+              className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-l-2 border-amber-500 pl-3 py-0.5 text-xs text-amber-800 dark:border-amber-400 dark:text-amber-200"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span className="break-words">{cloudSyncNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {pendingCloudMaterial && (
+                  <button
+                    type="button"
+                    disabled={retryingCloudSync}
+                    onClick={() => void handleRetryCloudMaterialSync()}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${retryingCloudSync ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{retryingCloudSync ? 'Syncing...' : 'Retry Cloud Save'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCloudSyncNotice(null)}
+                  aria-label="Dismiss sync notice"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           )}

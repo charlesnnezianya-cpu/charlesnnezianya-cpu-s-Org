@@ -1,5 +1,9 @@
 import assert from 'assert';
 import { buildChatRagContext } from './chatRagService.ts';
+import {
+  isConversationalReplyComplete,
+  validateHybridConversationalReply,
+} from './hybridIntelligenceEngine.ts';
 
 function buildMultiPageBiologyPdfText(): string {
   const fillerPages = Array.from({ length: 10 }, (_, i) => {
@@ -278,7 +282,41 @@ Constraint-Satisfaction Problems require assigning values to variables so that a
   assert(s12.sources.length >= 1, 'Scenario 12 must retrieve attached document passages via attachedDocumentId');
   console.log(`Test 12 [AttachedDocumentId Resolution & Stem Retrieval]: PASS (${s12.sources.length} passages)`);
 
-  console.log('\n[ChatRAG Test Suite] ALL 12 UNIT TESTS PASSED SUCCESSFULLY!');
+  // Scenario 13: Part 2 Completeness Guard & Truncated Diagram Stripping
+  assert.strictEqual(
+    isConversationalReplyComplete('Here is a formula:\n$$E = mc^2\n'),
+    false,
+    'Unclosed $$ block must be flagged incomplete'
+  );
+  assert.strictEqual(
+    isConversationalReplyComplete('Here is code:\n```ts\nconst x = 1;'),
+    false,
+    'Unclosed code fence must be flagged incomplete'
+  );
+  assert.strictEqual(
+    isConversationalReplyComplete(
+      'In the chloroplast stroma, the Calvin cycle catalyzes carbon fixation via RuBisCO, which attaches carbon dioxide to RuBP because'
+    ),
+    false,
+    'Dangling trailing clause word ("because") on longer response must be flagged incomplete'
+  );
+  assert.strictEqual(
+    isConversationalReplyComplete('Carnot efficiency obeys $\\eta = 1 - T_c / T_h$, proving absolute zero limits thermal conversion.'),
+    true,
+    'Well-formed answer must pass completeness check'
+  );
+
+  const sanitizedChatReply = validateHybridConversationalReply({
+    reply:
+      'Photosynthesis splits water in Photosystem II (Page 2).\n\n[[DIAGRAM:{"type":"process_flow","title":"Incomplete',
+    knowledgeSource: 'study_materials',
+    availablePages: [2, 4],
+  });
+  assert(!sanitizedChatReply.includes('[[DIAGRAM:'), 'Incomplete trailing [[DIAGRAM: block must be stripped');
+  assert(sanitizedChatReply.includes('Photosystem II'), 'Complete preceding content must be preserved');
+  console.log('Test 13 [Reply Completeness Guard & Incomplete Diagram Cleanup]: PASS');
+
+  console.log('\n[ChatRAG Test Suite] ALL 13 UNIT TESTS PASSED SUCCESSFULLY!');
 }
 
 runChatRagTests().catch((err) => {

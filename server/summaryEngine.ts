@@ -21,6 +21,7 @@ import {
   reconstructKnowledgeHierarchy,
   selectDistributedSections,
   simplifyAcademicLanguage,
+  synthesizeAcademicParagraphs,
   type KnowledgeTopicNode,
 } from './condensationEngine.ts';
 import { formatScientificText, stripUnsupportedDisplaySymbols } from '../src/lib/scientificFormatter.ts';
@@ -30,6 +31,7 @@ import {
   stripSummarySourceAndPageRefs,
 } from '../src/lib/summarySanitizer.ts';
 import { evaluateVisualLearningNeeds } from '../src/lib/visualLearningEngine.ts';
+import { UniversalVisualPlanner, StructuredEducationalRenderer } from './universalVisualEngine.ts';
 import { executeHybridSummaryGeneration } from './hybridIntelligenceEngine.ts';
 import type {
   ClassificationGroup,
@@ -91,40 +93,40 @@ export function buildDocumentSummaryMarkdown(
     lines.push('## Topic Overview', summary.topicOverview, '');
   }
 
-  // B. Main Concepts
+  // B. Main Concepts (Natural academic essay prose under headings & subheadings)
   if (summary.mainConcepts.length > 0) {
     lines.push('## Main Concepts');
     for (const item of summary.mainConcepts) {
       lines.push(`### ${item.heading}`);
-      for (const pt of item.sourcePoints) {
-        lines.push(`- ${pt}`);
+      for (const para of item.sourcePoints) {
+        if (para.trim()) lines.push(para.trim(), '');
+      }
+      if (item.aiClarification && item.aiClarification.trim()) {
+        lines.push(item.aiClarification.trim(), '');
       }
       if (item.subsections && item.subsections.length > 0) {
         for (const sub of item.subsections) {
           lines.push(`#### ${sub.heading}`);
-          for (const subPt of sub.points) {
-            lines.push(`- ${subPt}`);
+          for (const subPara of sub.points) {
+            if (subPara.trim()) lines.push(subPara.trim(), '');
           }
           if (sub.nestedSubsections && sub.nestedSubsections.length > 0) {
             for (const nest of sub.nestedSubsections) {
               lines.push(`##### ${nest.heading}`);
-              for (const nestPt of nest.points) {
-                lines.push(`- ${nestPt}`);
+              for (const nestPara of nest.points) {
+                if (nestPara.trim()) lines.push(nestPara.trim(), '');
               }
             }
           }
         }
-      }
-      if (item.aiClarification && item.aiClarification.trim()) {
-        lines.push('', item.aiClarification.trim());
       }
       if (item.examples && item.examples.length > 0) {
         lines.push('**Examples:**');
         for (const ex of item.examples) {
           lines.push(`- ${ex}`);
         }
+        lines.push('');
       }
-      lines.push('');
     }
   }
 
@@ -173,10 +175,9 @@ export function buildDocumentSummaryMarkdown(
       if (summary.characteristicsAndExplanations.length > 1) {
         lines.push(`### ${grp.topic}`);
       }
-      for (const pt of grp.points) {
-        lines.push(`- ${pt}`);
+      if (grp.points.length > 0) {
+        lines.push(grp.points.join(' '), '');
       }
-      lines.push('');
     }
   }
 
@@ -218,10 +219,7 @@ export function buildDocumentSummaryMarkdown(
 
   if (summary.importantFacts.length > 0) {
     lines.push('## Additional Key Details');
-    for (const fact of summary.importantFacts) {
-      lines.push(`- ${fact}`);
-    }
-    lines.push('');
+    lines.push(summary.importantFacts.join(' '), '');
   }
 
   // F. Examples
@@ -297,9 +295,8 @@ export function buildDocumentSummaryMarkdown(
   if (summary.finalRecap && summary.finalRecap.length > 0) {
     lines.push('## Final Recap');
     for (const recap of summary.finalRecap) {
-      lines.push(`- ${recap}`);
+      if (recap.trim()) lines.push(recap.trim(), '');
     }
-    lines.push('');
   }
 
   return stripSummarySourceAndPageRefs(lines.join('\n').trim());
@@ -485,19 +482,20 @@ function buildSectionPointsAndSubsections(
     ordered.length >= 8
   ) {
     const selectedSet = new Set(ordered.map((u) => u.fingerprint));
-    const subLimitPerGroup = summaryLevel === 'comprehensive' ? 4 : summaryLevel === 'detailed' ? 3 : 2;
+    const subSentenceCap = summaryLevel === 'comprehensive' ? 5 : summaryLevel === 'detailed' ? 3 : 2;
+    const subParaCap = summaryLevel === 'comprehensive' ? 2 : 1;
     const subsections = topicNode.subtopics
       .map((sub) => {
         const subUnits = sub.units.filter((u) => selectedSet.has(u.fingerprint));
         if (subUnits.length === 0) return null;
         return {
           heading: sanitizeLabelFn(sub.heading),
-          points: fuseRelatedUnits(subUnits, summaryLevel, {
-            maxItems: subLimitPerGroup,
+          points: synthesizeAcademicParagraphs(subUnits, summaryLevel, {
+            maxSentences: subSentenceCap,
+            maxParagraphs: subParaCap,
             definitions,
-          })
-            .map(sanitizeProseFn)
-            .filter(Boolean),
+            sanitizeFn: sanitizeProseFn,
+          }),
         };
       })
       .filter(
@@ -506,6 +504,18 @@ function buildSectionPointsAndSubsections(
       );
 
     if (subsections.length >= 2) {
+      if (summaryLevel === 'short') {
+        const compactLead = synthesizeAcademicParagraphs(ordered, 'short', {
+          maxSentences: 2,
+          maxParagraphs: 1,
+          definitions,
+          sanitizeFn: sanitizeProseFn,
+        });
+        return {
+          sourcePoints: compactLead,
+          subsections: [],
+        };
+      }
       const firstLead = subsections[0]?.points[0];
       return {
         sourcePoints: firstLead ? [firstLead] : [],
@@ -517,14 +527,14 @@ function buildSectionPointsAndSubsections(
   }
 
   if (!hasExplicitSubheadings) {
-    const fused = fuseRelatedUnits(ordered, summaryLevel, {
-      maxItems: maxPoints,
+    const paragraphs = synthesizeAcademicParagraphs(ordered, summaryLevel, {
+      maxSentences: summaryLevel === 'short' ? 1 : maxPoints,
+      maxParagraphs: summaryLevel === 'short' ? 1 : summaryLevel === 'comprehensive' ? 4 : 2,
       definitions,
-    })
-      .map(sanitizeProseFn)
-      .filter(Boolean);
+      sanitizeFn: sanitizeProseFn,
+    });
     return {
-      sourcePoints: fused,
+      sourcePoints: paragraphs,
       subsections: [],
     };
   }
@@ -548,7 +558,7 @@ function buildSectionPointsAndSubsections(
       if (!subMap.has(sub.heading)) {
         const topSubUnits = [...sub.units]
           .sort((a, b) => b.score - a.score)
-          .slice(0, summaryLevel === 'comprehensive' ? 4 : summaryLevel === 'detailed' ? 3 : 2)
+          .slice(0, summaryLevel === 'comprehensive' ? 5 : summaryLevel === 'detailed' ? 3 : 2)
           .sort((a, b) => a.orderIndex - b.orderIndex);
         subMap.set(sub.heading, topSubUnits);
       }
@@ -575,33 +585,42 @@ function buildSectionPointsAndSubsections(
     }
   }
 
-  const topPoints = fuseRelatedUnits(topUnits, summaryLevel, {
-    maxItems: Math.max(1, maxPoints),
+  const topPoints = synthesizeAcademicParagraphs(topUnits, summaryLevel, {
+    maxSentences: summaryLevel === 'short' ? 1 : Math.max(1, maxPoints),
+    maxParagraphs: summaryLevel === 'short' ? 1 : summaryLevel === 'comprehensive' ? 3 : 2,
     definitions,
-  })
-    .map(sanitizeProseFn)
-    .filter(Boolean);
+    sanitizeFn: sanitizeProseFn,
+  });
 
   if (summaryLevel === 'short') {
+    const shortPool = topPoints.length > 0
+      ? topPoints
+      : synthesizeAcademicParagraphs(ordered, 'short', {
+          maxSentences: 1,
+          maxParagraphs: 1,
+          definitions,
+          sanitizeFn: sanitizeProseFn,
+        });
     return {
-      sourcePoints: topPoints.slice(0, 1),
+      sourcePoints: shortPool.slice(0, 1),
       subsections: [],
     };
   }
 
-  const subLimitPerGroup = summaryLevel === 'detailed' ? 3 : 5;
+  const subLimitPerGroup = summaryLevel === 'detailed' ? 3 : 6;
+  const subParaLimit = summaryLevel === 'detailed' ? 1 : 2;
   const nestedLimit = summaryLevel === 'detailed' ? 2 : 4;
 
   const subsections = Array.from(subMap.entries())
     .map(([heading, units]) => {
       const hasDepth3 = units.some((u) => Boolean(u.subSubheading));
       if (!hasDepth3) {
-        const points = fuseRelatedUnits(units, summaryLevel, {
-          maxItems: subLimitPerGroup,
+        const points = synthesizeAcademicParagraphs(units, summaryLevel, {
+          maxSentences: subLimitPerGroup,
+          maxParagraphs: subParaLimit,
           definitions,
-        })
-          .map(sanitizeProseFn)
-          .filter(Boolean);
+          sanitizeFn: sanitizeProseFn,
+        });
         return {
           heading: sanitizeLabelFn(heading),
           points,
@@ -617,22 +636,22 @@ function buildSectionPointsAndSubsections(
         nestedMap.set(u.subSubheading, arr);
       }
 
-      const points = fuseRelatedUnits(directUnits, summaryLevel, {
-        maxItems: subLimitPerGroup,
+      const points = synthesizeAcademicParagraphs(directUnits, summaryLevel, {
+        maxSentences: subLimitPerGroup,
+        maxParagraphs: subParaLimit,
         definitions,
-      })
-        .map(sanitizeProseFn)
-        .filter(Boolean);
+        sanitizeFn: sanitizeProseFn,
+      });
 
       const nestedSubsections = Array.from(nestedMap.entries())
         .map(([nestedHeading, nestedUnits]) => ({
           heading: sanitizeLabelFn(nestedHeading),
-          points: fuseRelatedUnits(nestedUnits, summaryLevel, {
-            maxItems: nestedLimit,
+          points: synthesizeAcademicParagraphs(nestedUnits, summaryLevel, {
+            maxSentences: nestedLimit,
+            maxParagraphs: summaryLevel === 'comprehensive' ? 2 : 1,
             definitions,
-          })
-            .map(sanitizeProseFn)
-            .filter(Boolean),
+            sanitizeFn: sanitizeProseFn,
+          }),
         }))
         .filter((nest) => nest.heading && nest.points.length > 0);
 
@@ -1296,12 +1315,12 @@ export function generateExtractiveSummary(
         .slice(0, limits.pointsPerConcept + 2)
         .sort((a, b) => a.orderIndex - b.orderIndex);
       const heading = buildSectionClusterHeading(topInCluster, idx);
-      const fusedPoints = fuseRelatedUnits(topInCluster, summaryLevel, {
-        maxItems: limits.pointsPerConcept,
+      const fusedPoints = synthesizeAcademicParagraphs(topInCluster, summaryLevel, {
+        maxSentences: summaryLevel === 'short' ? 1 : limits.pointsPerConcept,
+        maxParagraphs: summaryLevel === 'short' ? 1 : summaryLevel === 'comprehensive' ? 3 : 2,
         definitions: profile.definitions,
-      })
-        .map(sanitizeOut)
-        .filter(Boolean);
+        sanitizeFn: sanitizeOut,
+      });
 
       if (fusedPoints.length === 0) return;
       for (const u of topInCluster) markUsed(u.formattedText, u.tokens);
@@ -1755,12 +1774,12 @@ export function generateExtractiveSummary(
                     .sort((a, b) => b.score - a.score)
                     .slice(0, recNestedBudget)
                     .sort((a, b) => a.orderIndex - b.orderIndex);
-                  const nestedPts = fuseRelatedUnits(topNestedUnits, summaryLevel, {
-                    maxItems: recNestedBudget,
+                  const nestedPts = synthesizeAcademicParagraphs(topNestedUnits, summaryLevel, {
+                    maxSentences: recNestedBudget,
+                    maxParagraphs: summaryLevel === 'comprehensive' ? 2 : 1,
                     definitions: profile.definitions,
-                  })
-                    .map(sanitizeOut)
-                    .filter(Boolean);
+                    sanitizeFn: sanitizeOut,
+                  });
                   if (nestedPts.length > 0) {
                     existingSub.nestedSubsections = existingSub.nestedSubsections || [];
                     existingSub.nestedSubsections.push({
@@ -1795,12 +1814,12 @@ export function generateExtractiveSummary(
               builtSub.subsections[0];
             const recoveredPoints =
               recoveredEntry?.points ||
-              fuseRelatedUnits(topSubUnits, summaryLevel, {
-                maxItems: recSubBudget,
+              synthesizeAcademicParagraphs(topSubUnits, summaryLevel, {
+                maxSentences: recSubBudget,
+                maxParagraphs: summaryLevel === 'comprehensive' ? 2 : 1,
                 definitions: profile.definitions,
-              })
-                .map(sanitizeOut)
-                .filter(Boolean);
+                sanitizeFn: sanitizeOut,
+              });
             if (recoveredPoints.length > 0 || (recoveredEntry?.nestedSubsections?.length ?? 0) > 0) {
               const newEntry = {
                 heading: sanitizeLabel(sub.heading),
@@ -1911,12 +1930,12 @@ export function generateExtractiveSummary(
 
       if (bestClusterUnits.length === 0) continue;
 
-      const synthesized = fuseRelatedUnits(bestClusterUnits, summaryLevel, {
-        maxItems: 2,
+      const synthesized = synthesizeAcademicParagraphs(bestClusterUnits, summaryLevel, {
+        maxSentences: summaryLevel === 'comprehensive' ? 3 : 2,
+        maxParagraphs: 1,
         definitions: profile.definitions,
-      })
-        .map(sanitizeOut)
-        .filter(Boolean);
+        sanitizeFn: sanitizeOut,
+      });
 
       if (synthesized.length > 0) {
         const homeHeading = bestClusterUnits[0]?.sectionHeading;
@@ -2019,18 +2038,6 @@ export function generateExtractiveSummary(
 
   const sourceNotice = noticeParts.length > 0 ? noticeParts.join(' ') : undefined;
 
-  const validationReport: SummaryValidationReport = {
-    isComplete: postRepairMissingTopics.length === 0 && remainingMissingCategories.length === 0,
-    sectionsConsidered: substantiveSectionsConsidered,
-    sectionsCovered: finalCoveredHeadingSet.size,
-    classificationsCovered: classificationsAndTypes.reduce(
-      (sum, c) => sum + c.types.length,
-      0
-    ),
-    missingTopics: postRepairMissingTopics,
-    notes: validationNotes,
-  };
-
   const basePreCount: Omit<StructuredSummary, 'markdown' | 'wordCount'> = {
     title: resolvedTitle,
     subjectArea: profile.subjectArea,
@@ -2054,11 +2061,53 @@ export function generateExtractiveSummary(
     visualAids: [],
     revisionNotes,
     keyTakeaways,
-    validationReport,
+    validationReport: {
+      isComplete: true,
+      sectionsConsidered: substantiveSectionsConsidered,
+      sectionsCovered: finalCoveredHeadingSet.size,
+      classificationsCovered: classificationsAndTypes.reduce(
+        (sum, c) => sum + c.types.length,
+        0
+      ),
+      missingTopics: postRepairMissingTopics,
+      notes: validationNotes,
+    },
     chunkCount: profile.chunks.length,
     generatedAt: new Date().toISOString(),
     generationMode: 'extractive',
   };
+
+  const fullAudit = auditSummaryCompleteness(profile, basePreCount);
+  const mergedValidationReport: SummaryValidationReport = {
+    isComplete:
+      fullAudit.isComplete &&
+      postRepairMissingTopics.length === 0 &&
+      remainingMissingCategories.length === 0,
+    sectionsConsidered: Math.max(substantiveSectionsConsidered, fullAudit.sectionsConsidered),
+    sectionsCovered: Math.max(finalCoveredHeadingSet.size, fullAudit.sectionsCovered),
+    classificationsCovered: fullAudit.classificationsCovered,
+    missingTopics: Array.from(new Set([...postRepairMissingTopics, ...fullAudit.missingTopics])),
+    missingCategories: Array.from(
+      new Set([
+        ...(remainingMissingCategories.map((c) => `Unexplained category: ${c}`)),
+        ...fullAudit.missingCategories,
+      ])
+    ),
+    ...(fullAudit.missingSubtopics?.length ? { missingSubtopics: fullAudit.missingSubtopics } : {}),
+    ...(fullAudit.missingDefinitions?.length ? { missingDefinitions: fullAudit.missingDefinitions } : {}),
+    ...(fullAudit.missingFormulas?.length ? { missingFormulas: fullAudit.missingFormulas } : {}),
+    ...(fullAudit.missingRelationships?.length
+      ? { missingRelationships: fullAudit.missingRelationships }
+      : {}),
+    ...(fullAudit.inventedClassifications?.length
+      ? { inventedClassifications: fullAudit.inventedClassifications }
+      : {}),
+    ...(fullAudit.groupingErrors?.length ? { groupingErrors: fullAudit.groupingErrors } : {}),
+    ...(fullAudit.contradictions?.length ? { contradictions: fullAudit.contradictions } : {}),
+    notes: Array.from(new Set([...validationNotes, ...fullAudit.notes])),
+  };
+
+  basePreCount.validationReport = mergedValidationReport;
 
   const condensedWordCount = computeRenderedSummaryWordCount(basePreCount);
 
@@ -2069,24 +2118,165 @@ export function generateExtractiveSummary(
 
   const { visualAids, visualDiagrams } = evaluateVisualLearningNeeds(baseSummary);
 
+  const combinedVisualAids = [...visualAids];
+  const hasRenderedImage = combinedVisualAids.some(
+    (v) => Boolean(v.imageDataUrl) && v.imageDataUrl.length > 0
+  );
+
+  if (!hasRenderedImage && baseSummary.mainConcepts.length > 0 && baseSummary.wordCount >= 60) {
+    const textCorpus = [
+      baseSummary.title,
+      baseSummary.topicOverview,
+      ...baseSummary.mainConcepts.map((c) => c.heading),
+      ...baseSummary.importantDefinitions.map((d) => d.term),
+    ].join('\n');
+
+    const spec = UniversalVisualPlanner.planVisual(textCorpus, baseSummary.subjectArea);
+    if (spec.needsVisual && spec.visualType !== 'none') {
+      const svgMarkup = StructuredEducationalRenderer.renderSvg(spec);
+      const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svgMarkup).toString('base64')}`;
+      combinedVisualAids.unshift({
+        id: `universal-aid-${Date.now()}-${spec.visualType}`,
+        targetSection: 'concepts',
+        targetIndex: 0,
+        conceptTitle: spec.subject,
+        subjectDiscipline: spec.discipline.replace(/_/g, ' '),
+        visualType: 'illustration',
+        necessityReason: spec.educationalObjective,
+        visualScore: spec.confidence,
+        caption: `1024×1024 Educational schematic: ${spec.subject} (${spec.visualType.replace(/_/g, ' ')})`,
+        generationPrompt: spec.educationalObjective,
+        verifiedLabels: spec.requiredLabels.map((lbl) => ({
+          label: lbl,
+          detail: 'Architectural / structural component',
+        })),
+        aspectRatio: '16:9',
+        imageDataUrl: svgDataUrl,
+        resolution: '1K',
+        exactResolution: '1024x1024',
+        modelUsed: 'Brainstine Universal Visual Learning Engine',
+        generatedAt: new Date().toISOString(),
+        license: 'Open Academic Curriculum Asset',
+        attribution: 'Brainstine Educational Visual Engine',
+        modality: 'diagram',
+      });
+    }
+  }
+
   return sanitizeStructuredSummary({
     ...baseSummary,
     visualDiagrams,
-    visualAids,
+    visualAids: combinedVisualAids,
     markdown: buildDocumentSummaryMarkdown(baseSummary),
   });
 }
 
+function detectSentenceContradictions(
+  summaryText: string,
+  profile: DocumentIntelligenceProfile
+): string[] {
+  const contradictions: string[] = [];
+  const sentences = summaryText
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 24 && !/\b(?:whereas|while|unlike|contrast|except|alternatively)\b/i.test(s));
+
+  const antonymPairs: Array<[RegExp, RegExp, string]> = [
+    [/\b(?:increase|increases|increased|increasing|elevate|elevates|elevated|raises|higher)\b/i, /\b(?:decrease|decreases|decreased|decreasing|reduce|reduces|reduced|lowers|lower)\b/i, 'directionality (increase vs decrease)'],
+    [/\b(?:require|requires|required|depends on|dependent on)\b/i, /\b(?:does not require|do not require|independent of|without requiring|unnecessary)\b/i, 'dependency requirement'],
+    [/\b(?:can never|cannot|impossible|prohibited|inhibits|blocks|prevents)\b/i, /\b(?:enables|allows|always|promotes|triggers)\b/i, 'causal polarity'],
+    [/\b(?:is defined as|is)\s+(?:a|the)\s+[^.]*\b(?:passive|reversible|isothermal|chemical)\b/i, /\b(?:active|irreversible|adiabatic|electrical)\b/i, 'categorical property'],
+  ];
+
+  const negationPhraseRx =
+    /\b(?:cannot|can never|can not|does not|do not|is not|are not|unable to|fails to|never)\s+([a-z]{4,})\b/g;
+
+  for (const sSent of sentences) {
+    if (contradictions.length >= 4) break;
+    const sLower = sSent.toLowerCase();
+    const sToks = contentTokens(sLower);
+    if (sToks.size < 3) continue;
+
+    for (const unit of profile.units) {
+      const uLower = unit.formattedText.toLowerCase();
+      if (/\b(?:whereas|while|unlike|contrast|except)\b/i.test(uLower)) continue;
+      const uToks = unit.tokens;
+      let sharedSpecific = 0;
+      for (const tok of sToks) {
+        if (tok.length >= 5 && uToks.has(tok)) sharedSpecific++;
+      }
+      if (sharedSpecific < 3) continue;
+
+      const sim = tokenSimilarity(sToks, uToks);
+      if (sim.jaccard < 0.28) continue;
+
+      let flagged = false;
+      for (const [rxA, rxB, label] of antonymPairs) {
+        const sHasA = rxA.test(sLower) && !rxB.test(sLower);
+        const sHasB = rxB.test(sLower) && !rxA.test(sLower);
+        const uHasA = rxA.test(uLower) && !rxB.test(uLower);
+        const uHasB = rxB.test(uLower) && !rxA.test(uLower);
+        if ((sHasA && uHasB) || (sHasB && uHasA)) {
+          contradictions.push(
+            `Potential ${label} conflict with source: "${sSent.slice(0, 90)}"`
+          );
+          flagged = true;
+          break;
+        }
+      }
+
+      if (!flagged) {
+        for (const match of sLower.matchAll(negationPhraseRx)) {
+          const targetVerb = match[1];
+          const escapedVerb = targetVerb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const affirmativeInSource = new RegExp(`\\b${escapedVerb}\\b`, 'i').test(uLower);
+          const negatedInSource = new RegExp(
+            `\\b(?:cannot|can never|can not|does not|do not|is not|are not|unable to|fails to|never)\\s+${escapedVerb}\\b`,
+            'i'
+          ).test(uLower);
+          if (affirmativeInSource && !negatedInSource) {
+            contradictions.push(
+              `Potential negation polarity conflict with source: "${sSent.slice(0, 90)}"`
+            );
+            flagged = true;
+            break;
+          }
+        }
+      }
+
+      if (!flagged) {
+        for (const match of uLower.matchAll(negationPhraseRx)) {
+          const targetVerb = match[1];
+          const escapedVerb = targetVerb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const affirmativeInSummary = new RegExp(`\\b${escapedVerb}\\b`, 'i').test(sLower);
+          const negatedInSummary = new RegExp(
+            `\\b(?:cannot|can never|can not|does not|do not|is not|are not|unable to|fails to|never)\\s+${escapedVerb}\\b`,
+            'i'
+          ).test(sLower);
+          if (affirmativeInSummary && !negatedInSummary) {
+            contradictions.push(
+              `Potential negation polarity conflict with source: "${sSent.slice(0, 90)}"`
+            );
+            break;
+          }
+        }
+      }
+    }
+  }
+  return Array.from(new Set(contradictions));
+}
+
 /**
- * Standalone completeness auditor comparing a generated (or edited) StructuredSummary
+ * Standalone completeness & integrity auditor comparing a generated (or edited) StructuredSummary
  * against the source DocumentIntelligenceProfile & reconstructed KnowledgeHierarchy.
- * Flags omitted classification members, unexplained categories, missing substantive sections,
- * and omitted essential definitions/formulas.
+ * Detects omitted topics, Depth 2/3 subtopics, classification members, definitions, formulas,
+ * cross-section relationships, invented classifications, grouping errors, and contradictions.
  */
 export function auditSummaryCompleteness(
   profile: DocumentIntelligenceProfile,
   summary: Pick<
     StructuredSummary,
+    | 'summaryLevel'
     | 'topicOverview'
     | 'mainConcepts'
     | 'importantDefinitions'
@@ -2094,19 +2284,37 @@ export function auditSummaryCompleteness(
     | 'processesAndMechanisms'
     | 'formulasOrFrameworks'
     | 'importantFacts'
+    | 'revisionNotes'
     | 'keyTakeaways'
   >
-): SummaryValidationReport & { missingCategories: string[] } {
+): SummaryValidationReport & {
+  missingCategories: string[];
+  missingSubtopics: string[];
+  missingDefinitions: string[];
+  missingFormulas: string[];
+  missingRelationships: string[];
+  inventedClassifications: string[];
+  groupingErrors: string[];
+  contradictions: string[];
+} {
   const hierarchy = reconstructKnowledgeHierarchy(profile);
   const notes: string[] = [];
   const missingTopics: string[] = [];
   const missingCategories: string[] = [];
+  const missingSubtopics: string[] = [];
+  const missingDefinitions: string[] = [];
+  const missingFormulas: string[] = [];
+  const missingRelationships: string[] = [];
+  const inventedClassifications: string[] = [];
+  const groupingErrors: string[] = [];
+  const isShort = summary.summaryLevel === 'short';
 
-  const renderedTextCorpus = [
+  const renderedSectionsText = [
     summary.topicOverview || '',
     ...(summary.mainConcepts || []).flatMap((c) => [
       c.heading,
       ...(c.sourcePoints || []),
+      c.aiClarification || '',
       ...(c.subsections?.flatMap((s) => [
         s.heading,
         ...(s.points || []),
@@ -2116,6 +2324,7 @@ export function auditSummaryCompleteness(
     ...(summary.importantDefinitions || []).map((d) => `${d.term} ${d.definition}`),
     ...(summary.classificationsAndTypes || []).flatMap((c) => [
       c.topic,
+      c.overviewStatement || '',
       ...c.types.map((t) => `${t.name} ${t.explanation}`),
     ]),
     ...(summary.processesAndMechanisms || []).flatMap((p) => [p.heading, ...p.steps]),
@@ -2123,14 +2332,30 @@ export function auditSummaryCompleteness(
       (f) => `${f.name} ${f.expressionOrStructure} ${f.usage}`
     ),
     ...(summary.importantFacts || []),
+    ...(summary.revisionNotes || []),
     ...(summary.keyTakeaways || []),
+  ].join(' ');
+  const renderedTextCorpus = renderedSectionsText.toLowerCase();
+
+  const sourceFullCorpusLower = [
+    ...profile.sections.map((s) => `${s.heading} ${s.units.map((u) => u.formattedText).join(' ')}`),
+    ...profile.units.map((u) => u.formattedText),
+    ...profile.classifications.flatMap((c) => [c.category, c.overviewStatement, ...c.members]),
   ]
     .join(' ')
     .toLowerCase();
 
-  // 1. Audit classifications & all members from the source document
+  // 1. Audit classifications, omitted members, invented classifications & grouping errors
   let totalClassificationTypes = 0;
+  const sourceMemberToCategory = new Map<string, string[]>();
   for (const cls of profile.classifications) {
+    for (const member of cls.types) {
+      const mLower = member.name.toLowerCase().trim();
+      const arr = sourceMemberToCategory.get(mLower) || [];
+      arr.push(cls.category.toLowerCase().trim());
+      sourceMemberToCategory.set(mLower, arr);
+    }
+
     const renderedGroup = (summary.classificationsAndTypes || []).find(
       (g) => g.topic.toLowerCase() === cls.category.toLowerCase()
     );
@@ -2147,7 +2372,6 @@ export function auditSummaryCompleteness(
           notes.push(`Category "${member.name}" lacks a substantive explanation.`);
         }
       } else if (renderedGroup) {
-        // Group exists in summary, but this specific classification member was dropped from group.types!
         missingCategories.push(`Missing classification member: ${member.name} (under ${cls.category})`);
         notes.push(`Omitted classification member "${member.name}" under "${cls.category}".`);
       } else if (!memberRx.test(renderedTextCorpus)) {
@@ -2157,8 +2381,18 @@ export function auditSummaryCompleteness(
     }
   }
 
-  // Also check any rendered classification types that still have the missing-explanation placeholder
   for (const grp of summary.classificationsAndTypes || []) {
+    const grpLower = grp.topic.toLowerCase().trim();
+    const grpGrounded =
+      profile.classifications.some(
+        (c) => c.category.toLowerCase().trim() === grpLower || grpLower.includes(c.category.toLowerCase()) || c.category.toLowerCase().includes(grpLower)
+      ) || sourceFullCorpusLower.includes(grpLower);
+
+    if (!grpGrounded && grp.topic.trim().length >= 4) {
+      inventedClassifications.push(`Unverified classification category: ${grp.topic}`);
+      notes.push(`Classification group "${grp.topic}" is not supported by the source material.`);
+    }
+
     for (const t of grp.types) {
       if (
         isMissingTypeExplanation(t.explanation) &&
@@ -2167,15 +2401,41 @@ export function auditSummaryCompleteness(
         missingCategories.push(`Unexplained category: ${t.name}`);
         notes.push(`Category "${t.name}" under "${grp.topic}" is named without explanation.`);
       }
+
+      const tLower = t.name.toLowerCase().trim();
+      const escapedT = tLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const groundedInSource =
+        sourceMemberToCategory.has(tLower) ||
+        (tLower.length >= 3 && new RegExp(`\\b${escapedT}\\b`, 'i').test(sourceFullCorpusLower));
+      if (!groundedInSource) {
+        inventedClassifications.push(`Unverified classification member: ${t.name} (under ${grp.topic})`);
+        notes.push(`Classification member "${t.name}" does not appear in the source document.`);
+      }
+
+      const expectedCategories = sourceMemberToCategory.get(tLower);
+      if (
+        expectedCategories &&
+        expectedCategories.length > 0 &&
+        !expectedCategories.some((cat) => grpLower === cat || grpLower.includes(cat) || cat.includes(grpLower))
+      ) {
+        groupingErrors.push(
+          `Misplaced member "${t.name}" placed under "${grp.topic}" instead of "${expectedCategories[0]}"`
+        );
+        notes.push(
+          `Grouping mismatch: "${t.name}" belongs under "${expectedCategories[0]}" rather than "${grp.topic}".`
+        );
+      }
     }
   }
 
-  // 2. Audit substantive topics in KnowledgeHierarchy
+  // 2. Audit substantive topics & Depth 2/3 subtopics in KnowledgeHierarchy
   const coveredHeadings = new Set<string>([
     ...(summary.mainConcepts || []).map((c) => c.heading.toLowerCase()),
     ...(summary.classificationsAndTypes || []).map((c) => c.topic.toLowerCase()),
     ...(summary.processesAndMechanisms || []).map((p) => p.heading.toLowerCase()),
   ]);
+
+  const renderedCorpusTokens = contentTokens(renderedSectionsText);
 
   let sectionsConsidered = 0;
   let sectionsCovered = 0;
@@ -2183,26 +2443,104 @@ export function auditSummaryCompleteness(
     if (topicNode.units.length === 0) continue;
     sectionsConsidered++;
     const lowerHeading = topicNode.heading.toLowerCase();
-    if (
+    const allTopicUnitsRendered = topicNode.units.every((u) => {
+      if (u.tokens.size === 0) return true;
+      let matched = 0;
+      for (const tok of u.tokens) {
+        if (renderedCorpusTokens.has(tok)) matched++;
+      }
+      return matched / u.tokens.size >= 0.72;
+    });
+    const isCovered =
       coveredHeadings.has(lowerHeading) ||
-      Array.from(coveredHeadings).some(
-        (h) => h.includes(lowerHeading) || lowerHeading.includes(h)
-      )
-    ) {
+      Array.from(coveredHeadings).some((h) => h.includes(lowerHeading) || lowerHeading.includes(h)) ||
+      allTopicUnitsRendered;
+
+    if (isCovered) {
       sectionsCovered++;
     } else if (topicNode.units.length >= 2) {
       missingTopics.push(topicNode.heading);
       notes.push(`Missing substantive topic: ${topicNode.heading}`);
     }
+
+    if (!isShort) {
+      for (const sub of topicNode.subtopics) {
+        if (!sub.isExplicit || !sub.heading || sub.units.length === 0) continue;
+        const subLower = sub.heading.toLowerCase();
+        if (!renderedTextCorpus.includes(subLower)) {
+          missingSubtopics.push(`${topicNode.heading} -> ${sub.heading}`);
+          notes.push(`Omitted subtopic "${sub.heading}" under "${topicNode.heading}".`);
+        }
+        for (const nest of sub.subtopics || []) {
+          if (!nest.isExplicit || !nest.heading || nest.units.length === 0) continue;
+          const nestLower = nest.heading.toLowerCase();
+          if (!renderedTextCorpus.includes(nestLower)) {
+            missingSubtopics.push(`${sub.heading} -> ${nest.heading}`);
+            notes.push(`Omitted nested subtopic "${nest.heading}" under "${sub.heading}".`);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Audit essential definitions, formulas & key cross-section relationships (Detailed/Comprehensive)
+  if (!isShort) {
+    for (const def of profile.definitions) {
+      if (def.salience < 1.35 || def.term.length < 3) continue;
+      const escaped = def.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`\\b${escaped}\\b`, 'i').test(renderedTextCorpus)) {
+        missingDefinitions.push(def.term);
+        notes.push(`Essential definition term "${def.term}" omitted from summary.`);
+      }
+    }
+    for (const f of profile.formulas) {
+      const exprLower = f.expressionOrStructure.toLowerCase();
+      const nameLower = f.name.toLowerCase();
+      if (!renderedTextCorpus.includes(exprLower) && !renderedTextCorpus.includes(nameLower)) {
+        missingFormulas.push(`${f.name} (${f.expressionOrStructure})`);
+        notes.push(`Essential formula "${f.name}" omitted from summary.`);
+      }
+    }
+  }
+
+  if (summary.summaryLevel === 'comprehensive') {
+    for (const rel of profile.sectionRelationships.slice(0, 4)) {
+      const fromLower = rel.fromSection.toLowerCase();
+      const toLower = rel.toSection.toLowerCase();
+      if (!renderedTextCorpus.includes(fromLower) || !renderedTextCorpus.includes(toLower)) {
+        missingRelationships.push(`${rel.fromSection} <-> ${rel.toSection}`);
+      }
+    }
+  }
+
+  // 4. Audit direct polarity contradictions against source material
+  const contradictions = detectSentenceContradictions(renderedSectionsText, profile);
+  for (const c of contradictions) {
+    notes.push(c);
   }
 
   return {
-    isComplete: missingTopics.length === 0 && missingCategories.length === 0,
+    isComplete:
+      missingTopics.length === 0 &&
+      missingCategories.length === 0 &&
+      missingSubtopics.length === 0 &&
+      missingDefinitions.length === 0 &&
+      missingFormulas.length === 0 &&
+      inventedClassifications.length === 0 &&
+      groupingErrors.length === 0 &&
+      contradictions.length === 0,
     sectionsConsidered,
     sectionsCovered,
     classificationsCovered: totalClassificationTypes,
     missingTopics,
     missingCategories,
+    missingSubtopics,
+    missingDefinitions,
+    missingFormulas,
+    missingRelationships,
+    inventedClassifications,
+    groupingErrors,
+    contradictions,
     notes,
   };
 }
@@ -2220,6 +2558,17 @@ export async function generateHybridSummary(
   extractedText: string,
   summaryLevel: SummaryLevel = 'detailed'
 ): Promise<Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'createdAt' | 'updatedAt'>> {
+  let cachedProfile: DocumentIntelligenceProfile | null = null;
+  const getProfile = () => {
+    if (!cachedProfile) {
+      cachedProfile = analyzeDocumentIntelligence(normalizeText(extractedText), {
+        title: stripSourceFilenameFromTitle(stripUnsupportedDisplaySymbols((title || 'Document Summary').trim())),
+        subjectArea,
+      });
+    }
+    return cachedProfile;
+  };
+
   return executeHybridSummaryGeneration({
     title,
     subjectArea,
@@ -2227,6 +2576,7 @@ export async function generateHybridSummary(
     summaryLevel,
     buildDeterministicSummary: generateExtractiveSummary,
     renderMarkdown: buildDocumentSummaryMarkdown,
+    auditCompleteness: (summary) => auditSummaryCompleteness(getProfile(), summary),
   });
 }
 

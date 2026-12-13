@@ -51,6 +51,7 @@ import type {
   QuizSourceMode,
   StructuredSummary,
   SummaryLevel,
+  SummaryValidationReport,
 } from '../src/types/brainstine.ts';
 
 export { extractBearerToken, resolveAuthorizedUserFromBearer };
@@ -501,9 +502,10 @@ export function validateSummaryEnhancementText(
 ): string {
   if (!aiText) return '';
   const cleaned = stripSummarySourceAndPageRefs(aiText)
+    .replace(/^\s*(?:[-*•]+|\d+[.)])\s+/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned || cleaned.length < 12) return '';
+  if (!cleaned || cleaned.length < 14) return '';
 
   const aiTokens = contentTokens(cleaned);
   if (aiTokens.size === 0) return '';
@@ -515,7 +517,10 @@ export function validateSummaryEnhancementText(
   for (const tok of contentTokens(sourceTextLower)) sourceUnion.add(tok);
 
   const { jaccard, containment } = tokenSimilarity(aiTokens, sourceUnion);
-  if (jaccard < 0.08 && containment < 0.14 && aiTokens.size >= 5) {
+  if (aiTokens.size >= 8 && (containment < 0.22 || jaccard < 0.05)) {
+    return '';
+  }
+  if (jaccard < 0.08 && containment < 0.16 && aiTokens.size >= 5) {
     return '';
   }
   return cleaned;
@@ -535,6 +540,9 @@ export async function executeHybridSummaryGeneration(params: {
   renderMarkdown: (
     summary: Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'>
   ) => string;
+  auditCompleteness?: (
+    summary: Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'>
+  ) => SummaryValidationReport;
 }): Promise<
   Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'createdAt' | 'updatedAt'>
 > {
@@ -576,31 +584,32 @@ export async function executeHybridSummaryGeneration(params: {
   try {
     const levelInstruction =
       params.summaryLevel === 'short'
-        ? 'Mode: SHORT / SIMPLE — Write a crisp 2-sentence overview and 1-sentence clarifying note per key heading with max 3 key takeaways.'
+        ? 'Mode: SHORT — Write a crisp 2-sentence overview and 1 concise essay paragraph per core heading prioritizing essential concepts without secondary elaboration.'
         : params.summaryLevel === 'simple'
-          ? 'Mode: SIMPLE — Write accessible, easy-to-follow academic study notes in plain English, explaining core principles clearly with concrete everyday intuition without sacrificing accuracy.'
+          ? 'Mode: SIMPLE — Write accessible, easy-to-follow academic essay prose in plain English, explaining core principles clearly with concrete intuition.'
           : params.summaryLevel === 'comprehensive'
-            ? 'Mode: COMPREHENSIVE — Deliver university-level academic study notes connecting mechanisms, equations, classifications, cause-and-effect, and cross-section relationships thoroughly across every heading.'
-            : 'Mode: DETAILED — Deliver clear, well-structured academic study notes synthesizing core explanations, relationships, classifications, and practical applications cleanly.';
+            ? 'Mode: COMPREHENSIVE — Deliver university-level academic essay prose connecting mechanisms, equations, classifications, supporting examples, cause-and-effect, and cross-section relationships across every topic and subtopic.'
+            : 'Mode: DETAILED — Deliver cohesive academic essay prose synthesizing core concepts, definitions, relationships, mechanisms, and classifications cleanly.';
 
     const briefTopicInstruction = baseSummary.sourceNotice
-      ? '\n- Note: Some topics in this outline are brief. Where a heading only lists labels or short notes, add accurate, concise clarifying context prefixed naturally as "Conceptual context: ..." while keeping every source heading and item intact.'
+      ? '\n- Note: Some topics in this outline are brief. Where a heading only lists labels or short notes, add accurate, concise clarifying context while keeping every source heading and item intact.'
       : '';
 
     const aiSystemPrompt = `You are Brainstine's 50% AI Reasoning & Synthesis Layer working alongside Brainstine's 50% Deterministic Document-Learning Engine for a student studying ${baseSummary.subjectArea}.
 ${levelInstruction}
 Subject & Writing Rules:
-- Write natural, cohesive academic study notes adapted to ${baseSummary.subjectArea} (highlighting laws, variables, and equations cleanly in STEM; systems and pathways in Biology/Medicine; theorems in Math; frameworks, arguments, and classifications in Humanities/Social Sciences).
-- Connect related subtopics, classifications, processes, definitions, and formulas with clear explanatory prose rather than fragmented filler.
-- NEVER omit, skip, or invent major extracted headings, classification categories, formulas, or unsupported statistics.${briefTopicInstruction}
+- Write in natural, coherent academic essay prose with flowing paragraphs under headings and subheadings—NEVER dump disconnected bullet fragments.
+- Independently synthesize mechanisms, laws, variables, systems, theorems, or historical/legal arguments tailored to ${baseSummary.subjectArea}, connecting scattered related ideas cleanly.
+- NEVER omit, skip, contradict, or invent major extracted headings, subtopics, classification categories, formulas, or unsupported statistics.${briefTopicInstruction}
 - Never mention "PDF", "document", "page number", filenames, "AI Clarification", or "AI".
 Return a valid JSON object:
 {
-  "enhancedOverview": "Cohesive 2-4 sentence academic overview synthesizing all major themes across the document.",
+  "enhancedOverview": "Cohesive 2-4 sentence academic essay introduction synthesizing all major themes across the material.",
   "conceptEnhancements": [
     {
       "heading": "Exact heading matching one in mainConcepts",
-      "polishedClarification": "Connected 2-3 sentence academic prose synthesis unifying the subtopics, rules, and logic under this heading."
+      "essayParagraphs": ["Coherent academic prose paragraph 1 explaining core principles and connections smoothly.", "Optional paragraph 2 covering mechanisms/relationships (Detailed & Comprehensive only)."],
+      "polishedClarification": "Optional unifying analytical transition sentence linking subtopics under this heading."
     }
   ],
   "difficultClarifications": [
@@ -661,7 +670,11 @@ Return a valid JSON object:
 
     const parsed = parseAiJsonResponse<{
       enhancedOverview?: string;
-      conceptEnhancements?: Array<{ heading: string; polishedClarification: string }>;
+      conceptEnhancements?: Array<{
+        heading: string;
+        essayParagraphs?: string[];
+        polishedClarification?: string;
+      }>;
       difficultClarifications?: Array<{ concept: string; plainExplanation: string }>;
       enhancedTakeaways?: string[];
     }>(aiResult.text, 'hybrid_summary_synthesis');
@@ -700,7 +713,6 @@ Return a valid JSON object:
             ce.heading.trim().toLowerCase().includes(targetHeadingLower) ||
             targetHeadingLower.includes(ce.heading.trim().toLowerCase()))
       );
-      const rawClarification = match?.polishedClarification || '';
       const sourceTextPool = [
         concept.heading,
         ...concept.sourcePoints,
@@ -708,14 +720,41 @@ Return a valid JSON object:
       ]
         .join(' ')
         .toLowerCase();
+
+      const validatedParagraphs = Array.isArray(match?.essayParagraphs)
+        ? match.essayParagraphs
+            .map((p) =>
+              typeof p === 'string'
+                ? validateSummaryEnhancementText(
+                    p,
+                    [concept.heading, ...concept.sourcePoints],
+                    `${sourceTextPool} ${docOverviewPool}`
+                  )
+                : ''
+            )
+            .filter((p) => p.length >= 24)
+        : [];
+
+      const origCoreTokens = contentTokens(concept.sourcePoints.join(' '));
+      const newCoreTokens = contentTokens(validatedParagraphs.join(' '));
+      const preservesCoreCoverage =
+        validatedParagraphs.length > 0 &&
+        (origCoreTokens.size <= 4 ||
+          tokenSimilarity(origCoreTokens, newCoreTokens).containment >= 0.48);
+
+      const rawClarification = match?.polishedClarification || '';
       const validatedClarification = validateSummaryEnhancementText(
         rawClarification,
         [concept.heading, ...concept.sourcePoints],
         `${sourceTextPool} ${docOverviewPool}`
       );
+
       return {
         ...concept,
-        ...(validatedClarification ? { aiClarification: validatedClarification } : {}),
+        ...(preservesCoreCoverage ? { sourcePoints: validatedParagraphs } : {}),
+        ...(validatedClarification && !preservesCoreCoverage
+          ? { aiClarification: validatedClarification }
+          : {}),
       };
     });
 
@@ -757,7 +796,10 @@ Return a valid JSON object:
       }
     }
 
-    const preMarkdown = {
+    const preMarkdown: Omit<
+      StructuredSummary,
+      'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'
+    > = {
       ...baseSummary,
       topicOverview: validatedOverview,
       mainConcepts: enhancedMainConcepts,
@@ -771,6 +813,28 @@ Return a valid JSON object:
         groundingValidated: true,
       }),
     };
+
+    if (params.auditCompleteness) {
+      let postAudit = params.auditCompleteness(preMarkdown);
+      if ((postAudit.contradictions?.length ?? 0) > 0) {
+        // Revert AI prose overrides on contradiction detection so hallucinated polarity never persists
+        preMarkdown.topicOverview = baseSummary.topicOverview;
+        preMarkdown.mainConcepts = baseSummary.mainConcepts;
+        preMarkdown.keyTakeaways = baseSummary.keyTakeaways;
+        postAudit = params.auditCompleteness(preMarkdown);
+      }
+      preMarkdown.validationReport = {
+        ...(baseSummary.validationReport || {
+          isComplete: true,
+          sectionsConsidered: 0,
+          sectionsCovered: 0,
+          classificationsCovered: 0,
+          missingTopics: [],
+          notes: [],
+        }),
+        ...postAudit,
+      };
+    }
 
     const markdown = params.renderMarkdown(preMarkdown);
     const updatedWordCount = markdown
@@ -923,6 +987,20 @@ export function validateAndFinalizeQuizQuestions(params: {
 
     if (cleanOptsRaw.some((o) => o.length === 0)) continue;
     if (new Set(cleanOptsRaw.map((o) => o.toLowerCase())).size !== 4) continue;
+    if (
+      cleanOptsRaw.some((o) =>
+        /^(?:all of the above|none of the above|both [a-d] and [a-d]|primary process|secondary mechanism|structural variant|control parameter)$/i.test(
+          o
+        )
+      )
+    ) {
+      continue;
+    }
+
+    const optWordCounts = cleanOptsRaw.map((o) => o.split(/\s+/).filter(Boolean).length);
+    const minOptW = Math.min(...optWordCounts);
+    const maxOptW = Math.max(...optWordCounts);
+    if (maxOptW > Math.max(7, minOptW * 3.8)) continue;
 
     // Resolve and synchronize correctOptionIndex and expectedAnswer
     let correctIdx =
@@ -939,12 +1017,15 @@ export function validateAndFinalizeQuizQuestions(params: {
     }
     if (correctIdx < 0 || correctIdx >= 4) continue;
 
+    if (/which academic term accurately completes the principle/i.test(cleanStem)) continue;
+    if (/(?:\.\.\.|…)/.test(cleanStem)) continue;
+
     // Anti-hallucination verification gate for document-grounded AI questions
     const stemTokens = contentTokens(cleanStem);
     if (params.groundingMode === 'document' && params.sourceCorpusTokens && params.sourceCorpusTokens.size > 0) {
       const combinedTokens = contentTokens(`${cleanStem} ${cleanOptsRaw[correctIdx]}`);
       const { containment } = tokenSimilarity(combinedTokens, params.sourceCorpusTokens);
-      if (containment < 0.18 && combinedTokens.size >= 4) {
+      if (containment < 0.22 && combinedTokens.size >= 4) {
         continue;
       }
     }
@@ -988,8 +1069,11 @@ export function validateAndFinalizeQuizQuestions(params: {
         : params.defaultTopicTag;
 
     const cleanExplanation = stripSummarySourceAndPageRefs(
-      String(raw.explanation || `The correct answer is ${cleanOptsRaw[correctIdx]}.`)
+      String(raw.explanation || '')
     ).trim();
+    if (cleanExplanation.length < 16 || /^Key property of /i.test(cleanExplanation)) {
+      continue;
+    }
 
     const formatted: QuizQuestion = {
       id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
@@ -1029,7 +1113,7 @@ export function validateAndFinalizeQuizQuestions(params: {
   }));
 }
 
-function parseAiQuizBatch(
+export function parseAiQuizBatch(
   rawJsonText: string,
   defaultTopicTag: string,
   defaultBand: QuizCognitiveBand
@@ -1060,7 +1144,7 @@ function parseAiQuizBatch(
       correctIdx = opts.slice(0, 4).findIndex((o) => o.toLowerCase() === caLower);
     }
     if (correctIdx < 0 || correctIdx > 3) {
-      correctIdx = 0;
+      continue;
     }
 
     const rawBand = String(item.cognitiveBand || '').toLowerCase() as QuizCognitiveBand;
@@ -1068,6 +1152,9 @@ function parseAiQuizBatch(
 
     const rawCat = String(item.questionCategory || '').toLowerCase() as QuizQuestionCategory;
     const questionCategory = QUESTION_CATEGORY_SET.has(rawCat) ? rawCat : 'conceptual';
+
+    const rawExpl = typeof item.explanation === 'string' ? item.explanation.trim() : '';
+    if (rawExpl.length < 14) continue;
 
     out.push({
       id: `ai-q-${idx + 1}`,
@@ -1078,10 +1165,7 @@ function parseAiQuizBatch(
       correctOptionIndex: correctIdx,
       expectedAnswer: opts[correctIdx],
       maxMarks: 1,
-      explanation:
-        typeof item.explanation === 'string' && item.explanation.trim().length > 5
-          ? item.explanation.trim()
-          : `The verified answer is ${opts[correctIdx]}.`,
+      explanation: rawExpl,
       topicTag:
         typeof item.topicTag === 'string' && item.topicTag.trim().length >= 2
           ? item.topicTag.trim()
@@ -1576,6 +1660,41 @@ export async function executeHybridAssessmentGeneration(params: {
 // 60/40 HYBRID CHAT & PERSONAL AI TUTOR EXECUTION ORCHESTRATION
 // ============================================================================
 
+/**
+ * Detects genuinely incomplete / cut-off LLM replies (unclosed code fences, truncated DIAGRAM tags,
+ * unclosed LaTeX display blocks, or dangling mid-phrase terminations) so callers can retry or sanitize.
+ */
+export function isConversationalReplyComplete(reply: string): boolean {
+  const clean = (reply || '').trim();
+  if (!clean) return false;
+
+  // Unclosed markdown code fence
+  const fenceMatches = clean.match(/```/g);
+  if (fenceMatches && fenceMatches.length % 2 !== 0) {
+    return false;
+  }
+
+  // Unclosed display math fence $$...$$
+  const displayMathMatches = clean.match(/\$\$/g);
+  if (displayMathMatches && displayMathMatches.length % 2 !== 0) {
+    return false;
+  }
+
+  // Incomplete [[DIAGRAM:... block that never closed with ]]
+  const lastDiagramIdx = clean.lastIndexOf('[[DIAGRAM:');
+  if (lastDiagramIdx >= 0 && !clean.slice(lastDiagramIdx).includes(']]')) {
+    return false;
+  }
+
+  // Unclosed inline bold/bracket or dangling clause on longer responses
+  const tail = clean.slice(-40);
+  if (clean.length > 100 && /(?:\*\*|[,;:([]|[-—]\s*|\b(?:and|or|because|which|that|such as|including|where|when|while))\s*$/i.test(tail)) {
+    return false;
+  }
+
+  return true;
+}
+
 export function validateHybridConversationalReply(params: {
   reply: string;
   knowledgeSource: 'study_materials' | 'general_knowledge' | 'hybrid';
@@ -1585,6 +1704,12 @@ export function validateHybridConversationalReply(params: {
     .replace(/\[\[(?:CHAT|TUTOR)_META:[\s\S]*$/gi, '')
     .trim();
   if (!clean) return '';
+
+  // Strip any truncated trailing [[DIAGRAM:... marker that lacks a closing ]]
+  const lastDiagramIdx = clean.lastIndexOf('[[DIAGRAM:');
+  if (lastDiagramIdx >= 0 && !clean.slice(lastDiagramIdx).includes(']]')) {
+    clean = clean.slice(0, lastDiagramIdx).trim();
+  }
 
   // Deterministic anti-hallucination guard: if answered strictly from General Knowledge
   // without retrieved study passages, strip any accidentally hallucinated "(Page 3)" claims.
@@ -1707,6 +1832,7 @@ export async function generateStructuredAiOrVisionJson<T>(params: {
   jsonUserPrompt: string;
   maxTokens: number;
   responseSchema: Record<string, unknown>;
+  skipCache?: boolean;
 }): Promise<{ text: string; provider: string }> {
   const res = await executeHybridAiRotation({
     parts: params.parts,
@@ -1716,6 +1842,7 @@ export async function generateStructuredAiOrVisionJson<T>(params: {
     jsonMode: true,
     maxTokens: params.maxTokens,
     responseSchema: params.responseSchema,
+    skipCache: params.skipCache,
   });
   return { text: res.text, provider: res.provider };
 }
@@ -1725,6 +1852,7 @@ export async function generatePlainAiOrVisionText(params: {
   systemInstruction: string;
   textPrompt: string;
   maxTokens: number;
+  skipCache?: boolean;
 }): Promise<{ text: string; provider: string }> {
   const res = await executeHybridAiRotation({
     parts: params.parts,
@@ -1732,6 +1860,7 @@ export async function generatePlainAiOrVisionText(params: {
     geminiSystemInstruction: params.systemInstruction,
     userPrompt: params.textPrompt,
     maxTokens: params.maxTokens,
+    skipCache: params.skipCache,
   });
   return { text: res.text, provider: res.provider };
 }
@@ -1846,7 +1975,11 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
     knowledgeSource: 'study_materials' | 'general_knowledge' | 'hybrid';
     availablePages?: number[];
     emptyErrorMessage: string;
-    buildDonePayload: (cleanReply: string, meta: Partial<TMeta>, provider: string) => Record<string, unknown>;
+    buildDonePayload: (
+      cleanReply: string,
+      meta: Partial<TMeta>,
+      provider: string
+    ) => Record<string, unknown> | Promise<Record<string, unknown>>;
   }>;
 }): Promise<void> {
   const { res } = params;
@@ -1994,7 +2127,10 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
         throw new AiInvalidResponseError(prep.emptyErrorMessage);
       }
 
-      writeHybridSseEvent(res, 'done', prep.buildDonePayload(cleanText, meta, resolvedProvider));
+      const donePayload = await Promise.resolve(
+        prep.buildDonePayload(cleanText, meta, resolvedProvider)
+      );
+      writeHybridSseEvent(res, 'done', donePayload);
       res.end();
     }
   } catch (err: unknown) {

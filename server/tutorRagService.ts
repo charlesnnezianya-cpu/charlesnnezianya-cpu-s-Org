@@ -84,6 +84,7 @@ const TUTOR_FILLER_WORDS = new Set([
   'lecture', 'chapter', 'section', 'page', 'pages', 'according', 'does',
   'did', 'what', 'which', 'how', 'why', 'full', 'complete', 'entire',
   'whole', 'intro', 'introduction', 'guide',
+  'first', 'second', 'third', 'fourth', 'fifth', 'last', 'one', 'ones',
 ]);
 
 const tutorRagCache = new Map<string, { result: TutorRagContextResult; expiresAt: number }>();
@@ -92,6 +93,63 @@ function extractTutorTopicKeywords(text: string, max = 10): string[] {
   const raw = extractKeywords(text, 24);
   const filtered = raw.filter((kw) => !TUTOR_FILLER_WORDS.has(kw));
   return filtered.slice(0, max);
+}
+
+/**
+ * Resolves ordinal or listed-item references (e.g., "explain the second step/concept")
+ * against headings, numbered list items, or bold concepts in the preceding Tutor reply.
+ */
+function extractTutorOrdinalEntity(
+  messageLower: string,
+  lastAssistantContent: string
+): string | null {
+  if (!lastAssistantContent) return null;
+
+  const ordinalMap: Array<[RegExp, number]> = [
+    [/\b(?:first|1st)\b/, 0],
+    [/\b(?:second|2nd)\b/, 1],
+    [/\b(?:third|3rd)\b/, 2],
+    [/\b(?:fourth|4th)\b/, 3],
+    [/\b(?:fifth|5th)\b/, 4],
+  ];
+
+  let targetIdx: number | null = null;
+  let isLast = false;
+  for (const [pat, idx] of ordinalMap) {
+    if (pat.test(messageLower)) {
+      targetIdx = idx;
+      break;
+    }
+  }
+  if (targetIdx === null && /\b(?:last one|final step|last step|final one|last type|last concept)\b/.test(messageLower)) {
+    isLast = true;
+  }
+  if (targetIdx === null && !isLast) return null;
+
+  const listedItems: string[] = [];
+  for (const rawLine of lastAssistantContent.split('\n')) {
+    const line = rawLine.trim();
+    const match =
+      line.match(/^(?:#{2,4}\s*)?(?:\d+[.)]|[-*])\s+\*{0,2}([^:*\n(]{3,70})\*{0,2}(?:\s*[:—-]|$)/) ||
+      line.match(/^#{2,4}\s+\d+[.)]\s+([^(\n]{3,70})$/);
+    if (match) {
+      const candidate = match[1].trim();
+      if (
+        !/^(topic introduction|learning objectives|core concepts|detailed subtopic breakdown|examples? & applications|knowledge check|lesson recap|suggested next topic|summary|overview)$/i.test(
+          candidate
+        )
+      ) {
+        listedItems.push(candidate);
+      }
+    }
+  }
+
+  if (listedItems.length === 0) return null;
+  if (isLast) return listedItems[listedItems.length - 1];
+  if (targetIdx !== null && targetIdx < listedItems.length) {
+    return listedItems[targetIdx];
+  }
+  return null;
 }
 
 function isTutorPassageRelevant(
@@ -147,6 +205,7 @@ export interface TutorPedagogicalAnalysis {
   pedagogicalAction: TutorPedagogicalAction;
   useStructuredLessonPlan: boolean;
   needsMultiPassageSynthesis: boolean;
+  resolvedFollowUpEntity: string | null;
   topicKeywords: string[];
   retrievalQuery: string;
   tutorPromptDirective: string;
@@ -247,6 +306,11 @@ export function analyzeTutorPedagogicalState(params: {
     );
 
   const msgKeywords = extractTutorTopicKeywords(cleanMsg, 8);
+  const resolvedFollowUpEntity =
+    params.history.length > 0 ? extractTutorOrdinalEntity(lower, lastAssistantMsg) : null;
+  const ordinalKeywords = resolvedFollowUpEntity
+    ? extractTutorTopicKeywords(resolvedFollowUpEntity, 5)
+    : [];
   const topicKeywordsFromTitle = extractTutorTopicKeywords(params.currentTopic || '', 5);
   const recentHistoryText = params.history
     .slice(-4)
@@ -258,11 +322,12 @@ export function analyzeTutorPedagogicalState(params: {
       : [];
 
   const mergedKeywords = Array.from(
-    new Set([...msgKeywords, ...topicKeywordsFromTitle, ...historyKeywords])
+    new Set([...ordinalKeywords, ...msgKeywords, ...topicKeywordsFromTitle, ...historyKeywords])
   ).slice(0, 12);
 
-  const retrievalQuery =
-    msgKeywords.length >= 3
+  const retrievalQuery = resolvedFollowUpEntity
+    ? `${cleanMsg} ${resolvedFollowUpEntity} ${topicKeywordsFromTitle.join(' ')}`.trim()
+    : msgKeywords.length >= 3
       ? `${cleanMsg} ${topicKeywordsFromTitle.join(' ')}`.trim()
       : `${cleanMsg} ${params.currentTopic || ''} ${mergedKeywords.join(' ')}`.trim();
 
@@ -333,8 +398,12 @@ Continue seamlessly from where the student stopped (Step ${params.currentStep ||
     default:
       tutorPromptDirective = `INTERACTIVE QUESTION DURING LESSON:
 Answer the student's specific question thoroughly like a patient academic instructor:
-- Explain processes and mechanisms in logical order, define unfamiliar terms, compare related concepts cleanly when relevant, and visually separate examples inside a > **Example:** block.
-- Connect your answer back to the active lesson seamlessly. Ask an understanding check only when helpful—do not overwhelm the student on every turn.`;
+- Explain processes and mechanisms in logical order, define unfamiliar terms, compare related concepts cleanly when relevant, and visually separate examples inside a > **Example:** block.${
+        resolvedFollowUpEntity
+          ? `\n- The student is specifically referring to "${resolvedFollowUpEntity}" from the previous explanation; explain it directly in depth without repeating unrelated earlier points.`
+          : ''
+      }
+- Connect your answer back to the active lesson seamlessly without repeating generic introductions or prior turns. Ask an understanding check only when helpful—do not overwhelm the student on every turn.`;
       break;
   }
 
@@ -342,6 +411,7 @@ Answer the student's specific question thoroughly like a patient academic instru
     pedagogicalAction,
     useStructuredLessonPlan,
     needsMultiPassageSynthesis,
+    resolvedFollowUpEntity,
     topicKeywords: mergedKeywords,
     retrievalQuery: retrievalQuery || cleanMsg,
     tutorPromptDirective,

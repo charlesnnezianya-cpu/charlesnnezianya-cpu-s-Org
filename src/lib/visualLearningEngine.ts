@@ -22,7 +22,7 @@ export interface CuratedEducationalVisual {
   conceptTitle: string;
   visualType: SummaryVisualType;
   modality: 'photography' | 'diagram';
-  resolution: '4K' | '2K' | '1K';
+  resolution: '4K' | '2K' | '1K' | 'HD' | 'Standard' | 'Vector';
   exactResolution: string;
   license: string;
   attribution: string;
@@ -56,8 +56,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Eukaryotic Cell Ultrastructure & Compartmentalization',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Educational Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/bio-eukaryotic-cell.jpg',
@@ -84,8 +84,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Mitochondrial Cristae & ATP Synthesis Architecture',
     visualType: 'diagram',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Educational Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/bio-mitochondria.jpg',
@@ -111,8 +111,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Chloroplast Microarchitecture & Photosynthetic Membranes',
     visualType: 'diagram',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Educational Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/bio-chloroplast.jpg',
@@ -138,8 +138,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'DNA Double Helix & Complementary Base-Pairing',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Educational Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/bio-dna-helix.jpg',
@@ -169,8 +169,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Four-Chambered Heart & Systemic/Pulmonary Circulation',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Anatomical Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/med-cardiac-heart.jpg',
@@ -196,8 +196,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Human Cerebral Cortex Functional Lobe Specialization',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Anatomical Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/med-cerebral-lobes.jpg',
@@ -224,8 +224,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'The Nephron: Glomerular Filtration & Tubule Reabsorption',
     visualType: 'diagram',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Anatomical Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/med-renal-nephron.jpg',
@@ -255,8 +255,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Molecular Orbitals & Covalent Electron Density Geometry',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Scientific Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/chem-molecular-orbitals.jpg',
@@ -282,8 +282,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Optical Prism Dispersion & Electromagnetic Wave Spectrum',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Scientific Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/phys-optics-waves.jpg',
@@ -313,8 +313,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Star-Forming Molecular Pillars & Ionized Nebula Cliffs',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Observatory Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/astro-carina-nebula.jpg',
@@ -340,8 +340,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Saturnian Ring Architecture & Gravitational Resonances',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Observatory Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/astro-saturn-rings.jpg',
@@ -371,8 +371,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Tectonic Subduction Zone & Magma Generation Dynamics',
     visualType: 'diagram',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Geological Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/geo-subduction-zone.jpg',
@@ -398,8 +398,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Sedimentary Stratigraphic Succession & Canyon Incision',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Field Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/geo-canyon-strata.jpg',
@@ -429,8 +429,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'The Rosetta Stone Trilingual Inscription (196 BCE)',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Archival Plate',
+    resolution: '1K',
+    exactResolution: '1200x896',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/hist-rosetta-stone.jpg',
@@ -456,8 +456,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'The Athenian Parthenon: Doric Peripteral Architecture',
     visualType: 'spatial_scene',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Archival Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/hist-parthenon-athens.jpg',
@@ -483,8 +483,8 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
     conceptTitle: 'Brunelleschi’s Double-Shell Masonry Dome Engineering',
     visualType: 'illustration',
     modality: 'photography',
-    resolution: '4K',
-    exactResolution: 'High-Resolution Architectural Plate',
+    resolution: '1K',
+    exactResolution: '1376x768',
     license: 'Open Academic Curriculum Asset',
     attribution: 'Brainstine Visual Learning Studio',
     imageUrl: '/edu-visuals/art-florence-duomo.jpg',
@@ -686,49 +686,57 @@ function buildTimelineCandidates(
     category?: string;
   }
 
+  const pushTagged = (
+    rawText: string,
+    section: SummaryVisualTargetSection,
+    index: number,
+    category?: string
+  ) => {
+    for (const part of rawText.split(/(?<=[.!?])\s+/)) {
+      if (part.trim().length >= 18) {
+        tagged.push({ text: part, section, index, category });
+      }
+    }
+  };
+
   const tagged: TaggedSentence[] = [];
   if (summary.topicOverview) {
-    summary.topicOverview
-      .split(/(?<=[.!?])\s+/)
-      .filter((s) => s.trim().length >= 18)
-      .forEach((s) => {
-        tagged.push({ text: s, section: 'overview', index: 0 });
-      });
+    pushTagged(summary.topicOverview, 'overview', 0);
   }
   (summary.processesAndMechanisms || []).forEach((proc, pIdx) => {
     proc.steps.forEach((step) => {
-      tagged.push({ text: step, section: 'processes', index: pIdx, category: proc.heading });
+      pushTagged(step, 'processes', pIdx, proc.heading);
     });
   });
   (summary.mainConcepts || []).forEach((concept, cIdx) => {
     concept.sourcePoints.forEach((pt) => {
-      tagged.push({ text: pt, section: 'concepts', index: cIdx, category: concept.heading });
+      pushTagged(pt, 'concepts', cIdx, concept.heading);
     });
     (concept.subsections || []).forEach((sub) => {
       sub.points.forEach((sp) => {
-        tagged.push({ text: sp, section: 'concepts', index: cIdx, category: sub.heading });
+        pushTagged(sp, 'concepts', cIdx, sub.heading);
       });
     });
   });
   (summary.characteristicsAndExplanations || []).forEach((grp) => {
     grp.points.forEach((pt) => {
-      tagged.push({ text: pt, section: 'overview', index: 0, category: grp.topic });
+      pushTagged(pt, 'overview', 0, grp.topic);
     });
   });
   (summary.importantDefinitions || []).forEach((def) => {
-    tagged.push({ text: `${def.term}: ${def.definition}`, section: 'overview', index: 0 });
+    pushTagged(`${def.term}: ${def.definition}`, 'overview', 0);
   });
   (summary.formulasOrFrameworks || []).forEach((f) => {
-    tagged.push({ text: `${f.name}: ${f.expressionOrStructure} ${f.usage}`, section: 'overview', index: 0 });
+    pushTagged(`${f.name}: ${f.expressionOrStructure} ${f.usage}`, 'overview', 0);
   });
   (summary.importantFacts || []).forEach((fact) => {
-    tagged.push({ text: fact, section: 'overview', index: 0 });
+    pushTagged(fact, 'overview', 0);
   });
   (summary.relevantExamples || []).forEach((ex) => {
-    tagged.push({ text: `${ex.title}: ${ex.example}`, section: 'overview', index: 0 });
+    pushTagged(`${ex.title}: ${ex.example}`, 'overview', 0);
   });
   (summary.keyTakeaways || []).forEach((tk) => {
-    tagged.push({ text: tk, section: 'overview', index: 0 });
+    pushTagged(tk, 'overview', 0);
   });
 
   const milestones: Array<TimelineMilestone & { section: SummaryVisualTargetSection; index: number }> = [];
@@ -1038,14 +1046,17 @@ function buildDataChartCandidates(
 
   for (const block of blocks) {
     const bySeries = new Map<string, ParsedMetric[]>();
-    for (const s of block.sentences) {
-      const extracted = extractMetricsFromSentence(s);
-      for (const m of extracted) {
-        const seriesKey = `${m.unitGroup}:${m.hasYearTag ? 'series' : 'cat'}`;
-        const list = bySeries.get(seriesKey) || [];
-        if (!list.some((existing) => existing.label.toLowerCase() === m.label.toLowerCase())) {
-          list.push(m);
-          bySeries.set(seriesKey, list);
+    for (const rawBlock of block.sentences) {
+      for (const s of rawBlock.split(/(?<=[.!?])\s+/)) {
+        if (s.trim().length < 8) continue;
+        const extracted = extractMetricsFromSentence(s);
+        for (const m of extracted) {
+          const seriesKey = `${m.unitGroup}:${m.hasYearTag ? 'series' : 'cat'}`;
+          const list = bySeries.get(seriesKey) || [];
+          if (!list.some((existing) => existing.label.toLowerCase() === m.label.toLowerCase())) {
+            list.push(m);
+            bySeries.set(seriesKey, list);
+          }
         }
       }
     }
@@ -1902,7 +1913,7 @@ export function isVisualAidRelevantToSummary(
 
   const titleScore = scoreVisualMatch(titleAndSubject, matchedCurated.matchPatterns) * 2;
   const bodyScore = scoreVisualMatch(bodyText, matchedCurated.matchPatterns);
-  return titleScore + bodyScore >= 2;
+  return titleScore + bodyScore >= 3 || (titleScore > 0 && bodyScore > 0);
 }
 
 /**
@@ -1990,9 +2001,13 @@ export function evaluateVisualLearningNeeds(
     .map((item) => {
       const titleScore = scoreVisualMatch(titleAndSubject, item.matchPatterns) * 2;
       const bodyScore = scoreVisualMatch(bodyText, item.matchPatterns);
-      return { item, score: titleScore + bodyScore };
+      return { item, titleScore, bodyScore, score: titleScore + bodyScore };
     })
-    .filter((entry) => entry.score >= minThreshold)
+    .filter(
+      (entry) =>
+        entry.score >= Math.max(3, minThreshold) ||
+        (entry.titleScore > 0 && entry.bodyScore > 0)
+    )
     .sort((a, b) => b.score - a.score)
     .slice(0, 2);
 
@@ -2117,8 +2132,8 @@ export function evaluateVisualLearningNeeds(
       })),
       aspectRatio: '16:9',
       imageDataUrl: '',
-      resolution: '4K',
-      exactResolution: 'Interactive Vector Visual',
+      resolution: 'Vector',
+      exactResolution: 'Interactive Vector Schematic',
       modelUsed: 'Brainstine Intelligent Visual Learning Engine',
       generatedAt: new Date().toISOString(),
       license: 'Native Algorithmic Vector Asset',

@@ -40,7 +40,6 @@ import {
 } from '../lib/supabase';
 import type {
   ActiveAssessmentSummary,
-  AssessmentBlueprint,
   GeneratedQuizPayload,
   MaterialSourceType,
   QuizAnswerCheckResponse,
@@ -92,31 +91,6 @@ const COGNITIVE_BAND_LABELS: Record<QuizCognitiveBand, string> = {
   application: 'Application',
   analysis: 'Analysis',
 };
-
-function computeClientBlueprint(questions: QuizQuestion[]): AssessmentBlueprint {
-  const topicCounts = new Map<string, number>();
-  const cognitiveMix: Record<QuizCognitiveBand, number> = {
-    knowledge: 0,
-    comprehension: 0,
-    application: 0,
-    analysis: 0,
-  };
-  for (const q of questions) {
-    const topic = getVisibleQuizTopicTag(q.topicTag) || 'Core Concepts';
-    topicCounts.set(topic, (topicCounts.get(topic) || 0) + 1);
-    const band: QuizCognitiveBand = q.cognitiveBand || 'comprehension';
-    if (band in cognitiveMix) {
-      cognitiveMix[band] += 1;
-    }
-  }
-  return {
-    totalQuestions: questions.length,
-    topics: Array.from(topicCounts.entries())
-      .map(([topic, count]) => ({ topic, count }))
-      .sort((a, b) => b.count - a.count),
-    cognitiveMix,
-  };
-}
 
 interface StoredQuizRecoveryPointer {
   sessionId: string;
@@ -178,7 +152,10 @@ interface QuizExamSystemProps {
   onConsumePreselection?: () => void;
   onMaterialAdded?: (material: StudyMaterialRecord) => void;
   onDataChanged: () => void;
-  onActiveAttemptChange?: (active: boolean) => void;
+  onActiveAttemptChange?: (
+    active: boolean,
+    meta?: { assessmentMode: QuizAssessmentMode | null; isTimed: boolean }
+  ) => void;
 }
 
 type ExamStage = 'setup' | 'instructions' | 'exam' | 'results';
@@ -225,6 +202,19 @@ export function QuizExamSystem({
   const [extractedUploadText, setExtractedUploadText] = useState<string>('');
   const [extractedUploadTitle, setExtractedUploadTitle] = useState<string>('');
   const [uploadedMaterialId, setUploadedMaterialId] = useState<string | null>(null);
+  const [pendingUploadMaterialSync, setPendingUploadMaterialSync] = useState<{
+    title: string;
+    materialType: MaterialSourceType;
+    fileName: string;
+    fileSize: number;
+    mimeType: string;
+    storagePath: string | null;
+    extractedText: string;
+    wordCount: number;
+    chunkCount: number;
+  } | null>(null);
+  const [uploadSyncNotice, setUploadSyncNotice] = useState<string | null>(null);
+  const [retryingUploadSync, setRetryingUploadSync] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -269,7 +259,6 @@ export function QuizExamSystem({
     deadlineAtMs?: number | null;
     requestedQuestionCount?: number;
     insufficientSourceNote?: string | null;
-    blueprint?: AssessmentBlueprint;
     questions: QuizQuestion[];
   } | null>(null);
   const [currentIdx, setCurrentIdx] = useState<number>(0);
@@ -424,7 +413,18 @@ export function QuizExamSystem({
   // Notify parent layout & protect against accidental browser refresh/close mid-attempt
   useEffect(() => {
     const isActive = stage === 'exam' && Boolean(activeQuiz) && !grading;
-    onActiveAttemptChange?.(isActive);
+    const isTimed = Boolean(
+      isActive &&
+        activeQuiz?.assessmentMode === 'exam' &&
+        activeQuiz?.timeLimitMinutes &&
+        activeQuiz.timeLimitMinutes > 0
+    );
+    onActiveAttemptChange?.(
+      isActive,
+      isActive
+        ? { assessmentMode: activeQuiz?.assessmentMode ?? null, isTimed }
+        : { assessmentMode: null, isTimed: false }
+    );
 
     if (!isActive) return;
 
@@ -440,7 +440,7 @@ export function QuizExamSystem({
 
   useEffect(() => {
     return () => {
-      onActiveAttemptChange?.(false);
+      onActiveAttemptChange?.(false, { assessmentMode: null, isTimed: false });
     };
   }, [onActiveAttemptChange]);
 
@@ -744,6 +744,8 @@ export function QuizExamSystem({
     setUploadFile(file);
     setUploadErrorMsg(null);
     setUploadSuccessMsg(null);
+    setUploadSyncNotice(null);
+    setPendingUploadMaterialSync(null);
     setExtractedUploadText('');
     setExtractedUploadTitle('');
     setUploadedMaterialId(null);
@@ -830,24 +832,45 @@ export function QuizExamSystem({
       setUploadProgress(100);
 
       if (user && isConfigured) {
+        const materialType = (extracted.materialType || validation.type || 'text') as MaterialSourceType;
+        const resolvedStoragePath = storagePath || stagedStoragePathRef.current;
         try {
           const savedMat = await createStudyMaterialRecord({
             userId: user.id,
             title: extracted.title,
-            materialType: extracted.materialType || validation.type || 'text',
+            materialType,
             fileName: preparedFile.name,
             fileSize: preparedFile.size,
             mimeType: extracted.mimeType || finalMime,
-            storagePath: storagePath || stagedStoragePathRef.current,
+            storagePath: resolvedStoragePath,
             extractedText: extracted.extractedText,
             wordCount: extracted.wordCount,
             chunkCount: extracted.chunkCount ?? 1,
           });
           setUploadedMaterialId(savedMat.id);
+          setPendingUploadMaterialSync(null);
+          setUploadSyncNotice(null);
           onMaterialAdded?.(savedMat);
           onDataChanged();
         } catch (dbErr) {
           console.warn('Material save notice:', dbErr);
+          setPendingUploadMaterialSync({
+            title: extracted.title,
+            materialType,
+            fileName: preparedFile.name,
+            fileSize: preparedFile.size,
+            mimeType: extracted.mimeType || finalMime,
+            storagePath: resolvedStoragePath,
+            extractedText: extracted.extractedText,
+            wordCount: extracted.wordCount,
+            chunkCount: extracted.chunkCount ?? 1,
+          });
+          setUploadSyncNotice(
+            `Text extracted and ready for quiz generation, though cloud library sync failed: ${sanitizeUserErrorMessage(
+              dbErr,
+              'saving your study material'
+            )}`
+          );
         }
       }
       quizUploadBufferRef.current = null;
@@ -862,6 +885,42 @@ export function QuizExamSystem({
     } finally {
       setUploading(false);
       setExtractingUpload(false);
+    }
+  };
+
+  const handleRetryUploadMaterialSync = async () => {
+    if (!user || !isConfigured || !pendingUploadMaterialSync || retryingUploadSync) return;
+    setRetryingUploadSync(true);
+    try {
+      const savedMat = await createStudyMaterialRecord({
+        userId: user.id,
+        title: pendingUploadMaterialSync.title,
+        materialType: pendingUploadMaterialSync.materialType,
+        fileName: pendingUploadMaterialSync.fileName,
+        fileSize: pendingUploadMaterialSync.fileSize,
+        mimeType: pendingUploadMaterialSync.mimeType,
+        storagePath: pendingUploadMaterialSync.storagePath,
+        extractedText: pendingUploadMaterialSync.extractedText,
+        wordCount: pendingUploadMaterialSync.wordCount,
+        chunkCount: pendingUploadMaterialSync.chunkCount,
+      });
+      setUploadedMaterialId(savedMat.id);
+      setPendingUploadMaterialSync(null);
+      setUploadSyncNotice(null);
+      setUploadSuccessMsg(
+        `Saved "${pendingUploadMaterialSync.title}" to your study library (${pendingUploadMaterialSync.wordCount.toLocaleString()} words ready).`
+      );
+      onMaterialAdded?.(savedMat);
+      onDataChanged();
+    } catch (err) {
+      setUploadSyncNotice(
+        `Cloud save still unavailable, though you can generate your quiz immediately: ${sanitizeUserErrorMessage(
+          err,
+          'saving your study material'
+        )}`
+      );
+    } finally {
+      setRetryingUploadSync(false);
     }
   };
 
@@ -962,7 +1021,6 @@ export function QuizExamSystem({
         timeLimitMinutes: generated.timeLimitMinutes ?? effectiveTimeLimit,
         requestedQuestionCount: generated.requestedQuestionCount ?? questionCount,
         insufficientSourceNote: generated.insufficientSourceNote ?? null,
-        blueprint: generated.blueprint ?? computeClientBlueprint(generated.questions),
         questions: generated.questions,
       });
     } catch (err: unknown) {
@@ -995,7 +1053,6 @@ export function QuizExamSystem({
     timeLimitMinutes: number | null;
     requestedQuestionCount?: number;
     insufficientSourceNote?: string | null;
-    blueprint?: AssessmentBlueprint;
     questions: QuizQuestion[];
   }) => {
     sessionTokenRef.current = quiz.sessionToken ?? null;
@@ -1028,7 +1085,6 @@ export function QuizExamSystem({
       timeLimitMinutes: number | null;
       requestedQuestionCount?: number;
       insufficientSourceNote?: string | null;
-      blueprint?: AssessmentBlueprint;
       questions: QuizQuestion[];
     },
     retake = false
@@ -1081,7 +1137,6 @@ export function QuizExamSystem({
         deadlineAtMs: started.deadlineAtMs,
         requestedQuestionCount: quiz.requestedQuestionCount,
         insufficientSourceNote: quiz.insufficientSourceNote,
-        blueprint: started.blueprint ?? quiz.blueprint ?? computeClientBlueprint(started.questions),
         questions: started.questions,
       };
       setActiveQuiz(startedQuizState);
@@ -1220,7 +1275,6 @@ export function QuizExamSystem({
         timeLimitMinutes: restored.timeLimitMinutes,
         startedAtMs: restored.startedAtMs,
         deadlineAtMs: restored.deadlineAtMs,
-        blueprint: restored.blueprint ?? computeClientBlueprint(restored.questions),
         questions: restored.questions,
       };
       setActiveQuiz(restoredQuizState);
@@ -1566,13 +1620,6 @@ export function QuizExamSystem({
       activeQuiz.assessmentMode === 'exam' &&
       Boolean(activeQuiz.timeLimitMinutes && activeQuiz.timeLimitMinutes > 0);
     const totalMarks = activeQuiz.questions.reduce((acc, q) => acc + (q.maxMarks || 1), 0);
-    const effectiveBlueprint = activeQuiz.blueprint ?? computeClientBlueprint(activeQuiz.questions);
-    const cognitiveOrder: Array<{ key: QuizCognitiveBand; label: string }> = [
-      { key: 'knowledge', label: 'Recall' },
-      { key: 'comprehension', label: 'Understanding' },
-      { key: 'application', label: 'Application' },
-      { key: 'analysis', label: 'Analysis' },
-    ];
 
     return (
       <div className="mx-auto max-w-3xl space-y-6">
@@ -1648,118 +1695,6 @@ export function QuizExamSystem({
             </div>
           </div>
 
-          {effectiveBlueprint.totalQuestions > 0 && (
-            <div className="mt-6 grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <div>
-                <h3 className="font-display text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                  Topic Coverage Blueprint
-                </h3>
-                <div className="mt-2.5 space-y-2">
-                  {effectiveBlueprint.topics.slice(0, 5).map((entry) => {
-                    const sharePct = Math.round(
-                      (entry.count / effectiveBlueprint.totalQuestions) * 100
-                    );
-                    return (
-                      <div key={entry.topic} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="truncate font-medium text-slate-800 dark:text-slate-200">
-                            {entry.topic}
-                          </span>
-                          <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                            {entry.count} ({sharePct}%)
-                          </span>
-                        </div>
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className="h-full rounded-full bg-[#1D4ED8] dark:bg-cyan-400"
-                            style={{ width: `${sharePct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <h3 className="font-display text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                  Cognitive Depth Distribution
-                </h3>
-                <div className="mt-2.5 space-y-2">
-                  {cognitiveOrder.map(({ key, label }) => {
-                    const count = effectiveBlueprint.cognitiveMix[key] || 0;
-                    const sharePct =
-                      effectiveBlueprint.totalQuestions > 0
-                        ? Math.round((count / effectiveBlueprint.totalQuestions) * 100)
-                        : 0;
-                    return (
-                      <div key={key} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-slate-800 dark:text-slate-200">
-                            {label}
-                          </span>
-                          <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                            {count} ({sharePct}%)
-                          </span>
-                        </div>
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className="h-full rounded-full bg-slate-700 dark:bg-slate-300"
-                            style={{ width: `${sharePct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="mt-5 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Assessment Guidelines
-            </h3>
-            <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed">
-              {isTimedExam ? (
-                <>
-                  <li>
-                    Navigate freely across questions, modify selections before submission, and mark
-                    uncertain items with <strong>Flag for Review</strong>.
-                  </li>
-                  <li>
-                    Answer keys remain strictly secured on the server until submission or expiry.
-                  </li>
-                  <li>
-                    Your {activeQuiz.timeLimitMinutes}-minute server-tracked countdown begins on
-                    click and auto-submits automatically at zero.
-                  </li>
-                </>
-              ) : (
-                <>
-                  <li>
-                    Select an option and click <strong>Check Answer</strong> to reveal verified
-                    feedback and an academic explanation immediately.
-                  </li>
-                  <li>
-                    Use the top progress strip or arrow keys to revisit earlier questions at your
-                    own pace.
-                  </li>
-                  <li>
-                    Quiz mode is untimed. Complete the final question to generate your full topic
-                    mastery report.
-                  </li>
-                </>
-              )}
-              <li>
-                Keyboard shortcuts: press <span className="font-mono">A</span>–
-                <span className="font-mono">D</span> (or <span className="font-mono">1</span>–
-                <span className="font-mono">4</span>) to select an option and arrow keys to move
-                between questions.
-              </li>
-            </ul>
-          </div>
-
           <div className="mt-6 flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <button
               type="button"
@@ -1816,7 +1751,8 @@ export function QuizExamSystem({
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
             <div className="min-w-0">
               <p className="text-xs font-semibold tracking-wide text-blue-700 select-none dark:text-cyan-400">
-                Quiz Mode · Immediate Feedback · {activeQuiz.difficulty.toUpperCase()}
+                Quiz Mode · Immediate Feedback ·{' '}
+                {activeQuiz.difficulty.charAt(0).toUpperCase() + activeQuiz.difficulty.slice(1)}
               </p>
               <h2 className="mt-0.5 truncate font-display text-base font-bold text-slate-900 select-none sm:text-lg dark:text-white">
                 {stripSourceFilenameFromTitle(activeQuiz.title)}
@@ -1853,7 +1789,7 @@ export function QuizExamSystem({
               />
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="grid grid-cols-5 gap-1.5 pt-1 sm:grid-cols-10">
               {activeQuiz.questions.map((q, idx) => {
                 const isCur = idx === currentIdx;
                 const qFeedback = practiceFeedbackMap[q.id];
@@ -1869,7 +1805,7 @@ export function QuizExamSystem({
                       scheduleProgressSync(activeQuiz.sessionId, idx, answersMap, true);
                     }}
                     aria-label={`Jump to question ${idx + 1}`}
-                    className={`min-h-9 min-w-9 sm:min-h-0 sm:min-w-7 sm:h-7 rounded-md px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                    className={`min-h-10 sm:min-h-8 rounded-md px-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
                       isCur
                         ? 'bg-[#0F1E3D] text-white ring-2 ring-blue-500 ring-offset-1 dark:bg-blue-600 dark:ring-cyan-400 dark:ring-offset-slate-950'
                         : qFeedback
@@ -2169,7 +2105,8 @@ export function QuizExamSystem({
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
             <div className="min-w-0">
               <p className="text-xs font-semibold tracking-wide text-blue-700 select-none dark:text-cyan-400">
-                Timed Examination · {activeQuiz.difficulty.toUpperCase()}
+                Timed Examination ·{' '}
+                {activeQuiz.difficulty.charAt(0).toUpperCase() + activeQuiz.difficulty.slice(1)}
                 {flaggedCount > 0 ? ` · ${flaggedCount} Flagged` : ''}
               </p>
               <h2 className="mt-0.5 truncate font-display text-base font-bold text-slate-900 select-none sm:text-lg dark:text-white">
@@ -2474,18 +2411,24 @@ export function QuizExamSystem({
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-blue-300 bg-blue-100 dark:border-blue-700 dark:bg-blue-950" />
-                  Answered ({answeredCount})
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-amber-400 bg-amber-100 dark:border-amber-600 dark:bg-amber-950" />
-                  Flagged ({flaggedCount})
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-900" />
-                  Unanswered ({total - answeredCount})
-                </span>
+                {answeredCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-blue-300 bg-blue-100 dark:border-blue-700 dark:bg-blue-950" />
+                    Answered ({answeredCount})
+                  </span>
+                )}
+                {flaggedCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-amber-400 bg-amber-100 dark:border-amber-600 dark:bg-amber-950" />
+                    Flagged ({flaggedCount})
+                  </span>
+                )}
+                {total - answeredCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-900" />
+                    Unanswered ({total - answeredCount})
+                  </span>
+                )}
               </div>
             </div>
           </aside>
@@ -2642,7 +2585,8 @@ export function QuizExamSystem({
             <div>
               <p className="text-xs font-semibold tracking-wide text-blue-700 select-none dark:text-cyan-400">
                 {resultMeta.assessmentMode === 'exam' ? 'Exam Mode' : 'Practice Mode'} ·{' '}
-                {resultMeta.subjectArea} · {resultMeta.difficulty.toUpperCase()}
+                {resultMeta.subjectArea} ·{' '}
+                {resultMeta.difficulty.charAt(0).toUpperCase() + resultMeta.difficulty.slice(1)}
                 {resultMeta.createdAt
                   ? ` · ${new Date(resultMeta.createdAt).toLocaleString()}`
                   : ''}
@@ -2761,7 +2705,7 @@ export function QuizExamSystem({
 
           {topicInsights.length > 0 && (
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/40">
-              <h3 className="font-display text-xs font-semibold uppercase tracking-wide text-slate-700 select-none dark:text-slate-300">
+              <h3 className="font-display text-xs font-semibold text-slate-700 select-none dark:text-slate-300">
                 Topic-Level Mastery Breakdown
               </h3>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -3081,7 +3025,7 @@ export function QuizExamSystem({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
               }`}
             >
-              Saved ({quizzes.length})
+              {quizzes.length > 0 ? `Saved (${quizzes.length})` : 'Saved'}
             </button>
             <button
               type="button"
@@ -3097,7 +3041,7 @@ export function QuizExamSystem({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
               }`}
             >
-              Results ({attempts.length})
+              {attempts.length > 0 ? `Results (${attempts.length})` : 'Results'}
             </button>
           </div>
         </div>
@@ -3105,8 +3049,8 @@ export function QuizExamSystem({
         <SubjectVisualBanner
           visualKey="quiz"
           variant="compact"
-          title="Document-Grounded Quiz & Exam Studio"
-          subtitle="Build objective multiple-choice quizzes with immediate feedback or timed examinations backed by server-side grading."
+          title="Quizzes & Timed Exams"
+          subtitle="Create multiple-choice practice quizzes with instant feedback or timed exams with detailed answer explanations."
           className="mt-5"
         />
 
@@ -3397,23 +3341,36 @@ export function QuizExamSystem({
                               </p>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUploadFile(null);
-                              setExtractedUploadText('');
-                              setExtractedUploadTitle('');
-                              setUploadedMaterialId(null);
-                              setUploadSuccessMsg(null);
-                              setUploadErrorMsg(null);
-                              stagedStoragePathRef.current = null;
-                              if (fileInputRef.current) fileInputRef.current.value = '';
-                            }}
-                            className="inline-flex min-h-10 sm:min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
-                            <span>Remove</span>
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0 select-none">
+                            <button
+                              type="button"
+                              disabled={uploading || extractingUpload}
+                              onClick={() => fileInputRef.current?.click()}
+                              className="inline-flex min-h-10 sm:min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" aria-hidden="true" />
+                              <span>Replace</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUploadFile(null);
+                                setExtractedUploadText('');
+                                setExtractedUploadTitle('');
+                                setUploadedMaterialId(null);
+                                setPendingUploadMaterialSync(null);
+                                setUploadSyncNotice(null);
+                                setUploadSuccessMsg(null);
+                                setUploadErrorMsg(null);
+                                stagedStoragePathRef.current = null;
+                                if (fileInputRef.current) fileInputRef.current.value = '';
+                              }}
+                              className="inline-flex min-h-10 sm:min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
+                              <span>Remove</span>
+                            </button>
+                          </div>
                         </div>
 
                         {(uploading || extractingUpload) && (
@@ -3438,6 +3395,26 @@ export function QuizExamSystem({
                           <div className="mt-3 flex items-start gap-2 border-l-2 border-emerald-500 pl-3 py-1 text-xs text-emerald-700 dark:border-emerald-400 dark:text-emerald-300">
                             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                             <span>{uploadSuccessMsg}</span>
+                          </div>
+                        )}
+
+                        {uploadSyncNotice && (
+                          <div className="mt-3 flex flex-col gap-2 border-l-2 border-amber-500 pl-3 py-1 text-xs text-amber-800 sm:flex-row sm:items-center sm:justify-between dark:border-amber-400 dark:text-amber-200">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                              <span className="break-words">{uploadSyncNotice}</span>
+                            </div>
+                            {pendingUploadMaterialSync && user && isConfigured && (
+                              <button
+                                type="button"
+                                disabled={retryingUploadSync}
+                                onClick={() => void handleRetryUploadMaterialSync()}
+                                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap sm:self-auto dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/40"
+                              >
+                                <RefreshCw className={`h-3 w-3 ${retryingUploadSync ? 'animate-spin' : ''}`} aria-hidden="true" />
+                                <span>{retryingUploadSync ? 'Saving...' : 'Retry Cloud Save'}</span>
+                              </button>
+                            )}
                           </div>
                         )}
 

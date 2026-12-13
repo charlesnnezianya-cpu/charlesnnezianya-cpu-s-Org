@@ -306,29 +306,68 @@ function pickDistractorsFromPools(
   count = 3,
   forbiddenEntity = '',
   excludedEvidenceText = '',
-  skipEvidenceContainmentCheck = false
+  skipEvidenceContainmentCheck = false,
+  contextHint = ''
 ): string[] {
-  const chosen: string[] = [];
   const docEvidenceLower = excludedEvidenceText.toLowerCase();
+  const ansNorm = ucFirst(normalizeOptionSurface(correctAnswer));
+  const ansWords = ansNorm.toLowerCase().split(/\s+/).filter(Boolean).length;
+  const ctxTokens = contentTokens(`${contextHint} ${forbiddenEntity}`);
 
-  for (const pool of pools) {
+  const candidateMap = new Map<string, { text: string; score: number }>();
+
+  pools.forEach((pool, poolIdx) => {
+    const tierWeight = Math.max(4, 42 - poolIdx * 12);
     for (const raw of pool) {
-      if (chosen.length >= count) break;
       const cleaned = ucFirst(normalizeOptionSurface(raw));
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (candidateMap.has(key)) continue;
+
       if (
-        isOptionCompatible(
+        !isOptionCompatible(
           cleaned,
           correctAnswer,
-          chosen,
+          [],
           forbiddenEntity,
           docEvidenceLower,
           skipEvidenceContainmentCheck
         )
       ) {
-        chosen.push(cleaned);
+        continue;
       }
+
+      const optWords = key.split(/\s+/).filter(Boolean).length;
+      const wordPenalty = Math.abs(optWords - ansWords) * 4.5;
+      const charPenalty = Math.abs(cleaned.length - ansNorm.length) * 0.14;
+      const optTokens = contentTokens(cleaned);
+      let domainMatches = 0;
+      for (const tok of optTokens) {
+        if (ctxTokens.has(tok)) domainMatches += 1;
+      }
+      const domainBonus = Math.min(24, domainMatches * 8);
+      const score = tierWeight + domainBonus - wordPenalty - charPenalty;
+
+      candidateMap.set(key, { text: cleaned, score });
     }
+  });
+
+  const ranked = Array.from(candidateMap.values()).sort((a, b) => b.score - a.score);
+  const chosen: string[] = [];
+  for (const item of ranked) {
     if (chosen.length >= count) break;
+    if (
+      isOptionCompatible(
+        item.text,
+        correctAnswer,
+        chosen,
+        forbiddenEntity,
+        docEvidenceLower,
+        skipEvidenceContainmentCheck
+      )
+    ) {
+      chosen.push(item.text);
+    }
   }
 
   return chosen;
@@ -938,10 +977,10 @@ function independentlyVerifyCandidate(
   const cleanQ = cleanAcademicProse(cand.question, 290);
   if (cleanQ.length < 22 || !/[?]$/.test(cleanQ)) return null;
 
-  // Reject dangling fragments, PDF markers, or file references (allow intentional cloze blanks on cloze/quant questions)
-  const isClozeCandidate =
-    cand.idKey.startsWith('synth-concept:') || cand.idKey.startsWith('quant:');
+  // Reject dangling fragments, mechanical fill-in-the-blank prompts, PDF markers, or file references
+  const isClozeCandidate = cand.idKey.startsWith('quant:');
   if (
+    /accurately completes the principle/i.test(cleanQ) ||
     /(?:\.\.\.|…|\[Page|Page \d+|\.(?:pdf|docx?|txt)\b)/i.test(cleanQ) ||
     (!isClozeCandidate && /__/.test(cleanQ))
   ) {
@@ -1078,6 +1117,12 @@ function independentlyVerifyCandidate(
   if (cleanEvidence.length < 18) return null;
 
   const cleanWhy = cleanAcademicProse(cand.whyExplanation, 260) || cleanEvidence;
+  if (
+    cleanWhy.length < 18 ||
+    /^(?:Key property of|Alternatives such as)\b/i.test(cleanWhy)
+  ) {
+    return null;
+  }
 
   return {
     ...cand,
@@ -1089,12 +1134,15 @@ function independentlyVerifyCandidate(
   };
 }
 
+const PRINCIPLE_VERB_REGEX =
+  /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,5}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize|operates?|communicates?|occurs?|follows?|consists?|comprises?|involves?|exhibits?|demonstrates?|provides?|serves?|acts?|is driven by|is maintained by|is mediated by|is governed by|is characterized by|is caused by|is|are)\s+(.{18,145})$/i;
+
 function synthesizePrincipleQuestionFromUnit(
   unitText: string,
-  subjectArea: string,
+  _subjectArea: string,
   allDescriptions: string[],
-  allEntityNames: string[],
-  subjectPeers: string[],
+  _allEntityNames: string[],
+  _subjectPeers: string[],
   topicTag: string,
   pageNumber: number | null,
   salience: number,
@@ -1104,21 +1152,35 @@ function synthesizePrincipleQuestionFromUnit(
   const clean = cleanAcademicProse(stripBoilerplatePrefix(unitText), 175);
   if (clean.length < 34 || /[=→⇌]/.test(clean)) return null;
 
-  const subjVerbMatch = clean.match(
-    /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize)\s+(.{16,135})$/i
-  );
+  const subjVerbMatch = clean.match(PRINCIPLE_VERB_REGEX);
   if (subjVerbMatch) {
     const subj = subjVerbMatch[1].trim();
     const verb = subjVerbMatch[2].trim().toLowerCase();
     const predicate = cleanAcademicProse(subjVerbMatch[3], 130);
     if (
       subj.length >= 3 &&
-      predicate.length >= 16 &&
-      !/^(?:it|this|that|they|these|those|which|there)$/i.test(subj) &&
+      predicate.length >= 18 &&
+      !/^(?:it|this|that|they|these|those|which|there|such|however|moreover|consequently|additionally)$/i.test(subj) &&
       !/\bto$/i.test(subj)
     ) {
-      const answer = ucFirst(`${verb} ${lcFirstPreserveAcronyms(predicate)}`);
-      const distractors = pickDistractorsFromPools(answer, [allDescriptions], 3, subj, clean);
+      const isCopula = verb === 'is' || verb === 'are';
+      const normalizedPredicate = isCopula
+        ? predicate.replace(/^(?:a|an|the)\s+/i, (m) => m.toLowerCase())
+        : lcFirstPreserveAcronyms(predicate);
+      const answer = isCopula
+        ? ucFirst(normalizedPredicate)
+        : ucFirst(`${verb} ${normalizedPredicate}`);
+      if (answer.length < 18) return null;
+
+      const distractors = pickDistractorsFromPools(
+        answer,
+        [allDescriptions],
+        3,
+        subj,
+        clean,
+        false,
+        `${topicTag} ${clean}`
+      );
       if (distractors.length === 3) {
         return {
           idKey: `synth-sv:${fingerprint.slice(0, 32)}`,
@@ -1127,7 +1189,9 @@ function synthesizePrincipleQuestionFromUnit(
           optionKind: 'function_clause',
           topicTag,
           pageNumber,
-          question: `Within ${topicTag}, which mechanism or role accurately corresponds to ${subj}?`,
+          question: isCopula
+            ? `Within ${topicTag}, which description accurately characterizes ${subj}?`
+            : `Within ${topicTag}, which mechanism or role accurately corresponds to ${subj}?`,
           correctAnswer: answer,
           distractors,
           evidenceText: clean,
@@ -1137,57 +1201,6 @@ function synthesizePrincipleQuestionFromUnit(
           stemLeakGuard: predicate.length >= 12 ? predicate.slice(0, 18) : undefined,
         };
       }
-    }
-  }
-
-  const nouns = clean.match(/\b[A-Za-z][a-zA-Z-]{5,28}\b/g) || [];
-  let candidateTerm: string | null = null;
-  for (const ent of allEntityNames) {
-    if (ent.length < 4 || ent.length > 34) continue;
-    const esc = ent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const m = clean.match(new RegExp(`\\b(${esc})\\b`, 'i'));
-    if (m) {
-      const blankCheck = clean.replace(m[1], '_____');
-      if (!new RegExp(`\\b${esc}\\b`, 'i').test(blankCheck)) {
-        candidateTerm = m[1];
-        break;
-      }
-    }
-  }
-  if (!candidateTerm && nouns.length > 0) {
-    const pick = nouns.find((n) => tokens.has(n.toLowerCase()));
-    if (pick) candidateTerm = pick;
-  }
-
-  if (candidateTerm) {
-    const esc = candidateTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const masked = clean.replace(new RegExp(`\\b${esc}\\b`, 'i'), '_______');
-    const answerTerm =
-      candidateTerm === candidateTerm.toLowerCase() ? ucFirst(candidateTerm) : candidateTerm;
-    const distractors = pickDistractorsFromPools(
-      answerTerm,
-      [allEntityNames, subjectPeers],
-      3,
-      answerTerm,
-      clean
-    );
-    if (distractors.length === 3) {
-      return {
-        idKey: `synth-concept:${fingerprint.slice(0, 32)}:${answerTerm.toLowerCase()}`,
-        questionCategory: 'conceptual',
-        cognitiveBand: 'comprehension',
-        optionKind: 'entity_term',
-        topicTag,
-        pageNumber,
-        question: `Which academic term accurately completes the principle: "${masked}"?`,
-        correctAnswer: answerTerm,
-        distractors,
-        evidenceText: clean,
-        whyExplanation: `"${answerTerm}" completes this concept accurately: ${clean}.`,
-        factTokens: tokens,
-        salience: salience * 0.85,
-        stemLeakGuard: answerTerm,
-      };
     }
   }
 
@@ -1221,13 +1234,17 @@ function buildCandidatesFromProfile(
   const unitPredicateFallbacks: string[] = [];
   for (const u of profile.units.slice(0, 60)) {
     const cleanU = cleanAcademicProse(stripBoilerplatePrefix(u.formattedText), 160);
-    const m = cleanU.match(
-      /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,4}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize)\s+(.{16,135})$/i
-    );
+    const m = cleanU.match(PRINCIPLE_VERB_REGEX);
     if (m && !/\bto$/i.test(m[1].trim())) {
-      unitPredicateFallbacks.push(
-        ucFirst(`${m[2].toLowerCase()} ${lcFirstPreserveAcronyms(cleanAcademicProse(m[3], 130))}`)
-      );
+      const verb = m[2].toLowerCase();
+      const pred = cleanAcademicProse(m[3], 130);
+      if (pred.length >= 16) {
+        unitPredicateFallbacks.push(
+          verb === 'is' || verb === 'are'
+            ? ucFirst(pred)
+            : ucFirst(`${verb} ${lcFirstPreserveAcronyms(pred)}`)
+        );
+      }
     }
   }
 
@@ -1270,7 +1287,9 @@ function buildCandidatesFromProfile(
       ],
       3,
       def.term,
-      def.sourceText
+      def.sourceText,
+      false,
+      `${topicTag} ${cleanDef}`
     );
 
     if (termDistractors.length === 3) {
@@ -2153,7 +2172,10 @@ function buildCandidatesFromProfile(
       cleanCh,
       [allDescriptions, allStepActions],
       3,
-      ch.topic
+      ch.topic,
+      ch.statement,
+      false,
+      `${topicTag} ${ch.topic}`
     );
     if (chDistractors.length === 3) {
       candidates.push({
@@ -2167,7 +2189,8 @@ function buildCandidatesFromProfile(
         correctAnswer: cleanCh,
         distractors: chDistractors,
         evidenceText: ch.statement,
-        whyExplanation: `Key property of ${ch.topic}: ${cleanCh}.`,
+        whyExplanation: `${ch.topic} is characterized by ${lcFirstPreserveAcronyms(cleanCh)}.`,
+        contrastHint: `The alternative descriptions refer to distinct features elsewhere in ${topicTag} rather than ${ch.topic}.`,
         factTokens: contentTokens(ch.statement),
         salience: ch.salience * 1.08,
       });
@@ -2249,10 +2272,20 @@ function buildCandidatesFromProfile(
     if (cleanSent.length < 28) continue;
     const topicTag = cleanTopicLabel(unit.sectionHeading, profile.subjectArea);
 
-    if (unit.quantitiesUnits.length > 0 && !/[=→⇌]/.test(cleanSent)) {
+    const cleanSentWords = cleanSent.split(/\s+/).filter(Boolean).length;
+    if (
+      unit.quantitiesUnits.length > 0 &&
+      cleanSent.length >= 42 &&
+      cleanSentWords >= 6 &&
+      /^[A-Z]/.test(cleanSent) &&
+      !/^(?:It|This|That|These|Those|They|Such|Here)\b/.test(cleanSent) &&
+      !/[=→⇌()]/.test(cleanSent)
+    ) {
       const targetQty = unit.quantitiesUnits[0];
-      if (cleanSent.includes(targetQty)) {
-        const blanked = cleanSent.replace(targetQty, '_____');
+      const escapedQty = targetQty.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const qtyRegex = new RegExp(`\\b${escapedQty}(?:\\b|(?=%))`, 'i');
+      if (qtyRegex.test(cleanSent)) {
+        const blanked = cleanSent.replace(qtyRegex, '_____');
         const qtyDistractors = generateQuantityDistractors(targetQty, allDocQuantities);
         if (qtyDistractors.length === 3) {
           candidates.push({
@@ -2262,11 +2295,11 @@ function buildCandidatesFromProfile(
             optionKind: 'quantity_value',
             topicTag,
             pageNumber: unit.pageNumber,
-            question: `What quantitative value accurately completes this scientific relationship: "${blanked}"?`,
+            question: `In ${topicTag}, which quantitative value accurately completes this relationship: "${blanked}"?`,
             correctAnswer: targetQty,
             distractors: qtyDistractors,
             evidenceText: cleanSent,
-            whyExplanation: `The verified value is ${targetQty}: ${cleanSent}.`,
+            whyExplanation: `The source establishes the quantitative value ${targetQty} for this relationship (${cleanSent}).`,
             factTokens: unit.tokens,
             salience: unit.score * 1.15,
           });
@@ -2529,7 +2562,7 @@ function buildRichAcademicExplanation(
   let contrast = cand.contrastHint || '';
   if (!contrast) {
     if (cand.optionKind === 'entity_term') {
-      contrast = `Alternatives such as ${cand.distractors[0]} represent distinct concepts within ${subjectArea}.`;
+      contrast = `By contrast, ${cand.distractors[0]} and ${cand.distractors[1]} play distinct roles in ${cand.topicTag || subjectArea} rather than fulfilling this specific requirement.`;
     } else if (cand.optionKind === 'step_clause') {
       contrast = 'The remaining choices describe steps that occur at different points in the sequence.';
     } else if (cand.optionKind === 'formula_expr' || cand.optionKind === 'proportionality_phrase') {

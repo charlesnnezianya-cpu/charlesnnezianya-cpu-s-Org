@@ -64,6 +64,17 @@ import {
 import { generateHybridAssessmentQuestions } from './quizEngine.ts';
 import { generateHybridSummary } from './summaryEngine.ts';
 import {
+  generateRealisticEducationalVisual,
+  getVisualGenerationStatus,
+} from './imageGenerationEngine.ts';
+import {
+  auditHostHardwareForInference,
+  getRegisteredModelSpec,
+  AdaptiveExecutionRouter,
+  executeUniversalAiImageGeneration,
+} from './brainstineImageEngine.ts';
+import { HybridVisualEngine } from './universalVisualEngine.ts';
+import {
   buildChatRagContext,
   resolveAuthorizedUserFromBearer,
 } from './chatRagService.ts';
@@ -74,6 +85,7 @@ import {
   executeHybridStreamingTurn,
   generatePlainAiOrVisionText,
   generateStructuredAiOrVisionJson,
+  isConversationalReplyComplete,
   validateHybridConversationalReply,
 } from './hybridIntelligenceEngine.ts';
 import {
@@ -481,8 +493,8 @@ Core Presentation & Intelligence Rules:
 - Visual Diagrams: When—and ONLY when—a visual diagram genuinely clarifies a chronology, cycle, hierarchy, comparison, data chart, or labeled system, include ONE single-line diagram block on its own line:
   [[DIAGRAM:{"type":"process_flow","title":"...","subject":"...","caption":"...","nodes":[{"id":"n1","label":"...","sublabel":"...","detail":"..."}],"edges":[{"from":"n1","to":"n2","label":"..."}]}]]
   Supported types: "process_flow" (set "flowMode":"cycle"|"linear"|"branching"), "concept_map", "scientific_system", "cartesian_plot", "comparison_matrix", "timeline" ("timelineEvents":[{"id":"t1","dateLabel":"...","sortKey":1,"title":"...","detail":"..."}]), "data_chart" ("chartSpec":{"chartKind":"bar"|"trend"|"proportion","unit":"...","items":[{"id":"b1","label":"...","value":10,"formattedValue":"10%"}]}), "infographic". Never invent raw ASCII art when a structured table or [[DIAGRAM:...]] is clearer.
-- Continuity: Maintain seamless continuity with prior messages—resolve pronouns ("that", "it", "those") and ordinal references ("the second one", "the first type") directly from the preceding turn and retrieved sources.
 - Images: When an image is provided (or active in this conversation), inspect visible text, equations, diagrams, charts, or handwritten notes faithfully. Clearly note if blur, resolution, or cropping prevents confident reading—NEVER fabricate illegible text or values.
+- Complete Responses: Always finish your final sentence, bullet, table row, equation, and any [[DIAGRAM:...]] block cleanly before concluding.
 - KNOWLEDGE GROUNDING & INTEGRITY: You support two distinct knowledge sources: (A) the student's uploaded study materials (via retrieved passages below) and (B) general academic knowledge. Always prioritize retrieved study material passages with exact Document Title and Page references when relevant passages are provided, clearly separate general academic knowledge when supplementing missing details, honestly state when uploaded materials lack or only partially cover a requested detail, and NEVER fabricate citations or page numbers.${rag.documentContextPromptBlock}`;
 
   return { parts, systemInstruction, needsTitle: Boolean(body.needsTitle), rag };
@@ -590,9 +602,14 @@ Core Pedagogical Rules:
 - ${lengthGuidance}
 - ${modeGuide}
 - Step-by-Step Clarity: Break complex subjects into logical steps: define unfamiliar terminology clearly, explain processes in sequential order, compare related concepts cleanly with Markdown tables (| ... | ... |) when useful, format equations cleanly ($...$ or $$...$$), highlight essential ideas with > **Key Concept:**, visually separate worked examples or analogies with > **Example:**, and visually separate understanding checks with > **Knowledge Check:**.
-- Adaptive Personalization & Progression: Adapt pace and depth strictly from what the student demonstrated in THIS session's messages (simplify and re-explain from another angle if confused, advance smoothly if they answer checks accurately, provide deeper rigor or extra examples when asked). Build progressively on prior steps without repeating earlier explanations in full.
+- Adaptive Personalization & Progression: Adapt pace and depth strictly from what the student demonstrated in THIS session's messages (simplify and re-explain from another angle if confused, advance smoothly if they answer checks accurately, provide deeper rigor or extra examples when asked).${
+  recentHistory.length > 0
+    ? ' Maintain strict continuity with prior turns: resolve pronouns ("it", "that", "those") and ordinals ("the first/second/last one") automatically, and build forward cleanly WITHOUT repeating earlier turns or generic lesson introductions.'
+    : ''
+}
 - Mid-Lesson Questions & Continuation: Answer mid-lesson questions accurately and connect them smoothly back to where the student stopped so they can continue without losing progress.
-- Grounding & Honesty: Ground lessons firmly in the retrieved study material passages when available. When uploaded documents do not contain the answer, explicitly state that the material does not cover it before supplementing with clearly identified General Academic Knowledge. Never fabricate facts, citations, or page numbers.
+- Grounding & Honesty: Ground lessons firmly in the retrieved study material passages when available. Explicitly separate document-backed facts (with page citations) from supplementary **General Academic Knowledge** (such as analogies or broader context). When uploaded documents do not contain the answer, honestly say so before teaching with General Academic Knowledge. Never fabricate facts, citations, or page numbers.
+- Complete Responses: Always conclude your final sentence, list, table row, equation, and any [[DIAGRAM:...]] marker cleanly without cutting off mid-thought.
 - When a structured visual diagram genuinely clarifies a cycle, chronology/timeline, pathway, concept map, comparison, scientific system, infographic, or quantitative data chart, include ONE single-line diagram block on its own line:
   [[DIAGRAM:{"type":"process_flow","title":"...","subject":"...","caption":"...","nodes":[{"id":"n1","label":"...","sublabel":"..."}],"edges":[{"from":"n1","to":"n2"}]}]]
   Supported types: "process_flow", "concept_map", "scientific_system", "cartesian_plot", "comparison_matrix", "timeline", "data_chart", "infographic". Never draw crude ASCII boxes/arrows when a clean table or [[DIAGRAM:...]] communicates better.
@@ -2949,7 +2966,7 @@ export function createApiApp() {
         const chatSystemInstruction = `${systemInstruction}\n\nCRITICAL JSON FORMAT REQUIREMENT:\nYou must respond strictly with a valid JSON object matching this schema: {"suggestedTitle": "3 to 6 word academic title", "subjectArea": "Academic discipline", "reply": "Full Markdown-formatted academic answer"}`;
         const chatUserPrompt = `${textPrompt}\n\nRespond with a valid JSON object containing "suggestedTitle", "subjectArea", and "reply".`;
 
-        const resAI = await generateStructuredAiOrVisionJson({
+        let resAI = await generateStructuredAiOrVisionJson({
           parts,
           systemInstruction,
           jsonSystemInstruction: chatSystemInstruction,
@@ -2975,17 +2992,60 @@ export function createApiApp() {
           },
         });
 
-        const parsed = parseAiJsonResponse<{
+        let parsed = parseAiJsonResponse<{
           reply?: string;
           suggestedTitle?: string;
           subjectArea?: string;
         }>(resAI.text, 'generating the chat reply');
 
-        const reply = validateHybridConversationalReply({
+        let reply = validateHybridConversationalReply({
           reply: String(parsed.reply || ''),
           knowledgeSource: rag.knowledgeSource,
           availablePages,
         });
+        if (!reply || !isConversationalReplyComplete(reply)) {
+          const retryAI = await generateStructuredAiOrVisionJson({
+            parts,
+            systemInstruction,
+            jsonSystemInstruction: chatSystemInstruction,
+            jsonUserPrompt: `${chatUserPrompt}\n\nIMPORTANT: Deliver a complete, finished response without truncating mid-sentence or leaving any block open.`,
+            maxTokens: 2800,
+            skipCache: true,
+            responseSchema: {
+              type: CONVERSATION_SCHEMA_TYPE.OBJECT,
+              properties: {
+                suggestedTitle: {
+                  type: CONVERSATION_SCHEMA_TYPE.STRING,
+                  description: 'Concise 3-6 word academic title for this conversation.',
+                },
+                subjectArea: {
+                  type: CONVERSATION_SCHEMA_TYPE.STRING,
+                  description: 'Academic discipline (e.g., Organic Chemistry, Calculus, Anatomy).',
+                },
+                reply: {
+                  type: CONVERSATION_SCHEMA_TYPE.STRING,
+                  description: 'Full Markdown-formatted academic answer.',
+                },
+              },
+              required: ['suggestedTitle', 'subjectArea', 'reply'],
+            },
+          });
+          const retryParsed = parseAiJsonResponse<{
+            reply?: string;
+            suggestedTitle?: string;
+            subjectArea?: string;
+          }>(retryAI.text, 'retrying the chat reply');
+          const retryReply = validateHybridConversationalReply({
+            reply: String(retryParsed.reply || ''),
+            knowledgeSource: rag.knowledgeSource,
+            availablePages,
+          });
+          if (retryReply && (isConversationalReplyComplete(retryReply) || retryReply.length > reply.length)) {
+            resAI = retryAI;
+            parsed = retryParsed;
+            reply = retryReply;
+          }
+        }
         if (!reply) {
           throw new AiInvalidResponseError(
             'The AI returned an empty chat reply. Your message has been preserved—please try again.'
@@ -3019,18 +3079,36 @@ export function createApiApp() {
         });
       }
 
-      const resAI = await generatePlainAiOrVisionText({
+      let resAI = await generatePlainAiOrVisionText({
         parts,
         systemInstruction,
         textPrompt,
         maxTokens: 2500,
       });
 
-      const reply = validateHybridConversationalReply({
+      let reply = validateHybridConversationalReply({
         reply: resAI.text,
         knowledgeSource: rag.knowledgeSource,
         availablePages,
       });
+      if (!reply || !isConversationalReplyComplete(reply)) {
+        const retryAI = await generatePlainAiOrVisionText({
+          parts,
+          systemInstruction,
+          textPrompt: `${textPrompt}\n\nIMPORTANT: Provide a complete, finished response without stopping mid-sentence or leaving any block unclosed.`,
+          maxTokens: 2800,
+          skipCache: true,
+        });
+        const retryReply = validateHybridConversationalReply({
+          reply: retryAI.text,
+          knowledgeSource: rag.knowledgeSource,
+          availablePages,
+        });
+        if (retryReply && (isConversationalReplyComplete(retryReply) || retryReply.length > reply.length)) {
+          resAI = retryAI;
+          reply = retryReply;
+        }
+      }
       if (!reply) {
         throw new AiInvalidResponseError(
           'The AI returned an empty response. Your message has been preserved—please try again.'
@@ -3113,30 +3191,45 @@ export function createApiApp() {
           availablePages,
           emptyErrorMessage:
             'The AI returned an empty response. Your message has been preserved—please try again.',
-          buildDonePayload: (cleanReply, meta, provider) => ({
-            reply: cleanReply,
-            ...(needsTitle
-              ? {
-                  suggestedTitle: String(meta.suggestedTitle || 'Academic Study Chat').trim(),
-                  subjectArea: String(meta.subjectArea || 'General Studies').trim(),
-                }
-              : {}),
-            sources: rag.sources,
-            ragMeta: {
-              ...baseRagMeta,
-              hybridArchitecture: buildHybridArchitectureMeta({
-                provider,
-                aiApplied: true,
-                groundingMode:
-                  rag.knowledgeSource === 'study_materials'
-                    ? 'document'
-                    : rag.knowledgeSource === 'hybrid'
-                      ? 'hybrid'
-                      : 'general_knowledge',
-                groundingValidated: true,
-              }),
-            },
-          }),
+          buildDonePayload: (cleanReply, meta, provider) => {
+            const visualOutput = HybridVisualEngine.generateStructuredVisualSync(
+              textPrompt + '\n' + cleanReply,
+              String(meta.subjectArea || 'General Studies')
+            );
+            return {
+              reply: cleanReply,
+              ...(needsTitle
+                ? {
+                    suggestedTitle: String(meta.suggestedTitle || 'Academic Study Chat').trim(),
+                    subjectArea: String(meta.subjectArea || 'General Studies').trim(),
+                  }
+                : {}),
+              visualAid: visualOutput.specification.needsVisual && visualOutput.imageUrl ? {
+                visualType: visualOutput.visualType,
+                methodUsed: visualOutput.methodUsed,
+                title: visualOutput.title,
+                caption: visualOutput.caption,
+                imageUrl: visualOutput.imageUrl,
+                exactResolution: '1024x1024',
+                labels: visualOutput.specification.requiredLabels,
+              } : null,
+              sources: rag.sources,
+              ragMeta: {
+                ...baseRagMeta,
+                hybridArchitecture: buildHybridArchitectureMeta({
+                  provider,
+                  aiApplied: true,
+                  groundingMode:
+                    rag.knowledgeSource === 'study_materials'
+                      ? 'document'
+                      : rag.knowledgeSource === 'hybrid'
+                        ? 'hybrid'
+                        : 'general_knowledge',
+                  groundingValidated: true,
+                }),
+              },
+            };
+          },
         };
       },
     });
@@ -3160,7 +3253,7 @@ export function createApiApp() {
       const tutorUserPrompt = `${textPrompt}\n\nRespond with a valid JSON object containing "reply", "topicTitle", "subjectArea", "currentStageLabel", and "advanceStep".`;
       const maxTokens = rag.useStructuredLessonPlan ? 3200 : 2500;
 
-      const resAI = await generateStructuredAiOrVisionJson({
+      let resAI = await generateStructuredAiOrVisionJson({
         parts,
         systemInstruction,
         jsonSystemInstruction: tutorSystemInstruction,
@@ -3196,7 +3289,7 @@ export function createApiApp() {
         },
       });
 
-      const parsed = parseAiJsonResponse<{
+      let parsed = parseAiJsonResponse<{
         reply?: string;
         topicTitle?: string;
         subjectArea?: string;
@@ -3204,11 +3297,66 @@ export function createApiApp() {
         advanceStep?: boolean;
       }>(resAI.text, 'generating the tutoring lesson');
 
-      const reply = validateHybridConversationalReply({
+      let reply = validateHybridConversationalReply({
         reply: String(parsed.reply || ''),
         knowledgeSource: rag.knowledgeSource,
         availablePages,
       });
+      if (!reply || !isConversationalReplyComplete(reply)) {
+        const retryAI = await generateStructuredAiOrVisionJson({
+          parts,
+          systemInstruction,
+          jsonSystemInstruction: tutorSystemInstruction,
+          jsonUserPrompt: `${tutorUserPrompt}\n\nIMPORTANT: Finish the entire explanation, example, or knowledge check completely without cutting off mid-sentence or leaving any block open.`,
+          maxTokens: maxTokens + 300,
+          skipCache: true,
+          responseSchema: {
+            type: CONVERSATION_SCHEMA_TYPE.OBJECT,
+            properties: {
+              reply: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Well-formatted Markdown tutoring response.',
+              },
+              topicTitle: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Short clear title for this tutoring topic (3-6 words).',
+              },
+              subjectArea: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description: 'Academic subject area.',
+              },
+              currentStageLabel: {
+                type: CONVERSATION_SCHEMA_TYPE.STRING,
+                description:
+                  'Short label of the current learning stage (e.g., "Foundations & Core Principle", "Worked Example", "Applied Practice").',
+              },
+              advanceStep: {
+                type: CONVERSATION_SCHEMA_TYPE.BOOLEAN,
+                description:
+                  'True if the session progressed to a new conceptual step, false if clarifying/repeating current step.',
+              },
+            },
+            required: ['reply', 'topicTitle', 'subjectArea', 'currentStageLabel', 'advanceStep'],
+          },
+        });
+        const retryParsed = parseAiJsonResponse<{
+          reply?: string;
+          topicTitle?: string;
+          subjectArea?: string;
+          currentStageLabel?: string;
+          advanceStep?: boolean;
+        }>(retryAI.text, 'retrying the tutoring lesson');
+        const retryReply = validateHybridConversationalReply({
+          reply: String(retryParsed.reply || ''),
+          knowledgeSource: rag.knowledgeSource,
+          availablePages,
+        });
+        if (retryReply && (isConversationalReplyComplete(retryReply) || retryReply.length > reply.length)) {
+          resAI = retryAI;
+          parsed = retryParsed;
+          reply = retryReply;
+        }
+      }
       if (!reply) {
         throw new AiInvalidResponseError(
           'Personal AI Tutor returned an empty response. Your topic has been preserved—please try again.'
@@ -3300,33 +3448,174 @@ export function createApiApp() {
           availablePages,
           emptyErrorMessage:
             'Personal AI Tutor returned an empty response. Your message has been preserved—please try again.',
-          buildDonePayload: (cleanReply, meta, provider) => ({
-            reply: cleanReply,
-            topicTitle: String(meta.topicTitle || currentTopic || 'Tutoring Session').trim(),
-            subjectArea: String(meta.subjectArea || 'General Studies').trim(),
-            currentStageLabel: String(
-              meta.currentStageLabel || 'Guided Concept Exploration'
-            ).trim(),
-            advanceStep: Boolean(meta.advanceStep),
-            sources: rag.sources,
-            ragMeta: {
-              ...baseRagMeta,
-              hybridArchitecture: buildHybridArchitectureMeta({
-                provider,
-                aiApplied: true,
-                groundingMode:
-                  rag.knowledgeSource === 'study_materials'
-                    ? 'document'
-                    : rag.knowledgeSource === 'hybrid'
-                      ? 'hybrid'
-                      : 'general_knowledge',
-                groundingValidated: true,
-              }),
-            },
-          }),
+          buildDonePayload: (cleanReply, meta, provider) => {
+            const visualOutput = HybridVisualEngine.generateStructuredVisualSync(
+              textPrompt + '\n' + cleanReply,
+              String(meta.subjectArea || 'General Studies')
+            );
+            return {
+              reply: cleanReply,
+              topicTitle: String(meta.topicTitle || currentTopic || 'Tutoring Session').trim(),
+              subjectArea: String(meta.subjectArea || 'General Studies').trim(),
+              currentStageLabel: String(
+                meta.currentStageLabel || 'Guided Concept Exploration'
+              ).trim(),
+              advanceStep: Boolean(meta.advanceStep),
+              visualAid: visualOutput.specification.needsVisual && visualOutput.imageUrl ? {
+                visualType: visualOutput.visualType,
+                methodUsed: visualOutput.methodUsed,
+                title: visualOutput.title,
+                caption: visualOutput.caption,
+                imageUrl: visualOutput.imageUrl,
+                exactResolution: '1024x1024',
+                labels: visualOutput.specification.requiredLabels,
+              } : null,
+              sources: rag.sources,
+              ragMeta: {
+                ...baseRagMeta,
+                hybridArchitecture: buildHybridArchitectureMeta({
+                  provider,
+                  aiApplied: true,
+                  groundingMode:
+                    rag.knowledgeSource === 'study_materials'
+                      ? 'document'
+                      : rag.knowledgeSource === 'hybrid'
+                        ? 'hybrid'
+                        : 'general_knowledge',
+                  groundingValidated: true,
+                }),
+              },
+            };
+          },
         };
       },
     });
+  });
+
+  // --- Brainstine Universal AI Image Engine Internal Endpoints (Decoupled from student-facing tools) ---
+  app.get('/api/internal/image-engine/audit', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const hardware = auditHostHardwareForInference();
+    const registry = getRegisteredModelSpec();
+    return res.json({
+      hardware,
+      modelRegistry: {
+        architectureName: registry.architectureName,
+        baseModel: registry.baseGenerativeModel,
+        superResolutionModel: registry.superResolutionModel,
+        totalWeightsSizeMb: registry.totalWeightsSizeMb,
+        artifacts: registry.artifacts.map((a) => ({
+          component: a.component,
+          name: a.name,
+          fileSizeMb: a.fileSizeMb,
+          isDownloaded: a.isDownloaded,
+          license: a.license,
+        })),
+      },
+    });
+  });
+
+  app.post('/api/internal/image-engine/route', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const hardware = auditHostHardwareForInference();
+    const router = new AdaptiveExecutionRouter();
+    const decision = router.route(req.body || {}, hardware);
+    return res.json(decision);
+  });
+
+  app.post('/api/internal/image-engine/generate', async (req: Request, res: Response) => {
+    try {
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 500) : '';
+      if (!prompt) {
+        return res.status(400).json({ error: 'Prompt is required.' });
+      }
+      const outcome = await executeUniversalAiImageGeneration(prompt, {
+        device: req.body?.device,
+        seed: typeof req.body?.seed === 'number' ? req.body.seed : undefined,
+      });
+      return res.json(outcome);
+    } catch (err) {
+      return res.status(500).json({
+        status: 'NOT_EXECUTED',
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.get('/api/visuals/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(getVisualGenerationStatus());
+  });
+
+  app.post('/api/visuals/generate', async (req: Request, res: Response) => {
+    try {
+      const rate = checkAuthRateLimit(req, 'visual_generate', 12, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: 'Too many visual generation requests. Please wait a few minutes before retrying.',
+          retryAfterSeconds: rate.retryAfterSeconds,
+        });
+      }
+
+      if (getSupabaseServerConfig() && process.env.NODE_ENV === 'production') {
+        const caller = await resolveAuthorizedUserFromBearer(req.headers.authorization);
+        if (!caller) {
+          return res.status(401).json({
+            error: 'Authentication is required to generate on-demand visual aids.',
+          });
+        }
+      }
+
+      const body = (req.body || {}) as {
+        conceptTitle?: unknown;
+        subjectDiscipline?: unknown;
+        prompt?: unknown;
+        aspectRatio?: unknown;
+      };
+
+      const conceptTitle =
+        typeof body.conceptTitle === 'string' ? body.conceptTitle.trim().slice(0, 180) : '';
+      const subjectDiscipline =
+        typeof body.subjectDiscipline === 'string'
+          ? body.subjectDiscipline.trim().slice(0, 120)
+          : 'Academic Studies';
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 480) : '';
+      const aspectRatio =
+        body.aspectRatio === '4:3' || body.aspectRatio === '1:1' ? body.aspectRatio : '16:9';
+
+      if (conceptTitle.length < 3 && prompt.length < 6) {
+        return res.status(400).json({
+          error: 'Please provide a concept title or visual description to generate an educational visual.',
+        });
+      }
+
+      const status = getVisualGenerationStatus();
+      if (!status.configured) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(503).json({
+          configured: false,
+          code: 'visual_provider_unconfigured',
+          error:
+            status.reason ||
+            'On-demand realistic AI image generation is not configured on this server.',
+        });
+      }
+
+      const generated = await generateRealisticEducationalVisual({
+        conceptTitle: conceptTitle || prompt.slice(0, 120),
+        subjectDiscipline: subjectDiscipline || 'Academic Studies',
+        prompt: prompt || conceptTitle,
+        aspectRatio,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({
+        configured: true,
+        ...generated,
+      });
+    } catch (err: unknown) {
+      return sendSafeApiError(res, 'visuals.generate', err);
+    }
   });
 
   // Never let unknown /api/* requests fall through to HTML 404 or index.html
