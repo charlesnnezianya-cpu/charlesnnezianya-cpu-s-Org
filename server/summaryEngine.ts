@@ -2078,6 +2078,136 @@ export function generateExtractiveSummary(
 }
 
 /**
+ * Standalone completeness auditor comparing a generated (or edited) StructuredSummary
+ * against the source DocumentIntelligenceProfile & reconstructed KnowledgeHierarchy.
+ * Flags omitted classification members, unexplained categories, missing substantive sections,
+ * and omitted essential definitions/formulas.
+ */
+export function auditSummaryCompleteness(
+  profile: DocumentIntelligenceProfile,
+  summary: Pick<
+    StructuredSummary,
+    | 'topicOverview'
+    | 'mainConcepts'
+    | 'importantDefinitions'
+    | 'classificationsAndTypes'
+    | 'processesAndMechanisms'
+    | 'formulasOrFrameworks'
+    | 'importantFacts'
+    | 'keyTakeaways'
+  >
+): SummaryValidationReport & { missingCategories: string[] } {
+  const hierarchy = reconstructKnowledgeHierarchy(profile);
+  const notes: string[] = [];
+  const missingTopics: string[] = [];
+  const missingCategories: string[] = [];
+
+  const renderedTextCorpus = [
+    summary.topicOverview || '',
+    ...(summary.mainConcepts || []).flatMap((c) => [
+      c.heading,
+      ...(c.sourcePoints || []),
+      ...(c.subsections?.flatMap((s) => [
+        s.heading,
+        ...(s.points || []),
+        ...(s.nestedSubsections?.flatMap((n) => [n.heading, ...(n.points || [])]) ?? []),
+      ]) ?? []),
+    ]),
+    ...(summary.importantDefinitions || []).map((d) => `${d.term} ${d.definition}`),
+    ...(summary.classificationsAndTypes || []).flatMap((c) => [
+      c.topic,
+      ...c.types.map((t) => `${t.name} ${t.explanation}`),
+    ]),
+    ...(summary.processesAndMechanisms || []).flatMap((p) => [p.heading, ...p.steps]),
+    ...(summary.formulasOrFrameworks || []).map(
+      (f) => `${f.name} ${f.expressionOrStructure} ${f.usage}`
+    ),
+    ...(summary.importantFacts || []),
+    ...(summary.keyTakeaways || []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  // 1. Audit classifications & all members from the source document
+  let totalClassificationTypes = 0;
+  for (const cls of profile.classifications) {
+    const renderedGroup = (summary.classificationsAndTypes || []).find(
+      (g) => g.topic.toLowerCase() === cls.category.toLowerCase()
+    );
+    for (const member of cls.types) {
+      const escaped = member.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const memberRx = new RegExp(`\\b${escaped}\\b`, 'i');
+      const renderedType = renderedGroup?.types.find(
+        (t) => t.name.toLowerCase() === member.name.toLowerCase()
+      );
+      if (renderedType) {
+        totalClassificationTypes++;
+        if (isMissingTypeExplanation(renderedType.explanation)) {
+          missingCategories.push(`Unexplained category: ${member.name}`);
+          notes.push(`Category "${member.name}" lacks a substantive explanation.`);
+        }
+      } else if (renderedGroup) {
+        // Group exists in summary, but this specific classification member was dropped from group.types!
+        missingCategories.push(`Missing classification member: ${member.name} (under ${cls.category})`);
+        notes.push(`Omitted classification member "${member.name}" under "${cls.category}".`);
+      } else if (!memberRx.test(renderedTextCorpus)) {
+        missingCategories.push(`Missing classification member: ${member.name} (under ${cls.category})`);
+        notes.push(`Omitted classification member "${member.name}" under "${cls.category}".`);
+      }
+    }
+  }
+
+  // Also check any rendered classification types that still have the missing-explanation placeholder
+  for (const grp of summary.classificationsAndTypes || []) {
+    for (const t of grp.types) {
+      if (
+        isMissingTypeExplanation(t.explanation) &&
+        !missingCategories.some((mc) => mc.toLowerCase().includes(t.name.toLowerCase()))
+      ) {
+        missingCategories.push(`Unexplained category: ${t.name}`);
+        notes.push(`Category "${t.name}" under "${grp.topic}" is named without explanation.`);
+      }
+    }
+  }
+
+  // 2. Audit substantive topics in KnowledgeHierarchy
+  const coveredHeadings = new Set<string>([
+    ...(summary.mainConcepts || []).map((c) => c.heading.toLowerCase()),
+    ...(summary.classificationsAndTypes || []).map((c) => c.topic.toLowerCase()),
+    ...(summary.processesAndMechanisms || []).map((p) => p.heading.toLowerCase()),
+  ]);
+
+  let sectionsConsidered = 0;
+  let sectionsCovered = 0;
+  for (const topicNode of hierarchy.topics) {
+    if (topicNode.units.length === 0) continue;
+    sectionsConsidered++;
+    const lowerHeading = topicNode.heading.toLowerCase();
+    if (
+      coveredHeadings.has(lowerHeading) ||
+      Array.from(coveredHeadings).some(
+        (h) => h.includes(lowerHeading) || lowerHeading.includes(h)
+      )
+    ) {
+      sectionsCovered++;
+    } else if (topicNode.units.length >= 2) {
+      missingTopics.push(topicNode.heading);
+      notes.push(`Missing substantive topic: ${topicNode.heading}`);
+    }
+  }
+
+  return {
+    isComplete: missingTopics.length === 0 && missingCategories.length === 0,
+    sectionsConsidered,
+    sectionsCovered,
+    classificationsCovered: totalClassificationTypes,
+    missingTopics,
+    missingCategories,
+    notes,
+  };
+}
+
+/**
  * 60/40 Hybrid Summarization Engine:
  * 60% Deterministic Document Engine controls full extraction, hierarchy, definitions, formulas,
  * classifications, processes, completeness repair, and anti-hallucination validation.

@@ -2316,21 +2316,28 @@ function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassificat
   ) {
     text = text
       .replace(/^[A-Z][A-Za-z0-9\s'-]{2,48}:\s+(?=(?:There|The|Two|Three|Four|Five|Six|Seven)\b)/i, '')
+      .replace(/^(?:In|Under|Within|According to|From|Across|Throughout)\s+[A-Za-z0-9\s,'-]{3,65},\s+/i, '')
       .trim();
   }
+
+  const qualifierPhrase = `(?:\\s+(?:based on|according to|depending on|by|with respect to|in terms of)\\s+[A-Za-z0-9\\s,'-]{3,55})?`;
 
   const patterns: Array<{ regex: RegExp; categoryIdx: number; membersIdx: number }> = [
     // "There are two main types of problems: well-defined problems and ill-defined problems."
     {
-      regex:
-        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)?\s*(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|causes|principles|stages)\s+of\s+)([A-Za-z0-9\s'-]{3,54}?)(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,260}?)[.?!]?$/i,
+      regex: new RegExp(
+        `^(?:there\\s+(?:are|is)\\s+(?:several|many|\\d+|two|three|four|five|six|seven|eight)?\\s*(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\\s*(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|causes|principles|stages)\\s+of\\s+)([A-Za-z0-9\\s'-]{3,54}?)${qualifierPhrase}(?:\\s*:\\s*|\\s+(?:which\\s+are|namely|including|are)\\s+)(.{8,260}?)[.?!]?$`,
+        'i'
+      ),
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "There are three cloud deployment models: public cloud, private cloud, and hybrid cloud."
     {
-      regex:
-        /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\s*)([A-Za-z0-9\s'-]{3,54}?\s+(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|principles|stages|architectures|structures|frameworks|layers|patterns|styles|strategies))(?:\s*:\s*|\s+(?:which\s+are|namely|including|are)\s+)(.{8,260}?)[.?!]?$/i,
+      regex: new RegExp(
+        `^(?:there\\s+(?:are|is)\\s+(?:several|many|\\d+|two|three|four|five|six|seven|eight)\\s+(?:main|primary|major|basic|common|key|distinct|fundamental|core)?\\s*)([A-Za-z0-9\\s'-]{3,54}?\\s+(?:types|kinds|categories|classes|forms|groups|levels|models|approaches|methods|subtypes|variants|branches|elements|pillars|mechanisms|instruments|tools|factors|principles|stages|architectures|structures|frameworks|layers|patterns|styles|strategies))${qualifierPhrase}(?:\\s*:\\s*|\\s+(?:which\\s+are|namely|including|are)\\s+)(.{8,260}?)[.?!]?$`,
+        'i'
+      ),
       categoryIdx: 1,
       membersIdx: 2,
     },
@@ -2341,24 +2348,30 @@ function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassificat
       categoryIdx: 1,
       membersIdx: 2,
     },
-    // "Problem solving is classified/divided/grouped/falls into two types: A and B" or "... into A and B"
+    // "Synapses are divided into two fundamental types based on transmission mechanism: Chemical Synapses and Electrical Synapses"
     {
-      regex:
-        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:(?:is|are|can be)\s+(?:broadly\s+|commonly\s+)?(?:classified|divided|grouped|categorized|split|partitioned|organized|structured)|falls?)\s+into\s+(?:(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main\s+|primary\s+|major\s+|distinct\s+)?(?:types|classes|categories|forms|groups|branches|tiers|elements|levels)\s*(?::|—|–|,?\s+namely)\s*)?(.{8,260}?)[.?!]?$/i,
+      regex: new RegExp(
+        `^([A-Za-z0-9\\s'-]{3,54}?)\\s+(?:(?:is|are|can be)\\s+(?:broadly\\s+|commonly\\s+|generally\\s+)?(?:classified|divided|grouped|categorized|split|partitioned|organized|structured)|fall(?:s)?)\\s+into\\s+(?:(?:\\d+|two|three|four|five|six|seven|eight)\\s+(?:main\\s+|primary\\s+|major\\s+|distinct\\s+|fundamental\\s+|broad\\s+|basic\\s+)?(?:types|classes|categories|classifications|forms|groups|branches|tiers|elements|levels|models|paradigms|domains)${qualifierPhrase}\\s*(?::|—|–|,?\\s+namely)\\s*)?(.{8,260}?)[.?!]?$`,
+        'i'
+      ),
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "Monetary policy operates through / relies on / comprises three primary instruments: A, B, and C"
     {
-      regex:
-        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:operates?\s+(?:through|via)|relies?\s+on|employs?|uses?|deploys?|comprises?|consists?\s+of|rests?\s+on|requires?)\s+(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|key|core|fundamental|distinct)?\s*(?:types|classes|categories|elements|pillars|mechanisms|instruments|tools|factors|principles|methods|approaches|branches|components)\s*(?::|—|–|,?\s+namely)\s*(.{8,260}?)[.?!]?$/i,
+      regex: new RegExp(
+        `^([A-Za-z0-9\\s'-]{3,54}?)\\s+(?:operates?\\s+(?:through|via)|relies?\\s+on|employs?|uses?|deploys?|comprises?|consists?\\s+of|rests?\\s+on|requires?)\\s+(?:\\d+|two|three|four|five|six|seven|eight)\\s+(?:main|primary|major|key|core|fundamental|distinct)?\\s*(?:types|classes|categories|elements|pillars|mechanisms|instruments|tools|factors|principles|methods|approaches|branches|components)${qualifierPhrase}\\s*(?::|—|–|,?\\s+namely)\\s*(.{8,260}?)[.?!]?$`,
+        'i'
+      ),
       categoryIdx: 1,
       membersIdx: 2,
     },
     // "Modern democratic governance divides sovereign state power into three primary branches: A, B, and C."
     {
-      regex:
-        /^([A-Z][A-Za-z0-9\s'-]{3,54}?)\s+(?:divides?|splits?|partitions?|separates?|classifies?|groups?|categorizes?|breaks?\s+down)\s+(?:[A-Za-z0-9\s'-]{2,44}?\s+)?into\s+(?:\d+|two|three|four|five|six|seven|eight)\s+(?:main|primary|major|key|core|fundamental|distinct)?\s*(?:types|classes|categories|forms|groups|branches|tiers|elements|levels|pillars|phases|stages|components|mechanisms)\s*(?::|—|–|,?\s+namely)\s*(.{8,260}?)[.?!]?$/i,
+      regex: new RegExp(
+        `^([A-Za-z0-9\\s'-]{3,54}?)\\s+(?:divides?|splits?|partitions?|separates?|classifies?|groups?|categorizes?|breaks?\\s+down)\\s+(?:[A-Za-z0-9\\s'-]{2,44}?\\s+)?into\\s+(?:\\d+|two|three|four|five|six|seven|eight)\\s+(?:main|primary|major|key|core|fundamental|distinct)?\\s*(?:types|classes|categories|forms|groups|branches|tiers|elements|levels|pillars|phases|stages|components|mechanisms)${qualifierPhrase}\\s*(?::|—|–|,?\\s+namely)\\s*(.{8,260}?)[.?!]?$`,
+        'i'
+      ),
       categoryIdx: 1,
       membersIdx: 2,
     },
@@ -2423,7 +2436,7 @@ function buildDetailedClassifications(
     const intro = units[i];
     const introClean = stripBoilerplatePrefix(intro.formattedText);
     const colonLeadMatch = introClean.match(
-      /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main|primary|major|common|key)?\s*(?:types|kinds|categories|classes|forms|groups|subtypes|variants)\s+of\s+([A-Za-z0-9\s'-]{3,48})|([A-Z][A-Za-z0-9\s'-]{3,48})\s+(?:consists? of|comprises?|divides? into|(?:is|are)\s+(?:classified|divided|grouped|categorized)\s+into)\s+(?:several|many|\d+|two|three|four|five|six|seven)?\s*(?:main\s+)?(?:types|kinds|categories|classes|forms|groups))\s*:\s*$/i
+      /^(?:there\s+(?:are|is)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)?\s*(?:[A-Za-z-]+\s+){0,2}(?:types|kinds|categories|classifications|classes|forms|groups|subtypes|variants|models|architectures|paradigms|approaches|methods|strategies|frameworks|patterns)\s+of\s+([A-Za-z0-9\s'-]{3,48})|([A-Z][A-Za-z0-9\s'-]{3,48})\s+(?:consists?\s+of|comprises?|divides?\s+into|(?:is|are)\s+(?:broadly\s+|commonly\s+|generally\s+)?(?:classified|divided|grouped|categorized|organized)\s+into)\s+(?:several|many|\d+|two|three|four|five|six|seven|eight)?\s*(?:[A-Za-z-]+\s+){0,3}(?:types|kinds|categories|classifications|classes|forms|groups|models|architectures|paradigms|approaches|methods|strategies|frameworks|patterns))\s*:\s*$/i
     );
     if (!colonLeadMatch) continue;
     const catName = (colonLeadMatch[1] || colonLeadMatch[2] || '').trim();
@@ -2438,11 +2451,15 @@ function buildDetailedClassifications(
       if (intro.sectionHeading && child.sectionHeading && child.sectionHeading !== intro.sectionHeading) {
         break;
       }
-      if (!child.isBullet && !/^[A-Z][A-Za-z0-9\s'()-]{2,48}\s*(?::|—|–)\s+\S/.test(child.formattedText)) {
+      const rawChild = (child.text || child.formattedText).trim();
+      const isNumberedOrBulleted =
+        child.isBullet || /^(?:\d+[.)]\s+|[-*•]\s+)/.test(rawChild);
+      if (!isNumberedOrBulleted && !/^[A-Z][A-Za-z0-9\s'()-]{2,48}\s*(?::|—|–)\s+\S/.test(child.formattedText)) {
         if (memberNames.length >= 2) break;
         continue;
       }
-      const itemLead = child.formattedText.match(
+      const cleanChild = child.formattedText.replace(/^(?:\d+[.)]\s+|[-*•]\s+)/, '').trim();
+      const itemLead = cleanChild.match(
         /^([A-Z][A-Za-z0-9\s'()-]{2,48}?)(?:\s*:\s*|\s+[—–]\s+)(.{10,})$/
       );
       if (itemLead && itemLead[1].split(/\s+/).length <= 6) {
@@ -2450,12 +2467,23 @@ function buildDetailedClassifications(
         if (!seenM.has(mName.toLowerCase())) {
           seenM.add(mName.toLowerCase());
           memberNames.push(mName);
+          childFps.push(child.fingerprint);
         }
-      } else if (child.isBullet) {
-        const shortLead = child.formattedText.split(/[,.;—:]/)[0].trim();
-        if (shortLead.length >= 3 && shortLead.length <= 42 && !seenM.has(shortLead.toLowerCase())) {
+      } else if (isNumberedOrBulleted) {
+        // Extract subject noun phrase before main finite verb (e.g., "Public cloud platforms provide ..." -> "Public cloud platforms")
+        const subjectMatch = cleanChild.match(
+          /^([A-Z][A-Za-z0-9\s'-]{2,42}?)\s+(?:is|are|was|were|provides?|delivers?|bridges?|shares?|offers?|enables?|uses?|employs?|operates?|focuses?|involves?|requires?|consists?|represents?|allows?|supports?|creates?|handles?|processes?)\b/
+        );
+        const shortLead = (subjectMatch ? subjectMatch[1] : cleanChild.split(/[,.;—:]/)[0]).trim();
+        if (
+          shortLead.length >= 3 &&
+          shortLead.length <= 44 &&
+          shortLead.split(/\s+/).length <= 5 &&
+          !seenM.has(shortLead.toLowerCase())
+        ) {
           seenM.add(shortLead.toLowerCase());
           memberNames.push(shortLead);
+          childFps.push(child.fingerprint);
         }
       }
     }

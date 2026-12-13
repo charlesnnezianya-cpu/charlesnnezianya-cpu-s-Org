@@ -494,7 +494,7 @@ export async function buildTutorRagContext(params: {
     overviewUseKeywords: true,
   });
 
-  const { selectedResults, targetLimit, runningChars, highlights } = retrieval;
+  const { selectedResults, targetLimit, runningChars, highlights, intelligenceBundle } = retrieval;
 
   const sources: TutorRetrievedSource[] = selectedResults.map((res) => ({
     documentId: res.chunk.documentId,
@@ -542,10 +542,14 @@ export async function buildTutorRagContext(params: {
         ? `\n\nKEY DOCUMENT DEFINITIONS & FORMULAS:\n${highlights.map((h) => `- ${h}`).join('\n')}`
         : '';
 
+    const outlineBlock = intelligenceBundle?.outlineBlock || '';
+    const structuredKnowledgeBlock = intelligenceBundle?.structuredKnowledgeBlock || '';
+
     documentContextPromptBlock = `\n\nRETRIEVED STUDY MATERIAL PASSAGES (${selectedResults.length} excerpt${
       selectedResults.length === 1 ? '' : 's'
-    } from ${searchedTitles.length} searchable material${searchedTitles.length === 1 ? '' : 's'}):
-${passageBlocks}${highlightBlock}
+    } from ${searchedTitles.length} searchable material${searchedTitles.length === 1 ? '' : 's'}):${outlineBlock}
+
+${passageBlocks}${highlightBlock}${structuredKnowledgeBlock}
 
 DOCUMENT GROUNDING & CITATION RULES FOR TUTORING:
 1. Anchor your lesson in the retrieved study material passages above and cite the Document Title and Page reference inline (e.g., *(From "${

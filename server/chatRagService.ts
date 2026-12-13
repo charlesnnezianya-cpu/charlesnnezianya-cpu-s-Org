@@ -501,7 +501,7 @@ export async function buildChatRagContext(params: {
   let documentContextPromptBlock = '';
   let knowledgeSource: KnowledgeSourceMode = 'general_knowledge';
 
-  if (selectedResults.length > 0 && intelligenceBundle) {
+  if (selectedResults.length > 0) {
     knowledgeSource = 'study_materials';
     const orderedForPrompt = [...selectedResults].sort((a, b) => {
       if (a.chunk.documentId !== b.chunk.documentId) {
@@ -527,12 +527,14 @@ export async function buildChatRagContext(params: {
 
     const exampleTitle = sources[0].documentTitle;
     const examplePage = sources[0].pageNumber !== null ? `Page ${sources[0].pageNumber}` : 'Excerpt';
+    const outlineBlock = intelligenceBundle?.outlineBlock || '';
+    const structuredKnowledgeBlock = intelligenceBundle?.structuredKnowledgeBlock || '';
 
     documentContextPromptBlock = `\n\nRETRIEVED STUDY MATERIAL PASSAGES (${selectedResults.length} relevant excerpt${
       selectedResults.length === 1 ? '' : 's'
-    } across ${new Set(selectedResults.map((r) => r.chunk.pageNumber).filter((p) => p !== null)).size || 1} page(s) from ${searchedTitles.length} searchable material${searchedTitles.length === 1 ? '' : 's'}):${intelligenceBundle.outlineBlock}
+    } across ${new Set(selectedResults.map((r) => r.chunk.pageNumber).filter((p) => p !== null)).size || 1} page(s) from ${searchedTitles.length} searchable material${searchedTitles.length === 1 ? '' : 's'}):${outlineBlock}
 
-${passageBlocks}${intelligenceBundle.structuredKnowledgeBlock}
+${passageBlocks}${structuredKnowledgeBlock}
 
 STRICT GROUNDING & CITATION RULES FOR THESE PASSAGES:
 1. Base your answer directly on the retrieved passages and extracted document concepts above, synthesizing all relevant points across pages cleanly.
