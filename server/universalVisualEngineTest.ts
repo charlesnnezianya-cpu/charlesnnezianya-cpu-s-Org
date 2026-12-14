@@ -63,18 +63,29 @@ async function runUniversalVisualEngineTests() {
   assert.ok(svg.includes(sampleSpec.subject.toUpperCase()), 'Must include subject title');
   console.log(`Test 3 [Structured Educational SVG Renderer (1024x1024)]: PASS (${svg.length.toLocaleString()} characters of SVG markup)\n`);
 
-  // Test 4: Hybrid Visual Engine Generation Workflow
+  // Test 4: Hybrid Visual Engine Generation Workflow (Curated Plate Priority + Fallback SVG)
   const hybridOutput = await HybridVisualEngine.generateVisual(
     'Explain the human heart chambers, ventricles, and aorta blood circulation.',
     'Cardiovascular System'
   );
   assert.equal(hybridOutput.specification.discipline, 'medicine_anatomy');
-  assert.ok(hybridOutput.svgContent || hybridOutput.imageUrl, 'Must produce either SVG markup or image URL');
-  assert.equal(hybridOutput.methodUsed, 'structured_svg_render');
+  assert.equal(hybridOutput.visualType, 'anatomical_illustration');
+  assert.ok(hybridOutput.imageUrl && hybridOutput.imageUrl.includes('/edu-visuals/med-cardiac-heart.jpg'), 'Must serve curated heart plate');
+  assert.equal(hybridOutput.methodUsed, 'retrieval');
+
+  // Verify bespoke SVG rendering path directly (e.g. Computer Motherboard)
+  const moboOutput = await HybridVisualEngine.generateVisual(
+    'What are the parts of a computer motherboard?',
+    'Computer Hardware'
+  );
+  assert.equal(moboOutput.specification.discipline, 'computer_science');
+  assert.equal(moboOutput.specification.visualSubType, 'computer_motherboard');
+  assert.equal(moboOutput.methodUsed, 'structured_svg_render');
+  assert.ok(moboOutput.svgContent && moboOutput.svgContent.includes('viewBox="0 0 1024 1024"'));
+
   console.log(`Test 4 [Hybrid Visual Generation Workflow]: PASS`);
-  console.log(`  -> Method Used: ${hybridOutput.methodUsed}`);
-  console.log(`  -> Visual Type: ${hybridOutput.visualType}`);
-  console.log(`  -> Caption: ${hybridOutput.caption}\n`);
+  console.log(`  -> Heart Method Used: ${hybridOutput.methodUsed} (${hybridOutput.imageUrl})`);
+  console.log(`  -> Motherboard Method Used: ${moboOutput.methodUsed} (${moboOutput.visualType})\n`);
 
   // Test 5: Fallback behavior for conversational/non-visual queries
   const fallbackOutput = await HybridVisualEngine.generateVisual('Hello, can you help me study today?');

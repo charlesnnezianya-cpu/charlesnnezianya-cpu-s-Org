@@ -64,6 +64,13 @@ import type {
   StudySummaryRecord,
 } from '../types/brainstine';
 import { stripUnsupportedDisplaySymbols } from '../lib/scientificFormatter';
+import {
+  extractMessageVisualAids,
+  migrateCachedMessageVisuals,
+  rehydrateMessagesWithCachedVisuals,
+  saveMessageVisualsToCache,
+  toSummaryVisualAid,
+} from '../lib/visualAidMapper';
 import { notifyChatbotReply } from '../lib/pushNotifications';
 import { AcademicContentRenderer } from './AcademicContentRenderer';
 import { SummaryVisualBlock } from './SummaryVisualBlock';
@@ -75,6 +82,8 @@ import {
 } from './SnapPhotoControl';
 import { SubjectVisualBanner } from './SubjectVisualBanner';
 import chatbotHeroImage from '../assets/images/ai_chatbot_humanoid_robot_1795861207608.jpg';
+
+const CHAT_VISUALS_CACHE_KEY = 'brainstine_chat_visuals_v1';
 
 interface AiChatWorkspaceProps {
   materials: StudyMaterialRecord[];
@@ -335,7 +344,7 @@ export function AiChatWorkspace({
           : Promise.resolve(null),
       ]);
       if (activeSessionIdRef.current !== session.id) return;
-      setMessages(loaded);
+      setMessages(rehydrateMessagesWithCachedVisuals(CHAT_VISUALS_CACHE_KEY, loaded));
       if (restoredImage) {
         setActiveSessionImage(restoredImage);
       }
@@ -635,6 +644,14 @@ export function AiChatWorkspace({
         messages: targetMessages.map((m) => {
           const uploadedSrc =
             m.localPreviewUrl || (m.image_path ? signedImageUrls[m.image_path] : undefined);
+          const msgVisuals = extractMessageVisualAids(m).map((vis) => ({
+            url: vis.imageUrl,
+            caption: vis.caption || vis.title,
+          }));
+          const imageSources = [
+            ...(uploadedSrc ? [{ url: uploadedSrc, caption: 'Attached Study Image' }] : []),
+            ...msgVisuals,
+          ];
           return {
             role: m.role,
             content: m.content,
@@ -643,9 +660,7 @@ export function AiChatWorkspace({
               documentTitle: s.documentTitle,
               pageNumber: s.pageNumber,
             })),
-            imageSources: uploadedSrc
-              ? [{ url: uploadedSrc, caption: 'Attached Study Image' }]
-              : [],
+            imageSources,
           };
         }),
       });
@@ -760,6 +775,8 @@ export function AiChatWorkspace({
         subjectArea?: string;
         sources?: ChatRetrievedSource[];
         ragMeta?: ChatRagMeta;
+        visualAid?: AiMessageRecord['visualAid'];
+        visualAids?: AiMessageRecord['visualAids'];
       }>({
         url: '/api/ai/chat/stream',
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
@@ -815,7 +832,8 @@ export function AiChatWorkspace({
 
       const sessionSnapshotId = activeSessionIdRef.current;
       const finalAssistantId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const visualAidPayload = (data as Record<string, unknown>).visualAid as AiMessageRecord['visualAid'] | undefined;
+      const visualAidsPayload = extractMessageVisualAids(data);
+      saveMessageVisualsToCache(CHAT_VISUALS_CACHE_KEY, finalAssistantId, visualAidsPayload);
       const finalAssistantMsg: AiMessageRecord = {
         id: finalAssistantId,
         session_id: sessionSnapshotId || 'local',
@@ -826,7 +844,8 @@ export function AiChatWorkspace({
         image_mime: null,
         action_tag: options?.explanationStyle || options?.imageAction || null,
         created_at: new Date().toISOString(),
-        visualAid: visualAidPayload || null,
+        visualAid: visualAidsPayload[0] ?? null,
+        visualAids: visualAidsPayload,
       };
 
       // Commit the ONE final validated answer immediately and clear loading state before persistence
@@ -940,6 +959,13 @@ export function AiChatWorkspace({
               onActivityRecorded();
             }
 
+            const persistedAids = migrateCachedMessageVisuals(
+              CHAT_VISUALS_CACHE_KEY,
+              finalAssistantId,
+              savedAssistantMsg.id,
+              visualAidsPayload
+            );
+
             if (sessionEpochRef.current === turnEpoch) {
               setMessages((prev) =>
                 prev.map((m) => {
@@ -947,7 +973,11 @@ export function AiChatWorkspace({
                     return { ...savedUserMsg, localPreviewUrl: outgoingImage?.previewUrl };
                   }
                   if (m.id === finalAssistantId) {
-                    return savedAssistantMsg;
+                    return {
+                      ...savedAssistantMsg,
+                      visualAid: persistedAids[0] ?? null,
+                      visualAids: persistedAids,
+                    };
                   }
                   return m;
                 })
@@ -1430,31 +1460,20 @@ export function AiChatWorkspace({
                       ) : (
                         <>
                           <AcademicContentRenderer content={msg.content} collapsibleSections />
-                          {msg.visualAid && (
-                            <div className="mt-4">
-                              <SummaryVisualBlock
-                                visual={{
-                                  id: `chat-visual-${msg.id}`,
-                                  targetSection: 'concepts',
-                                  conceptTitle: msg.visualAid.title,
-                                  subjectDiscipline: msg.visualAid.visualType,
-                                  visualType: 'illustration',
-                                  necessityReason: msg.visualAid.caption,
-                                  visualScore: 0.95,
-                                  caption: msg.visualAid.caption,
-                                  generationPrompt: msg.visualAid.title,
-                                  verifiedLabels: (msg.visualAid.labels || []).map((l) => ({ label: l, detail: 'Key component' })),
-                                  aspectRatio: '16:9',
-                                  imageDataUrl: msg.visualAid.imageUrl,
-                                  resolution: '1K',
-                                  exactResolution: msg.visualAid.exactResolution || '1024x1024',
-                                  modelUsed: 'Brainstine Universal Visual Learning Engine',
-                                  generatedAt: new Date().toISOString(),
-                                  modality: msg.visualAid.imageUrl.startsWith('data:image/svg+xml') ? 'diagram' : 'photography',
-                                }}
-                              />
-                            </div>
-                          )}
+                          {(() => {
+                            const messageVisuals = extractMessageVisualAids(msg);
+                            if (messageVisuals.length === 0) return null;
+                            return (
+                              <div className="mt-4 w-full space-y-4">
+                                {messageVisuals.map((vis, vIdx) => (
+                                  <SummaryVisualBlock
+                                    key={`${msg.id}-visual-${vIdx}`}
+                                    visual={toSummaryVisualAid(vis, `chat-visual-${msg.id}-${vIdx}`)}
+                                  />
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {(() => {
                             const ragInfo = messageRagById[msg.id];
                             if (!ragInfo) return null;

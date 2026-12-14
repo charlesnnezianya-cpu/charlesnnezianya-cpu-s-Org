@@ -7,6 +7,7 @@ import {
   normalizeText,
   retrieveRelevantPassages,
   segmentParagraphs,
+  smartSentenceSplit,
 } from './documentEngine.ts';
 import {
   buildLatentTopicModel,
@@ -14,6 +15,11 @@ import {
   extractYakeKeyphrases,
   segmentUnitsByTopicDepth,
 } from './cognitiveNlp.ts';
+import { reconstructKnowledgeHierarchy } from './condensationEngine.ts';
+import {
+  UniversalVisualPlanner,
+  StructuredEducationalRenderer,
+} from './universalVisualEngine.ts';
 
 function runDocumentEngineTests() {
   console.log('[DocumentEngine Test Suite] Starting validation tests...');
@@ -207,6 +213,86 @@ Quantum computing leverages quantum entanglement and quantum superposition for e
     `TextTiling + NMF should detect topic shifts cleanly (segments: ${segments.length})`
   );
   console.log('Test 11 [Deterministic NMF Topic Model & TextTiling Segmentation]: PASS');
+
+  // 12. Sentence Boundary Integrity with Scientific Units & Acronyms
+  const bioUnitsText =
+    'Normal fasting blood glucose is 5.5 mmol/L. It also stimulates cellular uptake of carbohydrates. Cellular energy is stored in ATP. Mitochondria synthesize ATP efficiently.';
+  const sentences = smartSentenceSplit(bioUnitsText);
+  assert.equal(sentences.length, 4, 'Must split into exactly 4 sentences without swallowing periods at mmol/L. or ATP.');
+  assert.ok(sentences[0].includes('5.5 mmol/L.'), 'Sentence 1 must retain 5.5 mmol/L.');
+  assert.ok(sentences[1].startsWith('It also'), 'Sentence 2 must begin with It also');
+  console.log('Test 12 [Sentence Boundary Integrity & Scientific Units]: PASS');
+
+  // 13. Subtopic Non-Promotion & Heading Hierarchy Preservation
+  const hierarchicalText = `[Page 1]
+# Computer Systems Architecture
+## Central Processing Unit
+The CPU executes instructions through fetch-decode-execute cycles.
+### Arithmetic Logic Unit
+The ALU performs integer arithmetic and bitwise logic operations.
+### Control Unit
+The control unit coordinates instruction flow and bus signals.
+
+## Memory Hierarchy
+Registers provide the fastest access times inside the processor die.`;
+
+  const hierProfile = analyzeDocumentIntelligence(hierarchicalText, {
+    title: 'Computer Architecture Notes',
+  });
+  const hierarchy = reconstructKnowledgeHierarchy(hierProfile);
+  assert.equal(hierarchy.topics.length, 2, 'Must have exactly 2 main topics (CPU and Memory Hierarchy)');
+  const cpuTopic = hierarchy.topics.find((t) => t.heading.includes('Central Processing Unit'));
+  assert.ok(cpuTopic, 'CPU must be a main topic');
+  assert.ok(cpuTopic.subtopics.length >= 2, 'ALU and Control Unit must be subtopics under CPU, not promoted to root topics');
+  console.log('Test 13 [Subtopic Non-Promotion & Knowledge Hierarchy]: PASS');
+
+  // 14. Document Title Resolution (Meaningful Filename vs Generic Filename)
+  const genericDoc = `[Page 1]
+# Introduction to Database Systems
+Relational database management systems organize data into structured tables with primary and foreign keys.`;
+  const genericProfile = analyzeDocumentIntelligence(genericDoc, {
+    title: 'untitled_document.pdf',
+  });
+  assert.equal(genericProfile.title, 'Introduction to Database Systems', 'Generic filename should resolve to document title banner');
+
+  const namedDoc = `[Page 1]
+## Light Reactions
+Photosynthesis converts solar photons into chemical energy.`;
+  const namedProfile = analyzeDocumentIntelligence(namedDoc, {
+    title: 'Photosynthesis_Lecture_02.pdf',
+  });
+  assert.equal(namedProfile.title, 'Photosynthesis Lecture 02', 'Meaningful filename must not be replaced by subsection heading');
+  console.log('Test 14 [Document Title Resolution]: PASS');
+
+  // 15. Space-Aligned PDF Comparison Table Parsing
+  const rawSpaceTable = `Comparing Classical Mechanics and Special Relativity
+Aspect              Classical Mechanics          Special Relativity
+Space and Time      Absolute and independent     Relative spacetime continuum
+Speed of Light      Variable across frames       Invariant c in all inertial frames
+Mass                Constant invariant scalar    Relativistic energy-momentum`;
+  const { tables: parsedTables } = extractStructuredTablesAndCleanText(rawSpaceTable);
+  assert.ok(parsedTables.length >= 1, 'Must detect multi-space aligned comparison table');
+  assert.equal(parsedTables[0].headers.length, 3, 'Must extract 3 column headers');
+  assert.ok(parsedTables[0].rows.length >= 3, 'Must extract all comparison rows');
+  console.log('Test 15 [Multi-Space Aligned Table Extraction]: PASS');
+
+  // 16. Universal Visual Relevance (Discipline-Aware Selection)
+  const osSpec = UniversalVisualPlanner.planVisual(
+    'What is an operating system and how does a kernel schedule processes?',
+    'Computer Science'
+  );
+  assert.notEqual(osSpec.visualSubType, 'computer_motherboard', 'OS kernel question must not plan a motherboard');
+  const osSvg = StructuredEducationalRenderer.renderSvg(osSpec);
+  assert.ok(!osSvg.includes('LGA Socket') && !osSvg.includes('DDR5 Memory DIMM'), 'OS visual must not render motherboard hardware components');
+
+  const moboSpec = UniversalVisualPlanner.planVisual(
+    'Describe the computer motherboard components, CPU socket, PCIe slots, and VRM.',
+    'Computer Hardware'
+  );
+  assert.equal(moboSpec.visualSubType, 'computer_motherboard', 'Explicit motherboard prompt must plan motherboard');
+  const moboSvg = StructuredEducationalRenderer.renderSvg(moboSpec);
+  assert.ok(moboSvg.includes('CPU SOCKET') || moboSvg.includes('VRM HEATSINK'), 'Motherboard prompt must render motherboard SVG');
+  console.log('Test 16 [Universal Visual Relevance & Anti-Hardware Slop]: PASS');
 
   console.log('[DocumentEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
   return true;

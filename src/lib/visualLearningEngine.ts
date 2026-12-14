@@ -48,10 +48,10 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
   {
     id: 'bio-eukaryotic-cell-ultrastructure',
     matchPatterns: [
-      /\b(eukaryot\w*|cell structure|organelle|cytoplasm|cell nucleus|endoplasmic reticulum|golgi|lysosome|animal cell)\b/i,
+      /\b(eukaryot\w*|human cell|animal cell|cell structure|structure of (?:a |an |the )?cell|parts of (?:a |an |the )?cell|organelle|cytoplasm|cell nucleus|endoplasmic reticulum|golgi|lysosome|plasma membrane)\b/i,
     ],
     allowedSubjects: ['Biology', 'Medicine & Anatomy', 'General Studies'],
-    requiredAnchorPattern: /\b(eukaryot\w*|organelle|cytoplasm|endoplasmic reticulum|golgi apparatus|lysosome|cell membrane)\b/i,
+    requiredAnchorPattern: /\b(eukaryot\w*|human cell|animal cell|cell structure|structure of (?:a |an |the )?cell|parts of (?:a |an |the )?cell|organelle|cytoplasm|endoplasmic reticulum|golgi apparatus|lysosome|cell membrane|plasma membrane)\b/i,
     discipline: 'Cellular Biology',
     conceptTitle: 'Eukaryotic Cell Ultrastructure & Compartmentalization',
     visualType: 'illustration',
@@ -161,10 +161,10 @@ export const CURATED_EDUCATIONAL_VISUALS: CuratedEducationalVisual[] = [
   {
     id: 'med-heart-circulation',
     matchPatterns: [
-      /\b(cardiac|cardiovascular|pulmonary circulation|systemic circulation|atrium|ventricle|aorta|heart chamber|systol\w*|diastol\w*|myocard\w*|tricuspid|mitral)\b/i,
+      /\b(human heart|heart anatomy|cardiac|cardiovascular|pulmonary circulation|systemic circulation|atrium|ventricle|aorta|heart chamber|systol\w*|diastol\w*|myocard\w*|tricuspid|mitral)\b/i,
     ],
     allowedSubjects: ['Medicine & Anatomy', 'Biology'],
-    requiredAnchorPattern: /\b(cardiac|cardiovascular|atrium|ventricle|aorta|myocard\w*|pulmonary artery|vena cava)\b/i,
+    requiredAnchorPattern: /\b(human heart|heart anatomy|cardiac|cardiovascular|atrium|ventricle|aorta|myocard\w*|pulmonary artery|vena cava)\b/i,
     discipline: 'Cardiovascular Physiology',
     conceptTitle: 'Four-Chambered Heart & Systemic/Pulmonary Circulation',
     visualType: 'illustration',
@@ -1863,10 +1863,32 @@ function isSubjectCompatibleWithCuratedVisual(
   }
 
   if (!isGenericSubject) {
-    const exactSubjectAllowed = visual.allowedSubjects.some(
-      (allowed) => allowed.toLowerCase() === normalizedSubject.toLowerCase()
-    );
-    if (!exactSubjectAllowed) {
+    const subjLower = normalizedSubject.toLowerCase();
+    const subjectSynonyms: Array<{ canonical: string; pattern: RegExp }> = [
+      { canonical: 'Medicine & Anatomy', pattern: /\b(medicine|medical|anatomy|cardiology|cardiovascular|physiology|neurology|neuroscience|renal|nephrology|pathology|health|clinical)\b/i },
+      { canonical: 'Biology', pattern: /\b(biology|biological|cell biology|botany|zoology|genetics|microbiology|biochemistry|plant|ecology|life science)\b/i },
+      { canonical: 'Chemistry', pattern: /\b(chemistry|chemical|organic|inorganic|biochemistry|molecular)\b/i },
+      { canonical: 'Physics', pattern: /\b(physics|optics|astrophysics|astronomy|cosmology|quantum|mechanics|planetary)\b/i },
+      { canonical: 'Geology & Earth Science', pattern: /\b(geology|earth science|geography|geophysics|environmental|stratigraphy|tectonics)\b/i },
+      { canonical: 'History & Governance', pattern: /\b(history|ancient|archaeology|classical|civilization|governance|humanities)\b/i },
+      { canonical: 'Literature & Humanities', pattern: /\b(literature|arts|architecture|renaissance|humanities)\b/i },
+      { canonical: 'Psychology', pattern: /\b(psychology|cognitive|neuroscience)\b/i },
+    ];
+
+    const matchedCanonicals = subjectSynonyms
+      .filter((entry) => entry.pattern.test(subjLower))
+      .map((entry) => entry.canonical.toLowerCase());
+
+    const exactOrFamilyAllowed = visual.allowedSubjects.some((allowed) => {
+      const aLower = allowed.toLowerCase();
+      return (
+        aLower === subjLower ||
+        subjLower.includes(aLower) ||
+        aLower.includes(subjLower) ||
+        matchedCanonicals.includes(aLower)
+      );
+    });
+    if (!exactOrFamilyAllowed) {
       return false;
     }
   }

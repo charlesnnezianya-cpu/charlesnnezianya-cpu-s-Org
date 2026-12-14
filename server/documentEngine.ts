@@ -675,7 +675,7 @@ export function getOrBuildDocumentChunks(doc: IndexedDocumentRecord): DocumentCh
 /**
  * Normalizes and cleans raw document text (removes control characters, standardizes line breaks, trims whitespace).
  */
-export function normalizeText(text: string): string {
+export function normalizeTextPreservingColumns(text: string): string {
   if (!text || typeof text !== 'string') return '';
   return text
     .replace(/\r\n/g, '\n')
@@ -701,6 +701,14 @@ export function normalizeText(text: string): string {
     .replace(/[\u200B-\u200F\uFEFF\u2028\u2029]/g, '')
     .replace(/([A-Za-z]{2,})-[ \t]*\n[ \t]*([a-z]{2,})/g, '$1$2')
     .replace(/[\u0000-\u0008\u000B-\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+export function normalizeText(text: string): string {
+  const pre = normalizeTextPreservingColumns(text);
+  if (!pre) return '';
+  return pre
     .replace(/[ \t]+/g, ' ')
     .replace(/\n[ \t]+/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
@@ -859,17 +867,55 @@ export function chunkDocumentText(
       } else {
         if (currentBuffer) {
           pushBuffer(currentBuffer, currentHeading);
-          const tail = currentBuffer.slice(-overlapChars).trim();
+          const tailSentences = smartSentenceSplit(currentBuffer);
+          const tail =
+            tailSentences.length > 0 && tailSentences[tailSentences.length - 1].length <= overlapChars + 80
+              ? tailSentences[tailSentences.length - 1]
+              : '';
           currentHeading = para.heading;
-          currentBuffer = tail && !para.startsNewSection ? `${tail}\n\n${para.text}` : para.text;
+          currentBuffer =
+            tail && !para.startsNewSection && tail.length + para.text.length + 2 <= maxChunkChars
+              ? `${tail}\n\n${para.text}`
+              : para.text;
         } else {
-          let start = 0;
-          while (start < para.text.length) {
-            const end = Math.min(start + maxChunkChars, para.text.length);
-            const sub = para.text.slice(start, end).trim();
-            pushBuffer(sub, para.heading);
-            if (end >= para.text.length) break;
-            start = Math.max(0, end - overlapChars);
+          // Split oversized paragraph strictly at sentence boundaries (or whitespace fallback), never mid-word
+          const sentences = smartSentenceSplit(para.text);
+          if (sentences.length >= 2) {
+            let sentBuf = '';
+            let lastSent = '';
+            for (const s of sentences) {
+              if (sentBuf && sentBuf.length + s.length + 1 > maxChunkChars) {
+                pushBuffer(sentBuf, para.heading);
+                sentBuf =
+                  lastSent && lastSent.length <= overlapChars && lastSent.length + s.length + 1 <= maxChunkChars
+                    ? `${lastSent} ${s}`
+                    : s;
+              } else {
+                sentBuf = sentBuf ? `${sentBuf} ${s}` : s;
+              }
+              lastSent = s;
+            }
+            if (sentBuf) pushBuffer(sentBuf, para.heading);
+          } else {
+            let start = 0;
+            while (start < para.text.length) {
+              let end = Math.min(start + maxChunkChars, para.text.length);
+              if (end < para.text.length) {
+                const spaceBack = para.text.lastIndexOf(' ', end);
+                if (spaceBack > start + Math.floor(maxChunkChars * 0.55)) {
+                  end = spaceBack;
+                }
+              }
+              const sub = para.text.slice(start, end).trim();
+              pushBuffer(sub, para.heading);
+              if (end >= para.text.length) break;
+              const rawOverlapStart = Math.max(start + 1, end - overlapChars);
+              const spaceForward = para.text.indexOf(' ', rawOverlapStart);
+              start =
+                spaceForward > rawOverlapStart && spaceForward < end
+                  ? spaceForward + 1
+                  : rawOverlapStart;
+            }
           }
           currentBuffer = '';
         }
@@ -1430,11 +1476,16 @@ export function detectHeadingInfo(
     };
   }
 
-  // Single-level numbered topic headings: "1. Topic Name"
+  // Single-level numbered topic headings: "1. Topic Name" (only when NOT a list item in a consecutive enumeration)
   const simpleNumMatch = trimmed.match(/^\d+[.)]\s+([A-Z][A-Za-z0-9\s,&/()-]{2,64})$/);
+  const nextIsAdjacentListItem = Boolean(
+    nextLine && /^\s*(?:\d+[.)]|[-*•▪◦])\s+/.test(nextLine.trim())
+  );
   if (
     simpleNumMatch &&
-    !/\b(?:is|are|was|were|has|have|had|convert|produces|occurs|means|refers|includes?|consists?)\b/i.test(
+    !nextIsAdjacentListItem &&
+    !/[.!?;]$/.test(trimmed) &&
+    !/\b(?:is|are|was|were|has|have|had|will|can|may|convert|produces|occurs|means|refers|includes?|consists?|enables?|allows?|provides?|ensures?)\b/i.test(
       simpleNumMatch[1]
     ) &&
     simpleNumMatch[1].split(/\s+/).length <= 8
@@ -1500,7 +1551,8 @@ export function detectHeadingInfo(
     !/[a-z]/.test(trimmed) &&
     !/[.!?;=]$/.test(trimmed) &&
     trimmed.split(/\s+/).length >= 2 &&
-    trimmed.split(/\s+/).length <= 8
+    trimmed.split(/\s+/).length <= 8 &&
+    !/^(?:TABLE|FIGURE|FIG\.?|PAGE|COURSE|CODE)\b/i.test(trimmed)
   ) {
     const titleCased = trimmed
       .toLowerCase()
@@ -1520,10 +1572,11 @@ export function detectHeadingInfo(
   ) {
     const candidate = trimmed.slice(0, -1).trim();
     if (
-      !/^(?:note|example|formula|equation|reaction|warning|tip|page|step\s*\d+|figure\s*\d+|table\s*\d+)$/i.test(
+      !/^(?:note|example|formula|equation|reaction|warning|tip|page|step\s*\d+|figure\s*\d+|table\s*\d+|author|date|instructor|lecturer|course|course code|topic|title|department|university|semester|session|duration|time|source|reference|copyright|version|definition|answer|solution|output|input|scenario)$/i.test(
         candidate
       ) &&
-      !/^(?:there|these|those|the\s+(?:\d+|two|three|four|five|six|seven|following))\b/i.test(candidate) &&
+      !/^(?:there|these|those|this|the\s+(?:\d+|two|three|four|five|six|seven|following))\b/i.test(candidate) &&
+      !/\b(?:as follows|listed below|shown below)\b/i.test(candidate) &&
       !/\b(?:are|is|were|was|include|includes|consist|consists|comprise|comprises|follows?|divided|classified)\b/i.test(
         candidate
       )
@@ -1538,12 +1591,17 @@ export function detectHeadingInfo(
     trimmed.length >= 4 &&
     trimmed.length <= 64 &&
     !/[.!?,;=→⇌]$/.test(trimmed) &&
-    !/^[-*•]/.test(trimmed)
+    !/^[-*•|]/.test(trimmed) &&
+    !/^(?:Table|Figure|Fig\.?|Page|Slide|Step)\s+\d+\b/i.test(trimmed)
   ) {
     const words = trimmed.split(/\s+/);
     if (words.length >= 1 && words.length <= 8) {
       const capWords = words.filter((w) => /^[A-Z0-9(]/.test(w)).length;
+      const endsWithDanglingWord = /^(?:and|or|of|for|to|in|on|with|the|a|an|by|from|into)$/i.test(
+        words[words.length - 1]
+      );
       if (
+        !endsWithDanglingWord &&
         capWords >= Math.ceil(words.length * 0.65) &&
         !/\b(?:is|are|was|were|will|can|has|have|does|do)\b/.test(trimmed)
       ) {
@@ -1563,9 +1621,10 @@ export function smartSentenceSplit(paragraph: string): string[] {
   const protectedText = paragraph
     .replace(/(\d)\.(\d)/g, '$1__DEC_DOT__$2')
     .replace(
-      /\b(e\.g|i\.e|etc|vs|Dr|Prof|Fig|Eq|approx|ca|No|Vol|Ch|Sec|pH|sp|ssp)\./gi,
+      /\b(e\.g|i\.e|i\.a|etc|vs|cf|et al|Dr|Prof|Mr|Mrs|Ms|Fig|Eq|approx|ca|No|Vol|Ch|Sec|pH|sp|ssp|pp|Inc|Ltd|Corp|U\.S|U\.K|Ph\.D|M\.Sc|B\.Sc|B\.A|a\.m|p\.m|Jan|Feb|Mar|Apr|Aug|Sep|Sept|Oct|Nov|Dec)\./gi,
       (m) => m.replace(/\./g, '__ABBR_DOT__')
-    );
+    )
+    .replace(/(?<=[A-Z][a-z]{2,}\s+[A-Z])\.(?=\s+[A-Z][a-z]{2,})/g, '__ABBR_DOT__');
 
   return protectedText
     .split(/(?<=[.!?])\s+(?=[A-Z0-9("ΔαβγλμΣΩ])|(?<=[.!?]["”’)])\s+(?=[A-Z0-9(])/)
@@ -1576,7 +1635,7 @@ export function smartSentenceSplit(paragraph: string): string[] {
         .replace(/\s+/g, ' ')
         .trim()
     )
-    .filter((s) => s.length >= 12);
+    .filter((s) => (/[=→⇌]/.test(s) ? s.length >= 6 : s.length >= 10));
 }
 
 interface ParsedPageSegment {
@@ -2629,6 +2688,20 @@ function buildDetailedClassifications(
           }
         }
 
+        // Guard against leaking unrelated chapters/topics via generic member substrings
+        const sameSection =
+          !cls.sectionHeading ||
+          !u.sectionHeading ||
+          u.sectionHeading.toLowerCase() === cls.sectionHeading.toLowerCase();
+        const isExplicitColonOrSubjectLead =
+          new RegExp(`^${escapeRegExp(member)}\\s*(?::|—|–)\\s*.{12,}$`, 'i').test(u.formattedText) ||
+          (memberNorm.length >= 3 &&
+            new RegExp(`^(?:the\\s+|an?\\s+)?${escapeRegExp(memberNorm)}\\s+(?:is|are|was|were|refers|means|consists|stores|uses|provides|represents)\\b`, 'i').test(txtLower));
+
+        if (!sameSection && !isExplicitColonOrSubjectLead) {
+          return false;
+        }
+
         if (memberNorm.length >= 2 && new RegExp(`\\b${escapeRegExp(memberNorm)}\\b`, 'i').test(txtLower)) {
           return true;
         }
@@ -3102,7 +3175,11 @@ export function buildStudentFriendlyClarification(
       const shortMeaning = def.rawDefinition.split(/[.;]/)[0].trim();
       if (shortMeaning.length >= 14 && shortMeaning.length <= 105) {
         const baseOut = simplified !== clean ? `${simplified} ` : '';
-        return `${baseOut}Here, ${def.term} refers to ${shortMeaning.charAt(0).toLowerCase() + shortMeaning.slice(1)}.`.trim();
+        const keepLeadingCap = /^(?:[A-Z]{2,}|[A-Z][a-z]*\d)/.test(shortMeaning);
+        const formattedMean = keepLeadingCap
+          ? shortMeaning
+          : shortMeaning.charAt(0).toLowerCase() + shortMeaning.slice(1);
+        return `${baseOut}Here, ${def.term} refers to ${formattedMean}.`.trim();
       }
     }
   }
@@ -3410,17 +3487,120 @@ function extractDifficultConcepts(
  * Results are cached by content hash so Summarizer, Quiz Maker, Exam Maker, and RAG
  * reuse identical structural analysis without redundant CPU work. Zero generative AI calls.
  */
+function endsWithCompleteSentence(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/[,;:\-–—(]$/.test(trimmed)) return false;
+  if (
+    /(?:\b(?:e\.g|i\.e|i\.a|etc|vs|cf|fig|eq|dr|prof|mr|mrs|ms|no|vol|sec|ch|approx|ca|et\s+al|inc|ltd|corp|u\.s|u\.k))\.$/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+  return /(?:[.!?]|[.!?]["”’)\]])$/.test(trimmed);
+}
+
+function joinParagraphLines(lines: string[]): string {
+  let out = '';
+  for (const raw of lines) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!out) {
+      out = part;
+      continue;
+    }
+    if (/[A-Za-z]{2,}-$/.test(out) && /^[a-z]{2,}/.test(part)) {
+      out = `${out.slice(0, -1)}${part}`;
+    } else {
+      out = `${out} ${part}`;
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function resolveDocumentTitle(rawRequestedTitle: string | undefined, pages: ParsedPageSegment[]): string {
+  const requested = (rawRequestedTitle || '').trim();
+  const cleanedFile = requested
+    .replace(/\.(?:pdf|txt|md|docx?|pptx?)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // A title is generic if it lacks meaningful domain words or is just an ID/code
+  const isTrulyGeneric =
+    !cleanedFile ||
+    /^(?:study document|uploaded study material|uploaded material|untitled(?:\s+(?:document|doc|file|notes|material))?|document|doc|file|notes|scan|scanned(?:\s+document)?|download|presentation|new(?:\s+(?:doc|document|file))?)$/i.test(cleanedFile) ||
+    /^[0-9a-f]{8,}(?:-[0-9a-f]{4,})*$/i.test(cleanedFile) ||
+    /^\d+$/.test(cleanedFile) ||
+    /^[a-z0-9]{1,4}[_-]?\d{1,4}$/i.test(cleanedFile) || // e.g. doc1, f_02
+    /^[A-Z]{2,6}[-_\s]?\d{2,4}$/i.test(cleanedFile); // e.g. COS102, CIT 102 (course code only)
+
+  const firstLines = (pages[0]?.text || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
+  // If explicit metadata or single-hash title is declared in document, check it
+  for (const fl of firstLines) {
+    const explicitMeta = fl.match(/^(?:title|topic|course\s+title|module\s+title)\s*:\s*(.{4,95})$/i);
+    if (explicitMeta) {
+      return formatScientificText(explicitMeta[1].trim());
+    }
+    const mdBanner = fl.match(/^#\s+(.{4,95})$/);
+    if (mdBanner && isTrulyGeneric) {
+      const candidate = mdBanner[1].replace(/[:.]+$/, '').trim();
+      if (!/^(?:table of contents|contents|page\s+\d+)$/i.test(candidate)) {
+        return formatScientificText(candidate);
+      }
+    }
+  }
+
+  // If requested title was generic, check for an opening standalone title line before the first body paragraph
+  if (isTrulyGeneric && firstLines.length >= 2) {
+    const top = firstLines[0].replace(/^#+\s*/, '').trim();
+    const second = firstLines[1];
+    if (
+      top.length >= 6 &&
+      top.length <= 85 &&
+      top.split(/\s+/).length >= 2 &&
+      top.split(/\s+/).length <= 12 &&
+      !/[.!?;]$/.test(top) &&
+      !/^(?:table|figure|page|slide|author|date|instructor|lecturer)\b/i.test(top) &&
+      (second.length > top.length || /^(?:##|chapter|unit|1\.|introduction|overview)/i.test(second))
+    ) {
+      return formatScientificText(top);
+    }
+  }
+
+  if (cleanedFile.length >= 3) {
+    return cleanedFile;
+  }
+
+  return 'Study Document';
+}
+
 export function analyzeDocumentIntelligence(
   extractedText: string,
   options?: { title?: string; subjectArea?: string }
 ): DocumentIntelligenceProfile {
-  const normalized = normalizeText(extractedText);
-  const title = (options?.title || 'Study Document').trim();
+  const preNormalized = normalizeTextPreservingColumns(extractedText);
+  const requestedRawTitle = (options?.title || '').trim();
   const requestedSubject = (options?.subjectArea || '').trim();
+
+  // Extract structured pipe/TSV/space-aligned tables BEFORE whitespace normalization collapses columns
+  const { tables: extractedTables, proseSafeText: rawProseSafeText } =
+    extractStructuredTablesAndCleanText(preNormalized, detectHeadingLine);
+  const normalized = normalizeText(preNormalized);
+  const proseSafeText = normalizeText(rawProseSafeText);
+
+  const rawPages = stripRepeatingPageChrome(splitPagesPreservingMarkers(proseSafeText));
+  const title = resolveDocumentTitle(requestedRawTitle, rawPages);
 
   const contentHash = crypto
     .createHash('sha256')
-    .update(`${normalized}|${title}|${requestedSubject}`)
+    .update(`${normalized}|${requestedRawTitle || title}|${requestedSubject}`)
     .digest('hex')
     .slice(0, 24);
 
@@ -3434,17 +3614,10 @@ export function analyzeDocumentIntelligence(
   const wordCount = words.length;
   const resolvedSubject = inferSubjectArea(title, normalized, requestedSubject);
 
-  // Extract structured pipe/TSV tables cleanly before sentence parsing
-  const { tables: extractedTables, proseSafeText } = extractStructuredTablesAndCleanText(
-    normalized,
-    detectHeadingLine
-  );
-
   const chunks = normalized
     ? chunkDocumentText(`doc-${contentHash.slice(0, 8)}`, 'intel-engine', normalized, 1200, 200)
     : [];
 
-  const rawPages = stripRepeatingPageChrome(splitPagesPreservingMarkers(proseSafeText));
   const globalTermFreq = new Map<string, number>();
 
   for (const w of normalized.toLowerCase().match(/\b[a-z0-9][a-z0-9'-]{2,}\b/g) || []) {
@@ -3463,6 +3636,60 @@ export function analyzeDocumentIntelligence(
       paragraphDf.set(t, (paragraphDf.get(t) || 0) + 1);
     }
   }
+
+  // Document-level structural grammar pre-pass:
+  // 1) Identify contiguous numbered lists ("1. A", "2. B") so list items are never misread as Depth-1 chapters
+  // 2) Detect whether document uses strong explicit main headings (#/##, chapter, caps, spaced numbered sections)
+  //    so unnumbered TitleCase subheadings do not overwrite active Depth-1 topics.
+  const prePassLines: Array<{ pageIdx: number; lineIdx: number; line: string }> = [];
+  for (let pi = 0; pi < rawPages.length; pi++) {
+    const pLines = rawPages[pi].text.split('\n');
+    for (let li = 0; li < pLines.length; li++) {
+      prePassLines.push({ pageIdx: pi, lineIdx: li, line: pLines[li].trim() });
+    }
+  }
+
+  const suppressedNumericListKeys = new Set<string>();
+  let strongExplicitMainHeadingCount = 0;
+  let hasMdHeadings = false;
+
+  for (let idx = 0; idx < prePassLines.length; idx++) {
+    const cur = prePassLines[idx];
+    if (!cur.line) continue;
+    const nxt = prePassLines
+      .slice(idx + 1, idx + 4)
+      .find((entry) => entry.line.length > 0)?.line;
+    const hInfo = detectHeadingInfo(cur.line, nxt);
+    if (!hInfo) continue;
+
+    if (hInfo.kind === 'md') {
+      hasMdHeadings = true;
+      strongExplicitMainHeadingCount++;
+    } else if (hInfo.kind === 'chapter' || hInfo.kind === 'caps') {
+      strongExplicitMainHeadingCount++;
+    } else if (hInfo.kind === 'numeric' && hInfo.depth === 1) {
+      // Check if next non-empty heading/numbered item immediately follows with zero prose paragraphs between them
+      let proseLinesBetween = 0;
+      let nextNumIdx = -1;
+      for (let k = idx + 1; k < Math.min(prePassLines.length, idx + 8); k++) {
+        const probe = prePassLines[k].line;
+        if (!probe) continue;
+        if (/^\d+[.)]\s+/.test(probe)) {
+          nextNumIdx = k;
+          break;
+        }
+        proseLinesBetween++;
+      }
+      if (nextNumIdx !== -1 && proseLinesBetween === 0) {
+        suppressedNumericListKeys.add(`${cur.pageIdx}:${cur.lineIdx}`);
+        const nxtEntry = prePassLines[nextNumIdx];
+        suppressedNumericListKeys.add(`${nxtEntry.pageIdx}:${nxtEntry.lineIdx}`);
+      } else {
+        strongExplicitMainHeadingCount++;
+      }
+    }
+  }
+  const hasStrongMainGrammar = hasMdHeadings || strongExplicitMainHeadingCount >= 2;
 
   const units: AnalyzedUnit[] = [];
   const seenExactFp = new Set<string>();
@@ -3545,7 +3772,7 @@ export function analyzeDocumentIntelligence(
 
   const flushParagraph = (activePageNumber: number | null) => {
     if (paragraphBuf.length === 0) return;
-    const paraText = paragraphBuf.join(' ').replace(/\s+/g, ' ').trim();
+    const paraText = joinParagraphLines(paragraphBuf);
     const attrPage = paragraphPageNumber ?? activePageNumber;
     paragraphBuf = [];
     paragraphPageNumber = null;
@@ -3606,20 +3833,32 @@ export function analyzeDocumentIntelligence(
     }
   };
 
-  for (const page of rawPages) {
+  for (let pageIdx = 0; pageIdx < rawPages.length; pageIdx++) {
+    const page = rawPages[pageIdx];
     const lines = page.text.split('\n');
-    const firstNonEmptyLine = lines.find((l) => l.trim().length > 0)?.trim() || '';
+    const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
+    const firstNonEmptyLine = nonEmptyLines[0] || '';
+    const secondNonEmptyLine = nonEmptyLines[1];
 
-    // Carry mid-sentence continuation across PDF page boundaries unless next page starts with heading/bullet
+    // Carry mid-sentence continuation across PDF page boundaries unless next page starts with clear heading/bullet/table
     if (paragraphBuf.length > 0) {
-      const joinedSoFar = paragraphBuf.join(' ').trim();
-      const endedSentence = /[.!?:"')\]]$/.test(joinedSoFar);
+      const joinedSoFar = joinParagraphLines(paragraphBuf);
+      const endedSentence = endsWithCompleteSentence(joinedSoFar);
+      const firstH = detectHeadingInfo(firstNonEmptyLine, secondNonEmptyLine);
+      const nextIsStrongHeading = Boolean(
+        firstH &&
+          (firstH.kind === 'md' ||
+            firstH.kind === 'chapter' ||
+            firstH.kind === 'caps' ||
+            firstH.kind === 'numeric' ||
+            (firstH.kind === 'titlecase' && !hasStrongMainGrammar))
+      );
       const nextLooksLikeHeadingOrList =
-        Boolean(detectHeadingInfo(firstNonEmptyLine)) ||
-        /^(?:[-*•▪◦]|\d+[.)]|Step\s+\d+[:.)]?)\s+/i.test(firstNonEmptyLine);
-      const nextStartsContinuation = /^[a-z(,;—–-]/.test(firstNonEmptyLine);
+        nextIsStrongHeading ||
+        /^(?:[-*•▪◦]|\d+[.)]|Step\s+\d+[:.)]?)\s+/i.test(firstNonEmptyLine) ||
+        /^\|.+\|/.test(firstNonEmptyLine);
 
-      if (endedSentence || nextLooksLikeHeadingOrList || !nextStartsContinuation) {
+      if (endedSentence || nextLooksLikeHeadingOrList) {
         flushParagraph(page.pageNumber);
       }
     }
@@ -3636,40 +3875,58 @@ export function analyzeDocumentIntelligence(
         continue;
       }
 
-      const headingInfo = detectHeadingInfo(line, lines[i + 1]);
-      if (headingInfo) {
+      const rawHeadingInfo = suppressedNumericListKeys.has(`${pageIdx}:${i}`)
+        ? null
+        : detectHeadingInfo(line, lines[i + 1]);
+      if (rawHeadingInfo) {
         flushParagraph(page.pageNumber);
-        const formattedHeading = formatScientificText(headingInfo.title);
-        let resolvedDepth = headingInfo.depth;
+        const formattedHeading = formatScientificText(rawHeadingInfo.title);
+        let resolvedDepth = rawHeadingInfo.depth;
 
-        if (headingInfo.kind === 'md' && typeof headingInfo.mdDepth === 'number') {
+        if (rawHeadingInfo.kind === 'md' && typeof rawHeadingInfo.mdDepth === 'number') {
           if (baseMdDepth === null) {
-            baseMdDepth = headingInfo.mdDepth;
+            baseMdDepth = rawHeadingInfo.mdDepth;
             resolvedDepth = 1;
-            topMdBannerPending = headingInfo.mdDepth === 1 && units.length === 0;
+            topMdBannerPending = rawHeadingInfo.mdDepth === 1 && units.length === 0;
             unitsSinceTopMdHeading = 0;
           } else if (
             topMdBannerPending &&
             !mdRebasedFromTitle &&
             unitsSinceTopMdHeading === 0 &&
-            headingInfo.mdDepth === baseMdDepth + 1
+            rawHeadingInfo.mdDepth === baseMdDepth + 1
           ) {
             // Rebase single top-level '# Document Title' banner so '## Main Topic' stays Depth 1,
             // '### Subtopic' becomes Depth 2, and '#### Nested' becomes Depth 3
-            baseMdDepth = headingInfo.mdDepth;
+            baseMdDepth = rawHeadingInfo.mdDepth;
             resolvedDepth = 1;
             mdRebasedFromTitle = true;
             topMdBannerPending = false;
           } else {
             topMdBannerPending = false;
-            if (headingInfo.mdDepth < baseMdDepth) {
-              baseMdDepth = headingInfo.mdDepth;
+            if (rawHeadingInfo.mdDepth < baseMdDepth) {
+              baseMdDepth = rawHeadingInfo.mdDepth;
               resolvedDepth = 1;
             } else {
-              resolvedDepth = Math.min(4, Math.max(1, headingInfo.mdDepth - baseMdDepth + 1));
+              resolvedDepth = Math.min(4, Math.max(1, rawHeadingInfo.mdDepth - baseMdDepth + 1));
             }
           }
         } else {
+          // If Page 1 opened with '# Document Title' banner and 0 units before 'CHAPTER 1' / '1. Main Topic', rebase cleanly
+          if (
+            topMdBannerPending &&
+            unitsSinceTopMdHeading === 0 &&
+            (rawHeadingInfo.kind === 'chapter' || rawHeadingInfo.kind === 'caps' || rawHeadingInfo.kind === 'numeric')
+          ) {
+            resolvedDepth = 1;
+            mdRebasedFromTitle = true;
+          } else if (
+            currentHeading &&
+            hasStrongMainGrammar &&
+            rawHeadingInfo.kind === 'titlecase'
+          ) {
+            // Never let unnumbered TitleCase subheadings break an active Depth-1 parent chapter/topic
+            resolvedDepth = 2;
+          }
           topMdBannerPending = false;
         }
 
@@ -3692,7 +3949,7 @@ export function analyzeDocumentIntelligence(
         flushParagraph(page.pageNumber);
         const itemBody = bulletMatch[1].trim();
         const isStep = /^(?:\d+[.)]|Step\s+\d+)/i.test(line);
-        if (itemBody.length >= 14 && !isMetaFillerSentence(itemBody) && !isCodeOrSyntaxLine(itemBody)) {
+        if (itemBody.length >= 10 && !isMetaFillerSentence(itemBody) && !isCodeOrSyntaxLine(itemBody)) {
           const fp = normalizedFingerprint(itemBody);
           if (fp && !seenExactFp.has(fp)) {
             seenExactFp.add(fp);
@@ -4017,7 +4274,12 @@ export function analyzeDocumentIntelligence(
   const numberedPages = rawPages.filter((p) => p.pageNumber !== null).length;
   const alphaRatio = wordCount > 0 ? alphaWordCount / wordCount : 0;
   const isBrief = wordCount < 45 || dedupedUnits.length <= 2;
-  const lowClarity = wordCount >= 10 && alphaRatio < 0.42;
+  const garbledTokens = (normalized.match(/[\uFFFD]|[^\x00-\x7F\u00B0-\u03FF\u2000-\u22FF]/g) || []).length;
+  const lowClarity =
+    wordCount >= 12 &&
+    ((alphaRatio < 0.28 && dedupedUnits.length <= 3) ||
+      alphaWordCount < 10 ||
+      garbledTokens > Math.max(8, wordCount * 0.12));
   const clarityScore = Math.max(0, Math.min(1, Number((alphaRatio * 1.15).toFixed(2))));
 
   const profile: DocumentIntelligenceProfile = {

@@ -19,6 +19,7 @@ import {
   type IndexedDocumentRecord,
   type RetrievalResult,
 } from './documentEngine.ts';
+import { computeRenderedSummaryWordCount } from './condensationEngine.ts';
 import {
   AUTHORIZED_GEMINI_MODEL,
   getGeminiClient,
@@ -626,34 +627,34 @@ Return a valid JSON object:
       subject: baseSummary.subjectArea,
       summaryLevel: baseSummary.summaryLevel,
       overview: baseSummary.topicOverview,
-      headings: baseSummary.mainConcepts.slice(0, 28).map((c) => ({
+      headings: baseSummary.mainConcepts.slice(0, 48).map((c) => ({
         heading: c.heading,
-        points: c.sourcePoints.slice(0, 6),
-        subsections: (c.subsections || []).slice(0, 6).map((s) => ({
+        points: c.sourcePoints.slice(0, 12),
+        subsections: (c.subsections || []).slice(0, 10).map((s) => ({
           heading: s.heading,
-          points: s.points.slice(0, 4),
+          points: s.points.slice(0, 8),
         })),
       })),
       definitions: baseSummary.importantDefinitions
-        .slice(0, 18)
+        .slice(0, 32)
         .map((d) => ({ term: d.term, def: d.definition })),
       difficultConcepts: baseSummary.difficultConceptExplanations
-        .slice(0, 8)
+        .slice(0, 14)
         .map((d) => ({ concept: d.concept, sourceContext: d.sourceContext })),
       classifications: (baseSummary.classificationsAndTypes || [])
-        .slice(0, 12)
+        .slice(0, 20)
         .map((cl) => ({
           topic: cl.topic,
           overview: cl.overviewStatement,
           types: cl.types.map((t) => ({ name: t.name, detail: t.explanation })),
         })),
       formulas: (baseSummary.formulasOrFrameworks || [])
-        .slice(0, 12)
+        .slice(0, 20)
         .map((f) => ({ name: f.name, expression: f.expressionOrStructure, usage: f.usage })),
       processes: (baseSummary.processesAndMechanisms || [])
-        .slice(0, 8)
-        .map((p) => ({ heading: p.heading, steps: p.steps.slice(0, 6) })),
-      takeaways: baseSummary.keyTakeaways.slice(0, 8),
+        .slice(0, 12)
+        .map((p) => ({ heading: p.heading, steps: p.steps.slice(0, 12) })),
+      takeaways: baseSummary.keyTakeaways.slice(0, 12),
     });
 
     const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading or classification:\n${structuredOutline}`;
@@ -737,10 +738,24 @@ Return a valid JSON object:
 
       const origCoreTokens = contentTokens(concept.sourcePoints.join(' '));
       const newCoreTokens = contentTokens(validatedParagraphs.join(' '));
+      const containmentRatio =
+        origCoreTokens.size > 0
+          ? tokenSimilarity(origCoreTokens, newCoreTokens).containment
+          : 0;
       const preservesCoreCoverage =
         validatedParagraphs.length > 0 &&
-        (origCoreTokens.size <= 4 ||
-          tokenSimilarity(origCoreTokens, newCoreTokens).containment >= 0.48);
+        (origCoreTokens.size <= 4 || containmentRatio >= 0.72);
+
+      // Retain any original sourcePoints whose facts were dropped during AI synthesis
+      let mergedSourcePoints = concept.sourcePoints;
+      if (preservesCoreCoverage) {
+        const uncoveredOrigPoints = concept.sourcePoints.filter((origPt) => {
+          const origToks = contentTokens(origPt);
+          if (origToks.size <= 2) return false;
+          return tokenSimilarity(origToks, newCoreTokens).containment < 0.65;
+        });
+        mergedSourcePoints = [...validatedParagraphs, ...uncoveredOrigPoints];
+      }
 
       const rawClarification = match?.polishedClarification || '';
       const validatedClarification = validateSummaryEnhancementText(
@@ -751,7 +766,7 @@ Return a valid JSON object:
 
       return {
         ...concept,
-        ...(preservesCoreCoverage ? { sourcePoints: validatedParagraphs } : {}),
+        ...(preservesCoreCoverage ? { sourcePoints: mergedSourcePoints } : {}),
         ...(validatedClarification && !preservesCoreCoverage
           ? { aiClarification: validatedClarification }
           : {}),
@@ -837,15 +852,11 @@ Return a valid JSON object:
     }
 
     const markdown = params.renderMarkdown(preMarkdown);
-    const updatedWordCount = markdown
-      .replace(/[#>*`|_\-]/g, ' ')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean).length;
+    const updatedWordCount = computeRenderedSummaryWordCount(preMarkdown);
 
     return {
       ...preMarkdown,
-      wordCount: Math.max(baseSummary.wordCount, updatedWordCount),
+      wordCount: updatedWordCount > 0 ? updatedWordCount : baseSummary.wordCount,
       markdown,
     };
   } catch (err) {
@@ -931,16 +942,84 @@ function recordUserQuestionFps(userId: string | undefined, questions: QuizQuesti
   USER_RECENT_QUESTION_HISTORY.set(key, next.slice(-MAX_RECENT_STEMS_PER_USER));
 }
 
-function buildBalancedFullDocumentExcerpt(text: string, maxChars = 11200): string {
+function buildBalancedFullDocumentExcerpt(text: string, maxChars = 12800): string {
   const len = text.length;
   if (len <= maxChars) return text;
-  const slices = 5;
+
+  try {
+    const profile = analyzeDocumentIntelligence(text);
+    if (profile.sections.length >= 2) {
+      const blocks: string[] = [];
+      const perSectionBudget = Math.max(
+        420,
+        Math.floor((maxChars - profile.sections.length * 40) / profile.sections.length)
+      );
+      let remaining = maxChars;
+
+      for (const sec of profile.sections) {
+        if (remaining < 160) break;
+        const headingLine = `## ${sec.heading}`;
+        const pickedSentences: string[] = [];
+        let secChars = headingLine.length + 1;
+        const rankedUnits = [...sec.units].sort((a, b) => b.score - a.score);
+        const topIndices = new Set<number>();
+        for (const u of rankedUnits) {
+          if (secChars + u.formattedText.length + 2 > perSectionBudget && topIndices.size >= 2) break;
+          topIndices.add(u.orderIndex);
+          secChars += u.formattedText.length + 2;
+        }
+        for (const u of sec.units) {
+          if (topIndices.has(u.orderIndex)) {
+            pickedSentences.push(u.formattedText);
+          }
+        }
+        if (pickedSentences.length > 0) {
+          const secBlock = `${headingLine}\n${pickedSentences.join(' ')}`;
+          blocks.push(secBlock);
+          remaining -= secBlock.length + 2;
+        }
+      }
+
+      if (profile.tables.length > 0 && remaining >= 250) {
+        const tableLines = profile.tables.slice(0, 3).map(
+          (t) =>
+            `Table (${t.title}): ${t.headers.join(' | ')} :: ${t.rows
+              .slice(0, 4)
+              .map((r) => r.join(' | '))
+              .join(' ; ')}`
+        );
+        blocks.push(tableLines.join('\n').slice(0, remaining));
+      }
+
+      const assembled = blocks.join('\n\n').trim();
+      if (assembled.length >= Math.min(800, maxChars * 0.45)) {
+        return assembled;
+      }
+    }
+  } catch {
+    // Fallback to sentence-aligned sampling across 6 evenly distributed spans
+  }
+
+  const slices = 6;
   const sliceLen = Math.floor(maxChars / slices);
-  const anchors = [0, 0.22, 0.45, 0.68, Math.max(0, (len - sliceLen) / len)];
   const parts: string[] = [];
-  for (let i = 0; i < anchors.length; i++) {
-    const start = Math.min(Math.max(0, Math.floor(len * anchors[i])), Math.max(0, len - sliceLen));
-    parts.push(text.slice(start, start + sliceLen).trim());
+  for (let i = 0; i < slices; i++) {
+    const rawStart = i === slices - 1 ? Math.max(0, len - sliceLen) : Math.floor((len * i) / slices);
+    let start = rawStart;
+    if (start > 0) {
+      const nextSpace = text.indexOf(' ', rawStart);
+      if (nextSpace !== -1 && nextSpace - rawStart < 80) start = nextSpace + 1;
+    }
+    let end = Math.min(len, start + sliceLen);
+    if (end < len) {
+      const prevEnd = text.lastIndexOf('.', end);
+      if (prevEnd > start + sliceLen * 0.6) end = prevEnd + 1;
+      else {
+        const prevSpace = text.lastIndexOf(' ', end);
+        if (prevSpace > start + sliceLen * 0.6) end = prevSpace;
+      }
+    }
+    parts.push(text.slice(start, end).trim());
   }
   return parts.filter(Boolean).join('\n\n---\n\n');
 }

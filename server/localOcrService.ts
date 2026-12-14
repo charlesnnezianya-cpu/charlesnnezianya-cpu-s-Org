@@ -19,6 +19,7 @@ interface PdfLine {
   xStart: number;
   xEnd: number;
   fontSize: number;
+  isBold: boolean;
   text: string;
   cells: Array<{ x: number; xEnd: number; text: string }>;
 }
@@ -248,6 +249,17 @@ function buildLinesFromItems(items: PdfTextItem[], medianFont: number): PdfLine[
     const spaceThreshold = Math.max(1.8, rowFont * 0.22);
     const columnGapThreshold = Math.max(15, rowFont * 1.9);
 
+    let boldChars = 0;
+    let totalChars = 0;
+    for (const it of row) {
+      const len = it.str.trim().length;
+      totalChars += len;
+      if (/bold|black|heavy|demi|semibold|medi/i.test(it.fontFamily || '')) {
+        boldChars += len;
+      }
+    }
+    const isBold = totalChars > 0 && boldChars / totalChars >= 0.7;
+
     const cells: Array<{ x: number; xEnd: number; text: string }> = [];
     let curCellText = row[0].str;
     let curCellX = row[0].x;
@@ -270,18 +282,24 @@ function buildLinesFromItems(items: PdfTextItem[], medianFont: number): PdfLine[
     cells.push({ x: curCellX, xEnd: prevEnd, text: curCellText.trim() });
 
     const cleanCells = cells.filter((c) => c.text.length > 0);
+    const joinedText =
+      cleanCells.length >= 2
+        ? cleanCells.map((c) => c.text.replace(/\s+/g, ' ').trim()).join('   ')
+        : cleanCells.map((c) => c.text).join(' ').replace(/\s+/g, ' ').trim();
+
     return {
       y: row[0].y,
       xStart: row[0].x,
       xEnd: prevEnd,
       fontSize: rowFont,
-      text: cleanCells.map((c) => c.text).join(' ').replace(/\s+/g, ' ').trim(),
+      isBold,
+      text: joinedText,
       cells: cleanCells,
     };
   });
 }
 
-function splitTwoColumnItemsIfNeeded(items: PdfTextItem[]): PdfTextItem[][] {
+function splitTwoColumnItemsIfNeeded(items: PdfTextItem[], medianFont = 11): PdfTextItem[][] {
   const nonEmpty = items.filter((it) => it.str && it.str.trim().length > 0);
   if (nonEmpty.length < 24) return [nonEmpty];
 
@@ -292,6 +310,59 @@ function splitTwoColumnItemsIfNeeded(items: PdfTextItem[]): PdfTextItem[][] {
 
   const midX = minX + pageSpan * 0.5;
   const gutterHalf = Math.max(8, pageSpan * 0.025);
+
+  // Inspect y-rows first so horizontal multi-column comparison tables are NEVER sliced down midX
+  const yTol = Math.max(3, medianFont * 0.48);
+  const byY = [...nonEmpty].sort((a, b) => b.y - a.y);
+  const yRows: PdfTextItem[][] = [];
+  for (const it of byY) {
+    const last = yRows[yRows.length - 1];
+    if (last && Math.abs(last[0].y - it.y) <= yTol) last.push(it);
+    else yRows.push([it]);
+  }
+
+  let threePlusCellRows = 0;
+  let alignedTableLikeRows = 0;
+  let twoColumnProseRows = 0;
+
+  for (const row of yRows) {
+    const sorted = [...row].sort((a, b) => a.x - b.x);
+    let gaps = 0;
+    const cellXs: number[] = [sorted[0].x];
+    let prevEnd = sorted[0].x + Math.max(0, sorted[0].width);
+    for (let k = 1; k < sorted.length; k++) {
+      const gap = sorted[k].x - prevEnd;
+      if (gap >= Math.max(15, medianFont * 1.9)) {
+        gaps++;
+        cellXs.push(sorted[k].x);
+      }
+      prevEnd = Math.max(prevEnd, sorted[k].x + Math.max(0, sorted[k].width));
+    }
+    if (gaps >= 2) threePlusCellRows++;
+    const leftText = sorted
+      .filter((it) => it.x + it.width * 0.5 < midX)
+      .map((it) => it.str)
+      .join(' ')
+      .trim();
+    const rightText = sorted
+      .filter((it) => it.x + it.width * 0.5 >= midX)
+      .map((it) => it.str)
+      .join(' ')
+      .trim();
+    if (leftText && rightText) {
+      // Table rows usually have short header/cell phrases on left vs prose columns with long continuous text
+      if (gaps >= 1 && leftText.length <= 36 && rightText.length <= 55 && !/[.!?]$/.test(leftText)) {
+        alignedTableLikeRows++;
+      } else if (leftText.length >= 24 && rightText.length >= 24) {
+        twoColumnProseRows++;
+      }
+    }
+  }
+
+  // Abort two-column splitting when the page predominantly holds multi-column tables
+  if (threePlusCellRows >= 2 || (alignedTableLikeRows >= 3 && alignedTableLikeRows > twoColumnProseRows)) {
+    return [nonEmpty];
+  }
 
   // Count how many items cross the center gutter vs sit cleanly on left/right
   let leftCount = 0;
@@ -308,11 +379,15 @@ function splitTwoColumnItemsIfNeeded(items: PdfTextItem[]): PdfTextItem[][] {
   if (
     leftCount >= 10 &&
     rightCount >= 10 &&
+    twoColumnProseRows >= 4 &&
     crossingCount <= Math.max(3, nonEmpty.length * 0.08)
   ) {
-    const fullWidthTop = nonEmpty.filter(
+    const fullWidthBand = nonEmpty.filter(
       (it) => it.x < midX - gutterHalf && it.x + it.width > midX + gutterHalf
     );
+    const minFullWidthY =
+      fullWidthBand.length > 0 ? Math.min(...fullWidthBand.map((it) => it.y)) : Infinity;
+    const fullWidthTop = fullWidthBand.filter((it) => it.y >= minFullWidthY - yTol);
     const colItems = nonEmpty.filter((it) => !fullWidthTop.includes(it));
     const left = colItems.filter((it) => it.x + it.width * 0.5 < midX);
     const right = colItems.filter((it) => it.x + it.width * 0.5 >= midX);
@@ -326,68 +401,168 @@ function splitTwoColumnItemsIfNeeded(items: PdfTextItem[]): PdfTextItem[][] {
   return [nonEmpty];
 }
 
-function formatLinesWithTablesAndHeadings(lines: PdfLine[], medianFont: number): string {
+function formatLinesWithTablesAndHeadings(
+  lines: PdfLine[],
+  medianFont: number,
+  isFirstPage = false
+): string {
   if (lines.length === 0) return '';
   const output: string[] = [];
   let i = 0;
+  const xAlignTol = Math.max(24, medianFont * 2.4);
+
+  const findNearestColAnchor = (x: number, anchors: number[]): number => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let idx = 0; idx < anchors.length; idx++) {
+      const dist = Math.abs(x - anchors[idx]);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  };
+
+  const looksLikeHeadingLine = (line: PdfLine): boolean => {
+    const clean = line.text.replace(/\s+/g, ' ').trim();
+    if (!clean) return false;
+    const wordCount = clean.split(/\s+/).filter(Boolean).length;
+    if (wordCount < 1 || wordCount > 14 || clean.length > 105) return false;
+    if (/[.!?;]$/.test(clean) || /^[-*•▪◦#]/.test(clean)) return false;
+    if (/^(?:page\s+\d+|\d+)$/i.test(clean)) return false;
+    if (/^(?:table|figure|fig\.?)\s+\d+\b/i.test(clean)) return false;
+    if (line.cells.length >= 2 && clean.includes('   ')) return false;
+    if (line.fontSize >= medianFont * 1.15) return true;
+    if (
+      line.isBold &&
+      line.fontSize >= medianFont * 0.96 &&
+      wordCount <= 9 &&
+      !/\b(?:is|are|was|were|has|have|had|can|will)\b/i.test(clean)
+    ) {
+      return true;
+    }
+    return false;
+  };
 
   while (i < lines.length) {
-    // Check for multi-row column-aligned PDF table (>= 3 consecutive rows with >= 2 aligned columns)
-    if (lines[i].cells.length >= 2) {
-      let j = i;
-      const tableColCount = lines[i].cells.length;
-      while (
-        j < lines.length &&
-        lines[j].cells.length >= 2 &&
-        Math.abs(lines[j].cells.length - tableColCount) <= 1
-      ) {
-        j++;
-      }
-      if (j - i >= 3) {
-        const tableRows = lines.slice(i, j);
-        // Verify reasonable horizontal column consistency across rows
-        const maxCols = Math.max(...tableRows.map((r) => r.cells.length));
-        if (maxCols >= 2 && maxCols <= 7) {
-          const headerCells = tableRows[0].cells.map((c) => c.text.replace(/\|/g, '/'));
-          while (headerCells.length < maxCols) headerCells.push('');
-          output.push(`| ${headerCells.join(' | ')} |`);
-          output.push(`| ${headerCells.map(() => '---').join(' | ')} |`);
-          for (let r = 1; r < tableRows.length; r++) {
-            const cells = tableRows[r].cells.map((c) => c.text.replace(/\|/g, '/'));
-            while (cells.length < maxCols) cells.push('');
-            output.push(`| ${cells.slice(0, maxCols).join(' | ')} |`);
+    // Check for multi-row column-aligned PDF table (>= 2 aligned rows with >= 2 columns, supporting wrapped cells)
+    if (lines[i].cells.length >= 2 && lines[i].cells.length <= 7) {
+      const colAnchors = lines[i].cells.map((c) => c.x);
+      const maxCols = colAnchors.length;
+      const assembledRows: string[][] = [
+        lines[i].cells.map((c) => c.text.replace(/\s+/g, ' ').replace(/\|/g, '/').trim()),
+      ];
+      let j = i + 1;
+      let multiCellRowCount = 1;
+
+      while (j < lines.length) {
+        const cur = lines[j];
+        const prev = lines[j - 1];
+        const dy = Math.abs(prev.y - cur.y);
+
+        if (cur.cells.length >= 2 && cur.cells.length <= maxCols + 1) {
+          // Verify that at least 2 cells align reasonably with established column anchors
+          const matchedCols = cur.cells.filter((c) =>
+            colAnchors.some((ax) => Math.abs(c.x - ax) <= xAlignTol * 2.2)
+          ).length;
+          if (matchedCols >= 2 || (maxCols === 2 && Math.abs(cur.cells[1].x - colAnchors[1]) <= xAlignTol * 2.8)) {
+            const rowVals = new Array<string>(maxCols).fill('');
+            for (const c of cur.cells) {
+              const targetCol = findNearestColAnchor(c.x, colAnchors);
+              const val = c.text.replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
+              rowVals[targetCol] = rowVals[targetCol] ? `${rowVals[targetCol]} ${val}` : val;
+            }
+            assembledRows.push(rowVals);
+            multiCellRowCount++;
+            j++;
+            continue;
           }
-          output.push('');
-          i = j;
-          continue;
+          break;
         }
+
+        // Handle wrapped cell text inside a multi-line table row
+        if (cur.cells.length === 1 && dy <= medianFont * 2.35 && cur.text.trim().length <= 105) {
+          const singleCell = cur.cells[0];
+          const targetCol = findNearestColAnchor(singleCell.x, colAnchors);
+          const nextRowLooksTabular =
+            j + 1 < lines.length &&
+            lines[j + 1].cells.length >= 2 &&
+            lines[j + 1].cells.some((c) => Math.abs(c.x - colAnchors[1]) <= xAlignTol * 2.5);
+
+          if (targetCol >= 1 || nextRowLooksTabular) {
+            const lastRow = assembledRows[assembledRows.length - 1];
+            const val = singleCell.text.replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
+            lastRow[targetCol] = lastRow[targetCol] ? `${lastRow[targetCol]} ${val}` : val;
+            j++;
+            continue;
+          }
+        }
+        break;
+      }
+
+      const avgCellLen =
+        assembledRows.slice(0, 3).reduce((acc, r) => acc + r.join(' ').length, 0) /
+        Math.max(1, Math.min(3, assembledRows.length) * maxCols);
+      const headerLooksShort = assembledRows[0].every((c) => c.length <= 48);
+
+      if (
+        (multiCellRowCount >= 3 || (multiCellRowCount === 2 && headerLooksShort && avgCellLen <= 55)) &&
+        maxCols >= 2 &&
+        maxCols <= 7
+      ) {
+        const headerCells = assembledRows[0].map((c) => c || 'Column');
+        output.push(`| ${headerCells.join(' | ')} |`);
+        output.push(`| ${headerCells.map(() => '---').join(' | ')} |`);
+        for (let r = 1; r < assembledRows.length; r++) {
+          const cells = assembledRows[r].map((c) => c || '—');
+          output.push(`| ${cells.slice(0, maxCols).join(' | ')} |`);
+        }
+        output.push('');
+        i = j;
+        continue;
       }
     }
 
     const line = lines[i];
-    const clean = line.text.trim();
+    const clean = line.text.replace(/\s+/g, ' ').trim();
     if (!clean) {
       i++;
       continue;
     }
 
-    const wordCount = clean.split(/\s+/).filter(Boolean).length;
-    const isLikelyHeading =
-      wordCount >= 1 &&
-      wordCount <= 12 &&
-      clean.length <= 88 &&
-      !/[.!?;]$/.test(clean) &&
-      !/^[-*•▪◦]/.test(clean) &&
-      !/^#/.test(clean) &&
-      line.fontSize >= medianFont * 1.16;
-
-    if (isLikelyHeading) {
-      const tag = line.fontSize >= medianFont * 1.32 ? '##' : '###';
+    if (looksLikeHeadingLine(line)) {
+      // Merge wrapped multi-line heading when consecutive lines share font size & close y spacing
+      const headingParts = [clean];
+      let j = i + 1;
+      while (j < lines.length && headingParts.length < 2) {
+        const nxt = lines[j];
+        const dy = Math.abs(lines[j - 1].y - nxt.y);
+        if (
+          dy <= line.fontSize * 1.75 &&
+          Math.abs(nxt.fontSize - line.fontSize) <= Math.max(0.8, line.fontSize * 0.08) &&
+          nxt.isBold === line.isBold &&
+          looksLikeHeadingLine(nxt)
+        ) {
+          headingParts.push(nxt.text.replace(/\s+/g, ' ').trim());
+          j++;
+        } else {
+          break;
+        }
+      }
+      const mergedHeading = headingParts.join(' ').trim();
+      const isBannerTitle =
+        isFirstPage &&
+        output.length === 0 &&
+        (line.fontSize >= medianFont * 1.42 || (line.isBold && line.fontSize >= medianFont * 1.24));
+      const tag = isBannerTitle ? '#' : line.fontSize >= medianFont * 1.24 ? '##' : '###';
       output.push('');
-      output.push(`${tag} ${clean}`);
-    } else {
-      output.push(clean);
+      output.push(`${tag} ${mergedHeading}`);
+      i = j;
+      continue;
     }
+
+    output.push(line.text.trim());
     i++;
   }
 
@@ -516,12 +691,12 @@ export async function extractPdfContentLocal(
     const medianFont =
       allFontSizes.length > 0 ? allFontSizes[Math.floor(allFontSizes.length * 0.5)] : 11;
 
-    perPageFromItems = (itemResult.items as PdfTextItem[][]).map((pageItems) => {
-      const regions = splitTwoColumnItemsIfNeeded(pageItems);
+    perPageFromItems = (itemResult.items as PdfTextItem[][]).map((pageItems, pageIdx) => {
+      const regions = splitTwoColumnItemsIfNeeded(pageItems, medianFont);
       const regionTexts = regions
-        .map((reg) => {
+        .map((reg, regIdx) => {
           const lines = buildLinesFromItems(reg, medianFont);
-          return formatLinesWithTablesAndHeadings(lines, medianFont);
+          return formatLinesWithTablesAndHeadings(lines, medianFont, pageIdx === 0 && regIdx === 0);
         })
         .filter(Boolean);
       return regionTexts.join('\n\n').trim();

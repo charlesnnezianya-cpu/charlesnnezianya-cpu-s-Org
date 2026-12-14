@@ -313,6 +313,8 @@ export function sanitizeStructuredSummary(summary: StructuredSummary): Structure
       ? {
           comparisonTables: summary.comparisonTables.map((t) => ({
             title: cleanStr(t.title),
+            ...(t.criterionHeader ? { criterionHeader: cleanStr(t.criterionHeader) } : {}),
+            ...(t.caption ? { caption: cleanStr(t.caption) } : {}),
             headers: (t.headers || []).map(cleanStr),
             rows: (t.rows || []).map((r) => ({
               criterion: cleanStr(r.criterion),

@@ -52,6 +52,7 @@ import type {
   AiMessageRecord,
   AiSessionRecord,
   ChatRetrievedSource,
+  EducationalVisualAid,
   ImageActionType,
   SnapImageAttachment,
   StudyMaterialRecord,
@@ -60,7 +61,15 @@ import type {
   TutorRagMeta,
 } from '../types/brainstine';
 import { hasSubjectVisualMatch } from '../lib/educationalVisuals';
+import {
+  extractMessageVisualAids,
+  migrateCachedMessageVisuals,
+  rehydrateMessagesWithCachedVisuals,
+  saveMessageVisualsToCache,
+  toSummaryVisualAid,
+} from '../lib/visualAidMapper';
 import { AcademicContentRenderer } from './AcademicContentRenderer';
+import { SummaryVisualBlock } from './SummaryVisualBlock';
 import { notifyTutorReply } from '../lib/pushNotifications';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import {
@@ -70,6 +79,8 @@ import {
 } from './SnapPhotoControl';
 import { SubjectVisualBanner } from './SubjectVisualBanner';
 import tutorHeroImage from '../assets/images/ai_tutor_university_teacher_1795861207634.jpg';
+
+const TUTOR_VISUALS_CACHE_KEY = 'brainstine_tutor_visuals_v1';
 
 interface AiTutorWorkspaceProps {
   materials: StudyMaterialRecord[];
@@ -438,7 +449,7 @@ export function AiTutorWorkspace({
           : Promise.resolve(null),
       ]);
       if (activeSessionIdRef.current !== session.id) return;
-      setMessages(loaded);
+      setMessages(rehydrateMessagesWithCachedVisuals(TUTOR_VISUALS_CACHE_KEY, loaded));
       if (restoredImage) {
         setActiveSessionImage(restoredImage);
       }
@@ -716,13 +727,21 @@ export function AiTutorWorkspace({
 
   const buildPdfImageSourcesForMessage = (msg: AiMessageRecord) => {
     const imgs: Array<{ url: string; caption?: string }> = [];
+    const seen = new Set<string>();
     const uploadedSrc =
       msg.localPreviewUrl || (msg.image_path ? signedImageUrls[msg.image_path] : undefined);
     if (uploadedSrc) {
       imgs.push({ url: uploadedSrc, caption: 'Uploaded Study Image' });
+      seen.add(uploadedSrc);
+    }
+    for (const vis of extractMessageVisualAids(msg)) {
+      if (vis.imageUrl && !seen.has(vis.imageUrl)) {
+        imgs.push({ url: vis.imageUrl, caption: vis.caption || vis.title });
+        seen.add(vis.imageUrl);
+      }
     }
     const genVis = generatedVisualsByMsgId[msg.id];
-    if (genVis?.imageDataUrl) {
+    if (genVis?.imageDataUrl && !seen.has(genVis.imageDataUrl)) {
       imgs.push({ url: genVis.imageDataUrl, caption: genVis.caption });
     }
     return imgs;
@@ -796,13 +815,32 @@ export function AiTutorWorkspace({
       }
       const data = (await res.json()) as { imageDataUrl?: string };
       if (data.imageDataUrl) {
+        const captionText = `Study visual: ${currentTopic || subjectArea}`;
+        const createdAid: EducationalVisualAid = {
+          title: currentTopic || subjectArea || 'Study Visual',
+          caption: captionText,
+          visualType: 'conceptual_diagram',
+          labels: [],
+          imageUrl: data.imageDataUrl,
+          methodUsed: 'ai_generation',
+          discipline: subjectArea || 'Academic Studies',
+        };
+        const mergedAids = [...extractMessageVisualAids(msg), createdAid];
+        saveMessageVisualsToCache(TUTOR_VISUALS_CACHE_KEY, msg.id, mergedAids);
         setGeneratedVisualsByMsgId((prev) => ({
           ...prev,
           [msg.id]: {
             imageDataUrl: data.imageDataUrl!,
-            caption: `Study visual: ${currentTopic || subjectArea}`,
+            caption: captionText,
           },
         }));
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? { ...m, visualAid: mergedAids[0] ?? null, visualAids: mergedAids }
+              : m
+          )
+        );
       }
     } catch (err) {
       setError(sanitizeUserErrorMessage(err, 'generating a visual aid'));
@@ -914,6 +952,8 @@ export function AiTutorWorkspace({
         advanceStep?: boolean;
         sources?: ChatRetrievedSource[];
         ragMeta?: TutorRagMeta;
+        visualAid?: AiMessageRecord['visualAid'];
+        visualAids?: AiMessageRecord['visualAids'];
       }>({
         url: '/api/ai/tutor/stream',
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
@@ -977,6 +1017,8 @@ export function AiTutorWorkspace({
 
       const sessionSnapshotId = activeSessionIdRef.current;
       const finalAssistantId = `tutor-ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const visualAidsPayload = extractMessageVisualAids(data);
+      saveMessageVisualsToCache(TUTOR_VISUALS_CACHE_KEY, finalAssistantId, visualAidsPayload);
       const finalAssistantMsg: AiMessageRecord = {
         id: finalAssistantId,
         session_id: sessionSnapshotId || 'local',
@@ -987,6 +1029,8 @@ export function AiTutorWorkspace({
         image_mime: null,
         action_tag: effectiveMode,
         created_at: new Date().toISOString(),
+        visualAid: visualAidsPayload[0] ?? null,
+        visualAids: visualAidsPayload,
       };
 
       // Commit the ONE final validated answer immediately and clear loading state before persistence
@@ -1108,6 +1152,13 @@ export function AiTutorWorkspace({
               onActivityRecorded();
             }
 
+            const persistedAids = migrateCachedMessageVisuals(
+              TUTOR_VISUALS_CACHE_KEY,
+              finalAssistantId,
+              savedAssistantMsg.id,
+              visualAidsPayload
+            );
+
             if (sessionEpochRef.current === turnEpoch) {
               setMessages((prev) =>
                 prev.map((m) => {
@@ -1115,11 +1166,23 @@ export function AiTutorWorkspace({
                     return { ...savedUserMsg, localPreviewUrl: outgoingImage?.previewUrl };
                   }
                   if (m.id === finalAssistantId) {
-                    return savedAssistantMsg;
+                    return {
+                      ...savedAssistantMsg,
+                      visualAid: persistedAids[0] ?? null,
+                      visualAids: persistedAids,
+                    };
                   }
                   return m;
                 })
               );
+              setGeneratedVisualsByMsgId((prev) => {
+                const existing = prev[finalAssistantId];
+                if (!existing) return prev;
+                const next = { ...prev };
+                delete next[finalAssistantId];
+                next[savedAssistantMsg.id] = existing;
+                return next;
+              });
               if (finalSources.length > 0 || finalRagMeta) {
                 setMessageRagById((prev) => {
                   const next = { ...prev };
@@ -1596,10 +1659,10 @@ export function AiTutorWorkspace({
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`min-w-0 max-w-[92%] rounded-2xl px-3.5 py-3 sm:max-w-[85%] sm:px-4 sm:py-3.5 ${
+                      className={`min-w-0 rounded-2xl px-3.5 py-3 sm:px-5 sm:py-4 ${
                         isUser
-                          ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
-                          : 'w-full max-w-full overflow-hidden border border-slate-200 bg-slate-50/70 text-slate-900 sm:max-w-[85%] dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-100'
+                          ? 'max-w-[92%] bg-[#0F1E3D] text-white sm:max-w-[80%] dark:bg-blue-600'
+                          : 'w-full max-w-full overflow-hidden border border-slate-200 bg-slate-50/70 text-slate-900 sm:max-w-[90%] dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-100'
                       }`}
                     >
                       {!isUser && (
@@ -1623,19 +1686,6 @@ export function AiTutorWorkspace({
                         </div>
                       )}
 
-                      {!isUser && generatedVisualsByMsgId[msg.id] && (
-                        <figure className="mb-3 overflow-hidden rounded-xl border border-slate-200/80 bg-white dark:border-slate-700 dark:bg-slate-950/50">
-                          <img
-                            src={generatedVisualsByMsgId[msg.id].imageDataUrl}
-                            alt={generatedVisualsByMsgId[msg.id].caption}
-                            className="max-h-72 w-full object-contain bg-slate-950/5"
-                          />
-                          <figcaption className="px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            {generatedVisualsByMsgId[msg.id].caption}
-                          </figcaption>
-                        </figure>
-                      )}
-
                       {isUser ? (
                         <p className="whitespace-pre-wrap text-sm leading-relaxed select-text">
                           {msg.content}
@@ -1643,6 +1693,37 @@ export function AiTutorWorkspace({
                       ) : (
                         <>
                           <AcademicContentRenderer content={msg.content} />
+                          {(() => {
+                            const messageVisuals = extractMessageVisualAids(msg);
+                            const manualVisual = generatedVisualsByMsgId[msg.id];
+                            const extraManual =
+                              manualVisual?.imageDataUrl &&
+                              !messageVisuals.some((v) => v.imageUrl === manualVisual.imageDataUrl)
+                                ? {
+                                    title: currentTopic || subjectArea || 'Study Visual',
+                                    caption: manualVisual.caption,
+                                    visualType: 'conceptual_diagram' as const,
+                                    labels: [],
+                                    imageUrl: manualVisual.imageDataUrl,
+                                    methodUsed: 'ai_generation' as const,
+                                    discipline: subjectArea || 'Academic Studies',
+                                  }
+                                : null;
+                            const allVisuals = extraManual
+                              ? [...messageVisuals, extraManual]
+                              : messageVisuals;
+                            if (allVisuals.length === 0) return null;
+                            return (
+                              <div className="mt-4 w-full space-y-4">
+                                {allVisuals.map((vis, vIdx) => (
+                                  <SummaryVisualBlock
+                                    key={`${msg.id}-visual-${vIdx}`}
+                                    visual={toSummaryVisualAid(vis, `tutor-visual-${msg.id}-${vIdx}`)}
+                                  />
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {(() => {
                             const ragInfo = messageRagById[msg.id];
                             if (!ragInfo) return null;

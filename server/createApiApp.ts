@@ -120,6 +120,43 @@ import {
   verifyWebAuthnRegistration,
 } from './biometricStore.ts';
 
+function buildVisualAidBundlePayload(
+  primaryUserMessage: string,
+  assistantReply: string,
+  subjectArea?: string
+) {
+  const signalText = [primaryUserMessage, assistantReply].filter(Boolean).join('\n');
+  const renderedList = HybridVisualEngine.generateVisualBundleSync(
+    signalText,
+    subjectArea || 'General Studies',
+    2
+  );
+  const visualAids = renderedList
+    .filter((v) => v.specification.needsVisual && Boolean(v.imageUrl))
+    .map((v) => ({
+      visualType: v.visualType,
+      methodUsed: v.methodUsed,
+      title: v.title,
+      caption: v.caption,
+      imageUrl: v.imageUrl!,
+      exactResolution:
+        v.exactResolution || (v.modality === 'photography' ? '1376x768' : '1024x1024'),
+      labels: v.specification.requiredLabels,
+      labelDetails:
+        v.labelDetails || v.specification.requiredLabels.map((l) => ({ label: l })),
+      annotations: v.specification.annotations,
+      discipline: v.specification.discipline.replace(/_/g, ' '),
+      attribution: v.attribution,
+      license: v.license,
+      modality: v.modality,
+    }));
+
+  return {
+    visualAid: visualAids[0] ?? null,
+    visualAids,
+  };
+}
+
 async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
@@ -193,10 +230,21 @@ function chunkText(text: string, maxChars = 12000, overlap = 350): string[] {
       }
       let start = 0;
       while (start < trimmed.length) {
-        const end = Math.min(start + maxChars, trimmed.length);
-        chunks.push(trimmed.slice(start, end));
+        let end = Math.min(start + maxChars, trimmed.length);
+        if (end < trimmed.length) {
+          const sentEnd = trimmed.lastIndexOf('. ', end);
+          const spaceEnd = trimmed.lastIndexOf(' ', end);
+          if (sentEnd > start + Math.floor(maxChars * 0.55)) {
+            end = sentEnd + 1;
+          } else if (spaceEnd > start + Math.floor(maxChars * 0.55)) {
+            end = spaceEnd;
+          }
+        }
+        chunks.push(trimmed.slice(start, end).trim());
         if (end >= trimmed.length) break;
-        start = Math.max(0, end - overlap);
+        const rawOverlap = Math.max(start + 1, end - overlap);
+        const spaceForward = trimmed.indexOf(' ', rawOverlap);
+        start = spaceForward > rawOverlap && spaceForward < end ? spaceForward + 1 : rawOverlap;
       }
     } else {
       if (current) {
@@ -3052,10 +3100,21 @@ export function createApiApp() {
           );
         }
 
+        const rawChatPrompt =
+          typeof req.body?.message === 'string' && req.body.message.trim()
+            ? req.body.message.trim()
+            : textPrompt;
+        const visualPayload = buildVisualAidBundlePayload(
+          rawChatPrompt,
+          reply,
+          String(parsed.subjectArea || 'General Studies')
+        );
+
         return res.json({
           reply,
           suggestedTitle: String(parsed.suggestedTitle || 'Academic Study Chat').trim(),
           subjectArea: String(parsed.subjectArea || 'General Studies').trim(),
+          ...visualPayload,
           sources: rag.sources,
           ragMeta: {
             intent: rag.intent,
@@ -3115,8 +3174,15 @@ export function createApiApp() {
         );
       }
 
+      const rawChatPrompt =
+        typeof req.body?.message === 'string' && req.body.message.trim()
+          ? req.body.message.trim()
+          : textPrompt;
+      const visualPayload = buildVisualAidBundlePayload(rawChatPrompt, reply, 'General Studies');
+
       return res.json({
         reply,
+        ...visualPayload,
         sources: rag.sources,
         ragMeta: {
           intent: rag.intent,
@@ -3192,8 +3258,13 @@ export function createApiApp() {
           emptyErrorMessage:
             'The AI returned an empty response. Your message has been preserved—please try again.',
           buildDonePayload: (cleanReply, meta, provider) => {
-            const visualOutput = HybridVisualEngine.generateStructuredVisualSync(
-              textPrompt + '\n' + cleanReply,
+            const rawChatPrompt =
+              typeof req.body?.message === 'string' && req.body.message.trim()
+                ? req.body.message.trim()
+                : textPrompt;
+            const visualPayload = buildVisualAidBundlePayload(
+              rawChatPrompt,
+              cleanReply,
               String(meta.subjectArea || 'General Studies')
             );
             return {
@@ -3204,15 +3275,7 @@ export function createApiApp() {
                     subjectArea: String(meta.subjectArea || 'General Studies').trim(),
                   }
                 : {}),
-              visualAid: visualOutput.specification.needsVisual && visualOutput.imageUrl ? {
-                visualType: visualOutput.visualType,
-                methodUsed: visualOutput.methodUsed,
-                title: visualOutput.title,
-                caption: visualOutput.caption,
-                imageUrl: visualOutput.imageUrl,
-                exactResolution: '1024x1024',
-                labels: visualOutput.specification.requiredLabels,
-              } : null,
+              ...visualPayload,
               sources: rag.sources,
               ragMeta: {
                 ...baseRagMeta,
@@ -3363,6 +3426,16 @@ export function createApiApp() {
         );
       }
 
+      const rawTutorPrompt =
+        typeof req.body?.message === 'string' && req.body.message.trim()
+          ? req.body.message.trim()
+          : currentTopic || textPrompt;
+      const visualPayload = buildVisualAidBundlePayload(
+        rawTutorPrompt,
+        reply,
+        String(parsed.subjectArea || 'General Studies')
+      );
+
       return res.json({
         reply,
         topicTitle: String(parsed.topicTitle || currentTopic || 'Tutoring Session').trim(),
@@ -3371,6 +3444,7 @@ export function createApiApp() {
           parsed.currentStageLabel || 'Guided Concept Exploration'
         ).trim(),
         advanceStep: Boolean(parsed.advanceStep),
+        ...visualPayload,
         sources: rag.sources,
         ragMeta: {
           pedagogicalAction: rag.pedagogicalAction,
@@ -3449,8 +3523,13 @@ export function createApiApp() {
           emptyErrorMessage:
             'Personal AI Tutor returned an empty response. Your message has been preserved—please try again.',
           buildDonePayload: (cleanReply, meta, provider) => {
-            const visualOutput = HybridVisualEngine.generateStructuredVisualSync(
-              textPrompt + '\n' + cleanReply,
+            const rawTutorPrompt =
+              typeof req.body?.message === 'string' && req.body.message.trim()
+                ? req.body.message.trim()
+                : currentTopic || textPrompt;
+            const visualPayload = buildVisualAidBundlePayload(
+              rawTutorPrompt,
+              cleanReply,
               String(meta.subjectArea || 'General Studies')
             );
             return {
@@ -3461,15 +3540,7 @@ export function createApiApp() {
                 meta.currentStageLabel || 'Guided Concept Exploration'
               ).trim(),
               advanceStep: Boolean(meta.advanceStep),
-              visualAid: visualOutput.specification.needsVisual && visualOutput.imageUrl ? {
-                visualType: visualOutput.visualType,
-                methodUsed: visualOutput.methodUsed,
-                title: visualOutput.title,
-                caption: visualOutput.caption,
-                imageUrl: visualOutput.imageUrl,
-                exactResolution: '1024x1024',
-                labels: visualOutput.specification.requiredLabels,
-              } : null,
+              ...visualPayload,
               sources: rag.sources,
               ragMeta: {
                 ...baseRagMeta,

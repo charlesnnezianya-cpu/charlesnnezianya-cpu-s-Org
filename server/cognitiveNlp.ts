@@ -55,13 +55,13 @@ function stemToken(word: string): string {
  * and clean readable prose assertions so downstream sentence splitters never break on `|`.
  */
 export function extractStructuredTablesAndCleanText(
-  normalizedText: string,
-  detectHeadingTitleFn: (line: string, nextLine?: string) => string | null
+  rawOrNormalizedText: string,
+  detectHeadingTitleFn?: (line: string, nextLine?: string) => string | null
 ): {
   tables: ExtractedSourceTable[];
   proseSafeText: string;
 } {
-  const lines = normalizedText.split('\n');
+  const lines = rawOrNormalizedText.split('\n');
   const tables: ExtractedSourceTable[] = [];
   const outLines: string[] = [];
 
@@ -78,30 +78,88 @@ export function extractStructuredTablesAndCleanText(
       .replace(/^\|/, '')
       .replace(/\|$/, '')
       .split('|')
-      .map((c) => formatScientificText(c.trim()));
+      .map((c) => formatScientificText(c.replace(/\s+/g, ' ').trim()));
+
+  const inferCaptionTitle = (): string => {
+    const prevNonEmpty = [...outLines]
+      .reverse()
+      .find((l) => l.trim().length > 0 && !/^\[Page\s+\d+\]$/i.test(l.trim()));
+    if (prevNonEmpty && !/^#/.test(prevNonEmpty.trim())) {
+      const capMatch = prevNonEmpty
+        .trim()
+        .match(/^(?:Table\s+\d+\s*[:.-]\s*)?([A-Z][A-Za-z0-9\s,&/()-]{3,68}):?$/);
+      if (capMatch && capMatch[1].split(/\s+/).length <= 10) {
+        return formatScientificText(capMatch[1].trim());
+      }
+    }
+    return activeHeading || 'Structured Comparison Table';
+  };
+
+  const emitTableProse = (headers: string[], bodyRows: string[][]) => {
+    for (const row of bodyRows) {
+      const subject = row[0];
+      const pairs: string[] = [];
+      for (let col = 1; col < headers.length; col++) {
+        const h = headers[col];
+        const v = row[col];
+        if (h && v && v !== '—' && v !== '-') {
+          pairs.push(`${h}: ${v}`);
+        }
+      }
+      if (subject && pairs.length > 0) {
+        outLines.push(`${subject} features ${pairs.join('; ')}.`);
+      }
+    }
+  };
+
+  const splitMultiSpaceCells = (rawLine: string): { cells: string[]; starts: number[] } => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return { cells: [], starts: [] };
+    const cells: string[] = [];
+    const starts: number[] = [];
+    const sepRegex = /\S(?:.*?\S)?(?=\s{2,}|$)|\S/g;
+    // Split on >= 2 spaces while keeping original column offsets on rawLine
+    let idx = 0;
+    const parts = rawLine.replace(/\s+$/, '').split(/\s{2,}/);
+    for (let p = 0; p < parts.length; p++) {
+      const part = parts[p];
+      const foundIdx = rawLine.indexOf(part, idx);
+      const cleanPart = formatScientificText(part.trim());
+      if (cleanPart) {
+        cells.push(cleanPart);
+        starts.push(Math.max(0, foundIdx));
+      }
+      idx = Math.max(idx, foundIdx + part.length);
+    }
+    void sepRegex;
+    return { cells, starts };
+  };
 
   while (i < lines.length) {
     const raw = lines[i];
     const trimmed = raw.trim();
+    const collapsed = trimmed.replace(/[ \t]+/g, ' ');
 
-    const pageMatch = trimmed.match(/^\[Page\s+(\d+)\]$/i);
+    const pageMatch = collapsed.match(/^\[Page\s+(\d+)\]$/i);
     if (pageMatch) {
       activePage = parseInt(pageMatch[1], 10);
-      outLines.push(raw);
+      outLines.push(collapsed);
       i++;
       continue;
     }
 
-    const hTitle = detectHeadingTitleFn(trimmed, lines[i + 1]);
+    const hTitle = detectHeadingTitleFn
+      ? detectHeadingTitleFn(collapsed, lines[i + 1]?.trim().replace(/[ \t]+/g, ' '))
+      : null;
     if (hTitle) {
       activeHeading = formatScientificText(hTitle);
-      outLines.push(raw);
+      outLines.push(collapsed);
       i++;
       continue;
     }
 
     // 1. Markdown pipe tables
-    if (/^\|.+\|.+\|?$/.test(trimmed)) {
+    if (/^\|.+\|.+\|?$/.test(collapsed)) {
       let j = i;
       const pipeBlock: string[] = [];
       while (j < lines.length && /^\|.+\|/.test(lines[j].trim())) {
@@ -122,20 +180,7 @@ export function extractStructuredTablesAndCleanText(
             });
 
           if (bodyRows.length >= 1) {
-            // Check previous non-empty output line for a caption like "Table 1: ..."
-            let tableTitle = activeHeading || 'Structured Comparison Table';
-            const prevNonEmpty = [...outLines]
-              .reverse()
-              .find((l) => l.trim().length > 0 && !/^\[Page\s+\d+\]$/i.test(l.trim()));
-            if (prevNonEmpty) {
-              const capMatch = prevNonEmpty
-                .trim()
-                .match(/^(?:Table\s+\d+\s*[:.-]\s*)?([A-Z][A-Za-z0-9\s,&/()-]{3,65}):?$/);
-              if (capMatch && !/^#/.test(prevNonEmpty.trim())) {
-                tableTitle = formatScientificText(capMatch[1].trim());
-              }
-            }
-
+            const tableTitle = inferCaptionTitle();
             tables.push({
               title: tableTitle,
               headers,
@@ -143,22 +188,7 @@ export function extractStructuredTablesAndCleanText(
               sectionHeading: activeHeading,
               pageNumber: activePage,
             });
-
-            // Convert each row into natural academic comparison prose for semantic indexing & synthesis
-            for (const row of bodyRows) {
-              const subject = row[0];
-              const pairs: string[] = [];
-              for (let col = 1; col < headers.length; col++) {
-                const h = headers[col];
-                const v = row[col];
-                if (h && v && v !== '—' && v !== '-') {
-                  pairs.push(`${h}: ${v}`);
-                }
-              }
-              if (subject && pairs.length > 0) {
-                outLines.push(`${subject} features ${pairs.join('; ')}.`);
-              }
-            }
+            emitTableProse(headers, bodyRows);
             i = j;
             continue;
           }
@@ -166,7 +196,7 @@ export function extractStructuredTablesAndCleanText(
       }
     }
 
-    // 2. Tab-separated tabular blocks (>= 3 lines with consistent tabs)
+    // 2. Tab-separated tabular blocks (>= 2 lines with consistent tabs)
     if (trimmed.includes('\t')) {
       let j = i;
       const tabRows: string[][] = [];
@@ -175,38 +205,129 @@ export function extractStructuredTablesAndCleanText(
           lines[j]
             .trim()
             .split(/\t+/)
-            .map((c) => formatScientificText(c.trim()))
+            .map((c) => formatScientificText(c.replace(/\s+/g, ' ').trim()))
         );
         j++;
       }
-      if (tabRows.length >= 3 && tabRows[0].length >= 2 && tabRows[0].length <= 6) {
+      if (tabRows.length >= 2 && tabRows[0].length >= 2 && tabRows[0].length <= 7) {
         const headers = tabRows[0];
         const bodyRows = tabRows
           .slice(1)
+          .filter((r) => r.some((c) => c.length > 0))
           .map((r) => headers.map((_, ci) => r[ci] || '—'));
+        if (bodyRows.length >= 1) {
+          tables.push({
+            title: inferCaptionTitle(),
+            headers,
+            rows: bodyRows,
+            sectionHeading: activeHeading,
+            pageNumber: activePage,
+          });
+          emitTableProse(headers, bodyRows);
+          i = j;
+          continue;
+        }
+      }
+    }
+
+    // 3. Space-padded / column-aligned tables (common in PDFs & plain-text study notes)
+    const firstSpaceSplit = splitMultiSpaceCells(raw);
+    if (
+      firstSpaceSplit.cells.length >= 2 &&
+      firstSpaceSplit.cells.length <= 7 &&
+      firstSpaceSplit.cells.every((c) => c.length <= 64) &&
+      !/^(?:[-*•▪◦]|\d+[.)])\s+/.test(trimmed)
+    ) {
+      const colStarts = firstSpaceSplit.starts;
+      const colCount = firstSpaceSplit.cells.length;
+      const parsedRows: string[][] = [firstSpaceSplit.cells];
+      let multiColRows = 1;
+      let j = i + 1;
+
+      while (j < lines.length) {
+        const nextRaw = lines[j];
+        const nextTrimmed = nextRaw.trim();
+        if (!nextTrimmed) break;
+        if (/^[-=+_]{3,}$/.test(nextTrimmed)) {
+          j++;
+          continue;
+        }
+
+        const sp = splitMultiSpaceCells(nextRaw);
+        if (sp.cells.length >= 2 && sp.cells.length <= colCount + 1) {
+          // Verify column start positions align approximately with header columns
+          const aligned =
+            sp.starts.length >= 2 &&
+            sp.starts.slice(0, Math.min(sp.starts.length, colCount)).every((st, ci) =>
+              ci === 0 ? st <= colStarts[1] - 2 : Math.abs(st - colStarts[Math.min(ci, colCount - 1)]) <= 16
+            );
+          if (aligned || sp.cells.length === colCount) {
+            const row = new Array<string>(colCount).fill('—');
+            for (let ci = 0; ci < sp.cells.length; ci++) {
+              // Map cell to closest column start
+              let target = Math.min(ci, colCount - 1);
+              if (colCount >= 2) {
+                let bestDist = Infinity;
+                for (let k = 0; k < colCount; k++) {
+                  const dist = Math.abs(sp.starts[ci] - colStarts[k]);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    target = k;
+                  }
+                }
+              }
+              row[target] = row[target] === '—' ? sp.cells[ci] : `${row[target]} ${sp.cells[ci]}`;
+            }
+            parsedRows.push(row);
+            multiColRows++;
+            j++;
+            continue;
+          }
+          break;
+        }
+
+        // Indented wrapped cell continuation inside column 2+ or between multi-column rows
+        const leadingSpaces = nextRaw.search(/\S/);
+        if (
+          sp.cells.length === 1 &&
+          leadingSpaces >= Math.max(4, Math.floor((colStarts[1] || 8) * 0.55)) &&
+          nextTrimmed.length <= 95
+        ) {
+          let target = colCount - 1;
+          let bestDist = Infinity;
+          for (let k = 0; k < colCount; k++) {
+            const dist = Math.abs(leadingSpaces - colStarts[k]);
+            if (dist < bestDist) {
+              bestDist = dist;
+              target = k;
+            }
+          }
+          const lastRow = parsedRows[parsedRows.length - 1];
+          lastRow[target] =
+            lastRow[target] === '—' ? sp.cells[0] : `${lastRow[target]} ${sp.cells[0]}`;
+          j++;
+          continue;
+        }
+        break;
+      }
+
+      if (multiColRows >= 2 && parsedRows.length >= 2) {
+        const headers = parsedRows[0];
+        const bodyRows = parsedRows.slice(1);
         tables.push({
-          title: activeHeading || 'Tabular Summary',
+          title: inferCaptionTitle(),
           headers,
           rows: bodyRows,
           sectionHeading: activeHeading,
           pageNumber: activePage,
         });
-        for (const row of bodyRows) {
-          const subject = row[0];
-          const pairs = headers
-            .slice(1)
-            .map((h, idx) => `${h}: ${row[idx + 1]}`)
-            .filter((p) => !p.endsWith(': —'));
-          if (subject && pairs.length > 0) {
-            outLines.push(`${subject} exhibits ${pairs.join('; ')}.`);
-          }
-        }
+        emitTableProse(headers, bodyRows);
         i = j;
         continue;
       }
     }
 
-    outLines.push(raw);
+    outLines.push(collapsed);
     i++;
   }
 

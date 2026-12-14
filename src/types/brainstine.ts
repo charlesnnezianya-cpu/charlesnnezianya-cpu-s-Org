@@ -52,6 +52,7 @@ export interface ComparisonRow {
 
 export interface ComparisonTable {
   title: string;
+  criterionHeader?: string;
   headers: string[];
   rows: ComparisonRow[];
   caption?: string;
@@ -695,7 +696,12 @@ export interface EducationalVisualAid {
   imageUrl: string;
   exactResolution?: string;
   labels?: string[];
+  labelDetails?: Array<{ label: string; detail?: string }>;
   annotations?: string[];
+  discipline?: string;
+  attribution?: string;
+  license?: string;
+  modality?: 'photography' | 'diagram' | 'hybrid';
 }
 
 export interface AiMessageRecord {
@@ -710,6 +716,7 @@ export interface AiMessageRecord {
   created_at: string;
   localPreviewUrl?: string;
   visualAid?: EducationalVisualAid | null;
+  visualAids?: EducationalVisualAid[] | null;
 }
 
 export type QuizAssessmentMode = 'practice' | 'exam';

@@ -367,24 +367,18 @@ export function SummaryDisplay({
             <section>
               {renderSectionHeader('overview', 'Topic Overview')}
               {expandedSections.overview && (
-                <div
-                  className={`pb-6 ${
-                    overviewVisuals.length > 0
-                      ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start'
-                      : 'max-w-[74ch]'
-                  }`}
-                >
-                  <div className={overviewVisuals.length > 0 ? 'lg:col-span-7 max-w-[68ch]' : ''}>
+                <div className="pb-6 space-y-5">
+                  <div className="max-w-[74ch]">
                     <p className="text-[15px] leading-[1.7] text-slate-800 academic-selectable dark:text-slate-200">
                       <ScientificText text={summary.topicOverview} />
                     </p>
                   </div>
                   {overviewVisuals.length > 0 && (
-                    <aside className="space-y-4 lg:col-span-5">
+                    <div className="w-full space-y-4">
                       {overviewVisuals.map((vis) => (
-                        <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                        <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
                       ))}
-                    </aside>
+                    </div>
                   )}
                 </div>
               )}
@@ -395,7 +389,7 @@ export function SummaryDisplay({
         {!summary.topicOverview && summary.mainConcepts.length === 0 && orphanedVisuals.length > 0 && (
           <section className="py-5 space-y-4">
             {orphanedVisuals.map((vis) => (
-              <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+              <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
             ))}
           </section>
         )}
@@ -413,15 +407,8 @@ export function SummaryDisplay({
                   ];
                   const hasVisuals = sectionVisuals.length > 0;
                   return (
-                    <div
-                      key={idx}
-                      className={
-                        hasVisuals
-                          ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start'
-                          : 'max-w-[74ch]'
-                      }
-                    >
-                      <div className={`space-y-2.5 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
+                    <div key={idx} className="space-y-4">
+                      <div className="max-w-[74ch] space-y-2.5">
                         <h4 className="font-display text-[15px] font-semibold text-slate-900 select-text dark:text-white">
                           <span className="mr-2 font-mono text-xs text-blue-700 select-none tabular-nums dark:text-cyan-400">
                             {String(idx + 1).padStart(2, '0')}.
@@ -515,11 +502,11 @@ export function SummaryDisplay({
                       </div>
 
                       {hasVisuals && (
-                        <aside className="space-y-4 lg:col-span-5">
+                        <div className="w-full space-y-4">
                           {sectionVisuals.map((vis) => (
-                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
                           ))}
-                        </aside>
+                        </div>
                       )}
                     </div>
                   );
@@ -574,15 +561,8 @@ export function SummaryDisplay({
                   const clsVisuals = getVisualsForSection('classifications', cIdx);
                   const hasVisuals = clsVisuals.length > 0;
                   return (
-                    <div
-                      key={cIdx}
-                      className={
-                        hasVisuals
-                          ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start'
-                          : 'max-w-[74ch]'
-                      }
-                    >
-                      <div className={`space-y-3 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
+                    <div key={cIdx} className="space-y-4">
+                      <div className="max-w-[74ch] space-y-3">
                         <div>
                           <h4 className="font-display text-[15px] font-semibold text-slate-900 dark:text-white">
                             <ScientificText text={cls.topic} />
@@ -671,11 +651,11 @@ export function SummaryDisplay({
                       </div>
 
                       {hasVisuals && (
-                        <aside className="space-y-4 lg:col-span-5">
+                        <div className="w-full space-y-4">
                           {clsVisuals.map((vis) => (
-                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
                           ))}
-                        </aside>
+                        </div>
                       )}
                     </div>
                   );
@@ -722,15 +702,8 @@ export function SummaryDisplay({
                   const procVisuals = getVisualsForSection('processes', idx);
                   const hasVisuals = procVisuals.length > 0;
                   return (
-                    <div
-                      key={idx}
-                      className={
-                        hasVisuals
-                          ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start'
-                          : 'max-w-[74ch]'
-                      }
-                    >
-                      <div className={hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}>
+                    <div key={idx} className="space-y-4">
+                      <div className="max-w-[74ch]">
                         {processes.length > 1 && (
                           <h4 className="mb-2 font-display text-sm font-semibold text-slate-900 dark:text-white">
                             <ScientificText text={proc.heading} />
@@ -754,11 +727,11 @@ export function SummaryDisplay({
                       </div>
 
                       {hasVisuals && (
-                        <aside className="space-y-4 lg:col-span-5">
+                        <div className="w-full space-y-4">
                           {procVisuals.map((vis) => (
-                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                            <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
                           ))}
-                        </aside>
+                        </div>
                       )}
                     </div>
                   );
@@ -832,22 +805,18 @@ export function SummaryDisplay({
             <section>
               {renderSectionHeader('facts', 'Additional Key Details', summary.importantFacts.length)}
               {expandedSections.facts && (
-                <div
-                  className={`pb-6 ${
-                    hasVisuals ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start' : 'max-w-[74ch]'
-                  }`}
-                >
-                  <div className={`space-y-3 ${hasVisuals ? 'lg:col-span-7 max-w-[68ch]' : ''}`}>
+                <div className="pb-6 space-y-4">
+                  <div className="max-w-[74ch] space-y-3">
                     <p className="text-[14.5px] leading-[1.78] text-slate-700 academic-selectable dark:text-slate-300">
                       <ScientificText text={summary.importantFacts.join(' ')} />
                     </p>
                   </div>
                   {hasVisuals && (
-                    <aside className="space-y-4 lg:col-span-5">
+                    <div className="w-full space-y-4">
                       {factVisuals.map((vis) => (
-                        <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" compact />
+                        <SummaryVisualBlock key={vis.id} visual={vis} className="!my-0" />
                       ))}
-                    </aside>
+                    </div>
                   )}
                 </div>
               )}
@@ -901,7 +870,7 @@ export function SummaryDisplay({
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-800/40">
                             <th className="px-4 py-2.5 font-display text-xs font-semibold text-slate-900 dark:text-white">
-                              Criterion
+                              <ScientificText text={table.criterionHeader || 'Criterion'} />
                             </th>
                             {table.headers.map((h, hIdx) => (
                               <th

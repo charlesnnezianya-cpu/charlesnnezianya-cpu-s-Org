@@ -1368,10 +1368,14 @@ export function buildSummaryPdfBytes(
     pdf.pushHeading('Comparisons');
     for (const table of summary.comparisonTables) {
       pdf.pushSubheading(table.title);
+      const firstRowValCount = table.rows[0]?.values?.length ?? 0;
+      const col0Label = table.criterionHeader || 'Criterion';
       const headers =
         table.headers.length > 0
-          ? table.headers
-          : ['Criterion', ...((table.rows[0]?.values || []).map((_, idx) => `Option ${idx + 1}`))];
+          ? table.headers.length === firstRowValCount
+            ? [col0Label, ...table.headers]
+            : table.headers
+          : [col0Label, ...((table.rows[0]?.values || []).map((_, idx) => `Option ${idx + 1}`))];
       const rows = table.rows.map((r) => [r.criterion, ...r.values]);
       pdf.pushTable(headers, rows);
     }

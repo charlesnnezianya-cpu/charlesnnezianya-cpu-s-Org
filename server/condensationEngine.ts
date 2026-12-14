@@ -132,7 +132,9 @@ export function simplifyAcademicLanguage(
         const termRegex = new RegExp(`\\b(${escapedTerm})\\b`);
         const match = out.match(termRegex);
         if (match && out.split(/\s+/).length <= 18) {
-          const gloss = snippet.charAt(0).toLowerCase() + snippet.slice(1);
+          const gloss = /^[A-Z]{2,}/.test(snippet)
+            ? snippet
+            : snippet.charAt(0).toLowerCase() + snippet.slice(1);
           out = out.replace(termRegex, `$1 (${gloss})`);
           break;
         }
@@ -181,9 +183,10 @@ export function buildPlainLanguageExplanation(
       ) {
         const shortMean = def.rawDefinition.split(/[.;]/)[0].trim();
         if (shortMean.length >= 12 && shortMean.length <= 105) {
-          return finalizeSentencePunctuation(
-            `${def.term} means ${shortMean.charAt(0).toLowerCase() + shortMean.slice(1)}`
-          );
+          const safeMean = /^[A-Z]{2,}/.test(shortMean)
+            ? shortMean
+            : shortMean.charAt(0).toLowerCase() + shortMean.slice(1);
+          return finalizeSentencePunctuation(`${def.term} means ${safeMean}`);
         }
       }
     }
@@ -265,7 +268,6 @@ export function condenseAcademicSentence(
     .replace(/\bmost recently committed\b/gi, 'latest')
     .replace(/\bby waiting for\b/gi, 'via')
     .replace(/\bacross geographically distributed regions\b/gi, 'across regions')
-    .replace(/\b(helps?|lets?)\s+([^,.;]{3,42}?)\s+to\s+([a-z]{3,18})\b/gi, '$1 $2 $3')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -437,22 +439,36 @@ export function fuseRelatedUnits(
           continue;
         }
 
-        // Merge distinct predicates cleanly under one synthesized academic explanation
+        // Merge distinct predicates cleanly under one synthesized academic explanation while preserving number agreement
         const pred1 = primary.parsed.predicate.replace(/^also\s+/i, '');
         const pred2 = secondary.parsed.predicate.replace(/^also\s+/i, '');
         const isDef1 = /^(?:is|are)\s+(?:a|an|the)\s+/i.test(pred1);
         const isAction2 = !/^(?:is|are)\s+(?:a|an|the)\s+/i.test(pred2);
 
+        const isPlural1 =
+          /^(?:are|were|have)\b/i.test(pred1) ||
+          (/s$/i.test(primary.parsed.subject) && !/(?:sis|ss|us|is)$/i.test(primary.parsed.subject));
+        const isPlural2 =
+          /^(?:are|were|have)\b/i.test(pred2) ||
+          (/s$/i.test(secondary.parsed.subject) && !/(?:sis|ss|us|is)$/i.test(secondary.parsed.subject));
+        const subjectsAgreeInNumber = isPlural1 === isPlural2;
+
         let candidateMerge = '';
-        if (isDef1 && isAction2) {
+        if (subjectsAgreeInNumber && isDef1 && isAction2) {
           const appositive = pred1.replace(/^(?:is|are)\s+/i, '');
+          const pronoun = isPlural1 ? 'they' : 'it';
           if (appositive.split(/\s+/).length <= 14) {
             candidateMerge = `${primary.parsed.subject} (${appositive}) ${pred2}`;
           } else {
-            candidateMerge = `${primary.parsed.subject} ${pred1}; moreover, it ${pred2}`;
+            candidateMerge = `${primary.parsed.subject} ${pred1}; moreover, ${pronoun} ${pred2}`;
           }
-        } else {
+        } else if (subjectsAgreeInNumber) {
           candidateMerge = `${primary.parsed.subject} ${pred1}, and ${pred2}`;
+        } else {
+          const secLead = /^[A-Z]{2,}/.test(secondary.condensed)
+            ? secondary.condensed
+            : secondary.condensed.charAt(0).toLowerCase() + secondary.condensed.slice(1);
+          candidateMerge = `${primary.parsed.subject} ${pred1}; additionally, ${secLead.replace(/[.!?]+$/, '')}`;
         }
 
         const mergeWords = candidateMerge.split(/\s+/).filter(Boolean).length;
@@ -505,9 +521,12 @@ export function fuseRelatedUnits(
             const tailClean = next.condensed.replace(/^(?:As a result|Consequently|Therefore|Thus),?\s*/i, (m) =>
               m.toLowerCase()
             );
+            const safeTail = /^[A-Z]{2,}/.test(tailClean)
+              ? tailClean
+              : tailClean.charAt(0).toLowerCase() + tailClean.slice(1);
             const joined = /^(?:as a result|consequently|therefore|thus)/i.test(tailClean)
               ? `${headNoDot}; ${tailClean}`
-              : `${headNoDot}; ${tailClean.charAt(0).toLowerCase() + tailClean.slice(1)}`;
+              : `${headNoDot}; ${safeTail}`;
             mergedText = finalizeSentencePunctuation(joined);
             usedIndices.add(i + 1);
           }
@@ -863,10 +882,21 @@ export function composeFinalRecap(
   if (profile.processes.length > 0 && recap.length < recapTarget) {
     const proc = profile.processes[0];
     if (proc.steps.length >= 2) {
-      const firstStep = condenseAcademicSentence(proc.steps[0].rawText, 'short').replace(/\.$/, '');
-      const lastStep = condenseAcademicSentence(proc.steps[proc.steps.length - 1].rawText, 'short').replace(/\.$/, '');
+      const firstStep = condenseAcademicSentence(proc.steps[0].rawText, 'short').replace(/[.!?]+$/, '').trim();
+      const lastStep = condenseAcademicSentence(proc.steps[proc.steps.length - 1].rawText, 'short').replace(/[.!?]+$/, '').trim();
+      const safeFirst = /^[A-Z]{2,}/.test(firstStep)
+        ? firstStep
+        : firstStep.charAt(0).toLowerCase() + firstStep.slice(1);
+      const safeLast = /^[A-Z]{2,}/.test(lastStep)
+        ? lastStep
+        : lastStep.charAt(0).toLowerCase() + lastStep.slice(1);
+      const firstLooksClausal = /\b(?:is|are|was|were|occurs|begins|starts|enters|receives|produces|converts)\b/i.test(
+        firstStep
+      );
       const synth = sanitizeFn(
-        `In terms of mechanism, ${proc.heading} begins as ${firstStep.charAt(0).toLowerCase() + firstStep.slice(1)} and culminates when ${lastStep.charAt(0).toLowerCase() + lastStep.slice(1)}.`
+        firstLooksClausal
+          ? `In terms of mechanism, ${proc.heading} begins when ${safeFirst} and concludes as ${safeLast}.`
+          : `In terms of workflow, ${proc.heading} starts with "${firstStep}" and concludes with "${lastStep}".`
       );
       if (
         synth &&
@@ -1410,7 +1440,15 @@ function buildTopicNode(
   }
 
   const matchesSection = (heading: string | null | undefined, sourceText?: string): boolean => {
-    if (heading && heading.toLowerCase() === secHeadingLower) return true;
+    if (heading) {
+      if (heading.toLowerCase() === secHeadingLower) return true;
+      // Check if an explicit subtopic absorbed into sec owns this heading
+      if (sec.subtopics.some((sub) => sub.heading && sub.heading.toLowerCase() === heading.toLowerCase())) {
+        return true;
+      }
+      // If item explicitly belongs to a different named section, do NOT pull it across via word overlap
+      return false;
+    }
     if (sourceText) {
       const fp = normalizedFingerprint(sourceText);
       if (secUnitFingerprints.has(fp)) return true;
