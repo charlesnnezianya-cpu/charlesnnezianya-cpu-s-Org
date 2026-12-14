@@ -2979,13 +2979,13 @@ export function QuizExamSystem({
   // ============================================================================
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
-        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-center dark:border-slate-800">
+      <section className="rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 bg-[#081124] lg:bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B] -mx-3.5 sm:mx-0">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-800 lg:border-slate-200 pb-5 sm:flex-row sm:items-center dark:border-slate-800">
           <div>
-            <h2 className="font-display text-xl font-bold text-slate-900 select-none dark:text-white">
+            <h2 className="font-display text-xl font-bold text-white sm:text-slate-900 select-none dark:text-white">
               Quiz & Examination System
             </h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            <p className="mt-1 text-xs sm:text-sm text-slate-200 sm:text-slate-600 dark:text-slate-300">
               Generate document-grounded objective multiple-choice quizzes and timed examinations
               from your materials, summaries, or topics.
             </p>
@@ -2993,7 +2993,7 @@ export function QuizExamSystem({
 
           <div
             role="tablist"
-            className="flex w-full items-center rounded-xl border border-slate-200 bg-slate-100 p-1 select-none sm:inline-flex sm:w-auto dark:border-slate-800 dark:bg-slate-900"
+            className="flex w-full items-center justify-between border-b border-slate-700 bg-transparent pb-1 sm:border sm:rounded-xl sm:border-slate-200 sm:bg-slate-100 sm:p-1 select-none sm:inline-flex sm:w-auto dark:border-slate-800 dark:bg-slate-900"
           >
             <button
               type="button"
@@ -3003,10 +3003,10 @@ export function QuizExamSystem({
                 setSetupTab('create');
                 setErrorMsg(null);
               }}
-              className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
+              className={`min-h-10 flex-1 rounded-none sm:rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'create'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                  ? 'border-b-2 border-cyan-400 text-white sm:border-b-0 sm:bg-white sm:text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-300 sm:text-slate-600 hover:text-white sm:hover:text-slate-900 dark:text-slate-400'
               }`}
             >
               New Quiz / Exam
@@ -3019,10 +3019,10 @@ export function QuizExamSystem({
                 setSetupTab('saved');
                 setErrorMsg(null);
               }}
-              className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
+              className={`min-h-10 flex-1 rounded-none sm:rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'saved'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                  ? 'border-b-2 border-cyan-400 text-white sm:border-b-0 sm:bg-white sm:text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-300 sm:text-slate-600 hover:text-white sm:hover:text-slate-900 dark:text-slate-400'
               }`}
             >
               {quizzes.length > 0 ? `Saved (${quizzes.length})` : 'Saved'}
@@ -3035,10 +3035,10 @@ export function QuizExamSystem({
                 setSetupTab('history');
                 setErrorMsg(null);
               }}
-              className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
+              className={`min-h-10 flex-1 rounded-none sm:rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-9 sm:flex-initial sm:px-3 ${
                 setupTab === 'history'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                  ? 'border-b-2 border-cyan-400 text-white sm:border-b-0 sm:bg-white sm:text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-300 sm:text-slate-600 hover:text-white sm:hover:text-slate-900 dark:text-slate-400'
               }`}
             >
               {attempts.length > 0 ? `Results (${attempts.length})` : 'Results'}
@@ -3046,13 +3046,14 @@ export function QuizExamSystem({
           </div>
         </div>
 
-        <SubjectVisualBanner
-          visualKey="quiz"
-          variant="compact"
-          title="Quizzes & Timed Exams"
-          subtitle="Create multiple-choice practice quizzes with instant feedback or timed exams with detailed answer explanations."
-          className="mt-5"
-        />
+        <div className="-mx-3.5 sm:mx-0 mt-5">
+          <SubjectVisualBanner
+            visualKey="quiz"
+            variant="compact"
+            title="Quizzes & Timed Exams"
+            subtitle="Create multiple-choice practice quizzes with instant feedback or timed exams with detailed answer explanations."
+          />
+        </div>
 
         {(() => {
           const serverIds = new Set(activeSessions.map((s) => s.sessionId));

@@ -859,9 +859,9 @@ export function StudySummarizer({
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="-mx-3.5 space-y-4 sm:mx-0 sm:space-y-6">
       {/* Summarizer Hero Banner */}
-      <figure className="w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-[#081124] shadow-sm dark:border-slate-800">
+      <figure className="w-full overflow-hidden rounded-none sm:rounded-2xl border-x-0 sm:border border-slate-200/90 bg-[#081124] shadow-sm dark:border-slate-800">
         {!heroImageError ? (
           <img
             src={summarizerHeroImage}
@@ -871,10 +871,10 @@ export function StudySummarizer({
             fetchPriority="high"
             referrerPolicy="no-referrer"
             onError={() => setHeroImageError(true)}
-            className="aspect-video max-h-60 w-full object-cover object-center sm:max-h-72 lg:max-h-80"
+            className="aspect-[4/3] sm:aspect-video max-h-none sm:max-h-72 lg:max-h-80 w-full object-cover object-center"
           />
         ) : (
-          <div className="flex aspect-video max-h-60 w-full flex-col items-center justify-center bg-gradient-to-br from-[#081124] via-[#132954] to-[#231942] p-6 text-white sm:max-h-72 lg:max-h-80">
+          <div className="flex aspect-[4/3] sm:aspect-video max-h-none sm:max-h-72 lg:max-h-80 w-full flex-col items-center justify-center bg-gradient-to-br from-[#081124] via-[#132954] to-[#231942] p-6 text-white">
             <FileText className="h-9 w-9 text-cyan-300" aria-hidden="true" />
             <p className="mt-2 font-display text-sm font-semibold text-white">
               Document Summarizer
@@ -884,13 +884,13 @@ export function StudySummarizer({
       </figure>
 
       {/* Step 1: Document Input Workspace */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-[#0D162B]">
-        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center dark:border-slate-800">
+      <section className="rounded-none border-0 bg-[#081124] p-4 sm:rounded-2xl sm:border sm:border-slate-200 sm:bg-white sm:p-6 dark:sm:border-slate-800 dark:sm:bg-[#0D162B]">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-700/60 pb-4 sm:flex-row sm:items-center sm:border-slate-200 dark:border-slate-800">
           <div>
-            <h2 className="font-display text-xl font-bold text-slate-900 select-none dark:text-white">
+            <h2 className="font-display text-xl font-bold text-white sm:text-slate-900 select-none dark:text-white">
               Document Summarizer
             </h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            <p className="mt-1 text-sm text-slate-200 sm:text-slate-600 dark:text-slate-400">
               Upload a PDF, note image, or lecture recording, or paste study text directly.
             </p>
           </div>
@@ -898,7 +898,7 @@ export function StudySummarizer({
           <div
             role="tablist"
             aria-label="Material input mode"
-            className="flex w-full items-center rounded-xl border border-slate-200 bg-slate-100 p-1 select-none sm:inline-flex sm:w-auto dark:border-slate-800 dark:bg-slate-900"
+            className="flex w-full items-center rounded-xl border border-slate-700 bg-[#0C1736] p-1 select-none sm:inline-flex sm:w-auto sm:border-slate-200 sm:bg-slate-100 dark:border-slate-800 dark:bg-slate-900"
           >
             <button
               type="button"
@@ -911,8 +911,8 @@ export function StudySummarizer({
               }}
               className={`min-h-10 sm:min-h-9 flex-1 sm:flex-initial justify-center rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 inputMode === 'file'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  ? 'bg-blue-600 text-white shadow-xs sm:bg-white sm:text-slate-900 dark:sm:bg-slate-800 dark:sm:text-white'
+                  : 'text-slate-200 hover:text-white sm:text-slate-600 sm:hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
               Upload File
@@ -928,8 +928,8 @@ export function StudySummarizer({
               }}
               className={`min-h-10 sm:min-h-9 flex-1 sm:flex-initial justify-center rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 inputMode === 'text'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  ? 'bg-blue-600 text-white shadow-xs sm:bg-white sm:text-slate-900 dark:sm:bg-slate-800 dark:sm:text-white'
+                  : 'text-slate-200 hover:text-white sm:text-slate-600 sm:hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
               Paste Text
@@ -940,17 +940,17 @@ export function StudySummarizer({
         {errorMsg && (
           <div
             role="alert"
-            className="mt-4 flex flex-col gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-700 sm:flex-row sm:items-center sm:justify-between dark:border-red-400 dark:text-red-300"
+            className="mt-4 flex flex-col gap-2.5 border-l-2 border-red-500 pl-3.5 py-1 text-sm text-red-300 sm:flex-row sm:items-center sm:justify-between sm:text-red-700 dark:border-red-400 dark:text-red-300"
           >
             <div className="flex items-start gap-2 min-w-0">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400 sm:text-red-600 dark:text-red-400" aria-hidden="true" />
               <span className="break-words">{errorMsg}</span>
             </div>
             {inputMode === 'file' && selectedFile && uploadState === 'error' && !extracting && (
               <button
                 type="button"
                 onClick={extractContent}
-                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap dark:border-red-800 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-950/40"
+                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-800 bg-[#0C1736] px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-950/40 whitespace-nowrap sm:border-red-200 sm:bg-white sm:text-red-700 sm:hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-300"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Retry Upload</span>
@@ -964,14 +964,14 @@ export function StudySummarizer({
           return (
             <div className={`mt-4 flex flex-col gap-2 border-l-2 pl-3.5 py-1 text-sm sm:flex-row sm:items-center sm:justify-between ${
               isWarning
-                ? 'border-amber-500 text-amber-800 dark:border-amber-400 dark:text-amber-200'
-                : 'border-emerald-500 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
+                ? 'border-amber-500 text-amber-200 sm:text-amber-800 dark:border-amber-400 dark:text-amber-200'
+                : 'border-emerald-500 text-emerald-300 sm:text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
             }`}>
               <div className="flex items-start gap-2">
                 {isWarning ? (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400 sm:text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 ) : (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400 sm:text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                 )}
                 <span>{noticeMsg}</span>
               </div>
@@ -980,7 +980,7 @@ export function StudySummarizer({
                   type="button"
                   disabled={retryingMaterialSync}
                   onClick={() => void handleRetryMaterialSync()}
-                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/40"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-lg border border-amber-700 bg-[#0C1736] px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-950/40 disabled:opacity-50 sm:self-auto sm:border-amber-300 sm:bg-white sm:text-amber-900 sm:hover:bg-amber-50 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${retryingMaterialSync ? 'animate-spin' : ''}`} aria-hidden="true" />
                   <span>{retryingMaterialSync ? 'Saving...' : 'Retry Cloud Save'}</span>
@@ -1022,17 +1022,17 @@ export function StudySummarizer({
                 }}
                 className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors select-none sm:px-6 sm:py-10 ${
                   isDragging
-                    ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-blue-950/30'
-                    : 'border-slate-300 bg-slate-50/60 hover:border-blue-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40 dark:hover:border-blue-500'
+                    ? 'border-blue-500 bg-blue-950/50 dark:border-cyan-400 dark:bg-blue-950/30'
+                    : 'border-slate-700 bg-[#0C1736] hover:border-blue-500 hover:bg-[#11214F] sm:border-slate-300 sm:bg-slate-50/60 sm:hover:border-blue-500 sm:hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40'
                 }`}
               >
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-200 bg-white text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-700 bg-[#13234E] text-cyan-300 sm:border-slate-200 sm:bg-white sm:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400">
                   <Upload className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <p className="mt-3.5 text-sm font-semibold text-slate-900 dark:text-white">
+                <p className="mt-3.5 text-sm font-semibold text-white sm:text-slate-900 dark:text-white">
                   Drag and drop your study file here, or click to browse
                 </p>
-                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="mt-1.5 text-xs text-slate-300 sm:text-slate-500 dark:text-slate-400">
                   PDF documents · PNG, JPG, WEBP note images · MP3, WAV, M4A, WEBM, OGG audio · TXT/MD (max 25 MB)
                 </p>
               </div>

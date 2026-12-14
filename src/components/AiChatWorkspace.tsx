@@ -1133,9 +1133,9 @@ export function AiChatWorkspace({
       </aside>
 
       {/* Main Conversational Panel */}
-      <section className="flex min-h-[480px] sm:min-h-[540px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D162B]">
-        {/* Top Chat Workspace Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-3 select-none sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
+      <section className="flex min-h-[480px] sm:min-h-[540px] min-w-0 flex-1 flex-col overflow-hidden rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 bg-[#081124] lg:bg-white dark:border-slate-800 dark:bg-[#0D162B]">
+        {/* Top Chat Workspace Bar - Hidden on mobile viewports as requested */}
+        <header className="hidden lg:flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-3 select-none sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <button
@@ -1386,8 +1386,8 @@ export function AiChatWorkspace({
               <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
             </div>
           ) : messages.length === 0 ? (
-            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center py-4 text-center sm:py-6">
-              <figure className="w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center py-2 text-center sm:py-6">
+              <figure className="w-full overflow-hidden rounded-none sm:rounded-2xl border-x-0 sm:border border-slate-200/90 bg-slate-100 shadow-sm dark:border-slate-800 dark:bg-slate-900 -mx-3.5 sm:mx-0">
                 {!heroImageError ? (
                   <img
                     src={chatbotHeroImage}
@@ -1397,10 +1397,10 @@ export function AiChatWorkspace({
                     fetchPriority="high"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImageError(true)}
-                    className="aspect-video max-h-60 w-full object-cover object-[center_18%] sm:max-h-72 lg:max-h-80"
+                    className="aspect-video max-h-56 sm:max-h-72 lg:max-h-80 w-full object-cover object-[center_18%]"
                   />
                 ) : (
-                  <div className="flex aspect-video max-h-60 w-full flex-col items-center justify-center bg-gradient-to-br from-[#0F1E3D] via-[#163462] to-[#0B1730] p-6 text-white sm:max-h-72 lg:max-h-80">
+                  <div className="flex aspect-video max-h-56 sm:max-h-72 lg:max-h-80 w-full flex-col items-center justify-center bg-gradient-to-br from-[#0F1E3D] via-[#163462] to-[#0B1730] p-6 text-white">
                     <MessageSquareText className="h-9 w-9 text-cyan-300" aria-hidden="true" />
                     <p className="mt-2 font-display text-sm font-semibold text-white">
                       AI Academic Chatbot
@@ -1408,10 +1408,10 @@ export function AiChatWorkspace({
                   </div>
                 )}
               </figure>
-              <h3 className="mt-5 font-display text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
+              <h3 className="mt-4 sm:mt-5 font-display text-lg font-bold tracking-tight text-white sm:text-xl">
                 AI Academic Chatbot
               </h3>
-              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-slate-400">
+              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-200 sm:text-sm dark:text-slate-300">
                 Type any academic question, problem, or topic below. Ask for step-by-step solutions, explanations, or attach your study materials for targeted answers.
               </p>
             </div>
@@ -1876,6 +1876,17 @@ export function AiChatWorkspace({
               </div>
             </div>
           )}
+
+          <div className="flex items-center justify-between mb-1.5 px-0.5 lg:hidden">
+            <div />
+            <button
+              type="button"
+              onClick={() => setHistorySidebarOpen((prev) => !prev)}
+              className="text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+            >
+              History
+            </button>
+          </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="order-2 flex items-center justify-between gap-2 sm:order-1 sm:justify-start">

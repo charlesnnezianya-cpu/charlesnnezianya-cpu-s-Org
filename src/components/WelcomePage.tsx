@@ -459,7 +459,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
           <div className="relative z-10 mx-auto grid w-full max-w-[1440px] grid-cols-1 items-center gap-2.5 px-4 pt-1.5 pb-10 min-[390px]:gap-3 min-[390px]:pt-2 sm:gap-5 sm:px-6 sm:pt-6 sm:pb-12 lg:min-h-[680px] lg:grid-cols-[1fr_1.35fr_1fr] lg:gap-4 lg:px-10 lg:py-10">
             {/* CENTER (Desktop full-bleed layer centered at 50%/50%, Mobile 1st element edge-to-edge) */}
             <div className="order-1 -mx-4 flex items-center justify-center sm:mx-0 lg:pointer-events-auto lg:absolute lg:inset-0 lg:z-0 lg:mx-0">
-              <div className="relative mx-auto flex h-[clamp(240px,38svh,335px)] w-full items-center justify-center sm:h-[410px] md:h-[460px] lg:h-full lg:w-full">
+              <div className="relative mx-auto flex h-[clamp(300px,44svh,390px)] w-full items-center justify-center sm:h-[410px] md:h-[460px] lg:h-full lg:w-full">
                 {/* Fallback / initial render keeps composition balanced immediately */}
                 <div
                   className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ${
@@ -490,27 +490,26 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
             </div>
 
             {/* BOTTOM LEFT (Desktop) / 2nd on Mobile: Intro Headline, Copy & CTAs */}
-            <div className="relative z-10 order-2 flex flex-col justify-end lg:order-1 lg:col-start-1 lg:h-full lg:self-end lg:pb-6">
-              <div className="w-full max-w-md">
+            <div className="relative z-10 order-2 flex flex-col items-center text-center lg:items-start lg:text-left lg:order-1 lg:col-start-1 lg:h-full lg:self-end lg:pb-6">
+              <div className="w-full max-w-lg px-2 sm:px-0">
                 <h1
-                  className="font-display font-bold tracking-tight text-white academic-selectable text-[2rem] leading-[1.07] min-[350px]:text-[2.25rem] lg:text-[clamp(2.25rem,3.65vw,3.65rem)] lg:leading-[1.07]"
+                  className="font-display font-bold tracking-tight text-white academic-selectable text-xl leading-snug sm:text-2xl md:text-3xl lg:text-[clamp(2.25rem,3.65vw,3.65rem)] lg:leading-[1.07]"
                 >
-                  <span className="block">Study Smarter.</span>
-                  <span className="block">Learn Better.</span>
-                  <span className="block bg-gradient-to-r from-[#A78BFA] via-[#8B5CF6] to-[#C084FC] bg-clip-text text-transparent">
+                  Study Smarter. Learn Better.{' '}
+                  <span className="bg-gradient-to-r from-[#A78BFA] via-[#8B5CF6] to-[#C084FC] bg-clip-text text-transparent">
                     With Brainstine.
                   </span>
                 </h1>
 
-                <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-slate-300 min-[390px]:mt-3 sm:mt-4 sm:text-base academic-selectable">
+                <p className="mt-2.5 max-w-sm mx-auto lg:mx-0 text-xs sm:text-sm md:text-base leading-relaxed text-slate-300 min-[390px]:mt-3 sm:mt-4 academic-selectable">
                   Your study companion for summaries, quizzes, exams, and guided tutoring.
                 </p>
 
-                <div className="mt-3 flex flex-wrap items-center gap-2.5 min-[350px]:flex-nowrap min-[390px]:mt-3.5 sm:mt-6 sm:flex-wrap sm:gap-3.5 lg:mt-7">
+                <div className="mt-3 flex items-center justify-center gap-2.5 min-[390px]:mt-3.5 sm:mt-6 sm:gap-3.5 lg:justify-start lg:mt-7">
                   <button
                     type="button"
                     onClick={() => onOpenAuth('signup')}
-                    className="inline-flex min-h-[46px] flex-[1.35] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_rgba(79,70,229,0.52)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 min-[380px]:px-5 min-[420px]:flex-none sm:px-6 sm:py-3"
+                    className="inline-flex min-h-[42px] sm:min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] px-3.5 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_30px_rgba(79,70,229,0.52)] transition-opacity hover:opacity-95 whitespace-nowrap shrink-0"
                   >
                     <span>Get Started Free</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -519,7 +518,7 @@ export function WelcomePage({ onOpenAuth, onNavigateToPrivacy }: WelcomePageProp
                   <button
                     type="button"
                     onClick={handleWatchShowcase}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl border border-blue-400/25 bg-[#0A1433]/65 px-3 py-2.5 text-sm font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(147,197,253,0.12)] transition-colors hover:border-sky-400/55 hover:bg-[#11214F] hover:text-white whitespace-nowrap shrink-0 min-[380px]:px-4 min-[420px]:flex-none sm:px-5 sm:py-3 sm:font-semibold"
+                    className="inline-flex min-h-[42px] sm:min-h-[46px] items-center justify-center gap-2 rounded-xl border border-blue-400/25 bg-[#0A1433]/65 px-3 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm font-medium sm:font-semibold text-slate-200 shadow-[inset_0_1px_0_rgba(147,197,253,0.12)] transition-colors hover:border-sky-400/55 hover:bg-[#11214F] hover:text-white whitespace-nowrap shrink-0"
                   >
                     <Play className="h-3.5 w-3.5 fill-current text-sky-300" aria-hidden="true" />
                     <span>Watch Demo</span>

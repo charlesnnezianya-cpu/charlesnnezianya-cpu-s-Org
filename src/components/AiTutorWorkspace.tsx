@@ -1338,9 +1338,9 @@ export function AiTutorWorkspace({
       </aside>
 
       {/* Main Structured Tutoring Workspace */}
-      <section className="flex min-h-[480px] sm:min-h-[560px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D162B]">
-        {/* Tutor Progress & Mode Header */}
-        <header className="border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 select-none dark:border-slate-800">
+      <section className="flex min-h-[480px] sm:min-h-[560px] min-w-0 flex-1 flex-col overflow-hidden rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 bg-[#081124] lg:bg-white dark:border-slate-800 dark:bg-[#0D162B] -mx-3.5 sm:mx-0">
+        {/* Tutor Progress & Mode Header - Hidden on mobile viewports as requested */}
+        <header className="hidden lg:block border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 select-none dark:border-slate-800">
           <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
@@ -1602,13 +1602,41 @@ export function AiTutorWorkspace({
 
         {/* Lesson Thread */}
         <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-5">
+          {/* Mobile Learning-Level Buttons moved upward to top left */}
+          <div className="mb-3 flex items-center justify-start lg:hidden">
+            <div
+              className="inline-flex rounded-xl border border-slate-700 bg-slate-900/80 p-0.5"
+              role="group"
+              aria-label="Tutor learning mode"
+            >
+              {TUTOR_MODES.map((m) => {
+                const active = tutorMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    title={m.description}
+                    onClick={() => handleModeChange(m.id)}
+                    className={`min-h-9 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {m.label.replace(' Mode', '')}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {loadingMessages ? (
             <div className="flex h-full items-center justify-center py-12">
               <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
             </div>
           ) : messages.length === 0 ? (
-            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center py-4 text-center sm:py-6">
-              <figure className="w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center py-2 text-center sm:py-6">
+              <figure className="w-full overflow-hidden rounded-none sm:rounded-2xl border-x-0 sm:border border-slate-200/90 bg-slate-100 shadow-sm dark:border-slate-800 dark:bg-slate-900 -mx-3.5 sm:mx-0">
                 {!heroImageError ? (
                   <img
                     src={tutorHeroImage}
@@ -1618,10 +1646,10 @@ export function AiTutorWorkspace({
                     fetchPriority="high"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImageError(true)}
-                    className="aspect-video max-h-60 w-full object-cover object-[center_22%] sm:max-h-72 lg:max-h-80"
+                    className="aspect-video max-h-48 sm:max-h-72 lg:max-h-80 w-full object-cover object-[center_22%]"
                   />
                 ) : (
-                  <div className="flex aspect-video max-h-60 w-full flex-col items-center justify-center bg-gradient-to-br from-[#0F1E3D] via-[#1B3363] to-[#0B1730] p-6 text-white sm:max-h-72 lg:max-h-80">
+                  <div className="flex aspect-video max-h-48 sm:max-h-72 lg:max-h-80 w-full flex-col items-center justify-center bg-gradient-to-br from-[#0F1E3D] via-[#1B3363] to-[#0B1730] p-6 text-white">
                     <GraduationCap className="h-9 w-9 text-sky-300" aria-hidden="true" />
                     <p className="mt-2 font-display text-sm font-semibold text-white">
                       Personal AI Tutor
@@ -1629,10 +1657,10 @@ export function AiTutorWorkspace({
                   </div>
                 )}
               </figure>
-              <h3 className="mt-5 font-display text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
+              <h3 className="mt-4 sm:mt-5 font-display text-lg font-bold tracking-tight text-white sm:text-xl">
                 Personal AI Tutor
               </h3>
-              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-slate-400">
+              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-200 sm:text-sm dark:text-slate-300">
                 Type any topic, concept, or question below. Your AI tutor will guide you step-by-step through clear explanations and structured lessons.
               </p>
             </div>
@@ -2049,6 +2077,17 @@ export function AiTutorWorkspace({
             />
           )}
 
+          <div className="flex items-center justify-between mb-1.5 px-0.5 lg:hidden">
+            <div />
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((prev) => !prev)}
+              className="text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+            >
+              Sessions
+            </button>
+          </div>
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="order-2 flex items-center justify-between gap-2 sm:order-1 sm:justify-start">
               <div className="flex items-center gap-1.5">
@@ -2099,11 +2138,7 @@ export function AiTutorWorkspace({
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={sending}
-              placeholder={
-                messages.length === 0
-                  ? 'Enter a topic you want to learn, or snap/upload a photo of a page or problem...'
-                  : 'Answer the tutor’s check question, ask for clarification, or describe what confused you...'
-              }
+              placeholder="Enter a topic you want to learn, or snap/upload a photo of a page or problem..."
               className="order-1 min-h-11 max-h-36 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-hidden select-text sm:order-2 sm:flex-1 dark:border-slate-700 dark:bg-slate-900/80 dark:text-white dark:focus:border-cyan-500 dark:focus:bg-slate-900"
             />
 
