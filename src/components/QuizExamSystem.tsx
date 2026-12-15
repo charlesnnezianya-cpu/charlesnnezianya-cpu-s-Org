@@ -3050,8 +3050,8 @@ export function QuizExamSystem({
           <SubjectVisualBanner
             visualKey="quiz"
             variant="compact"
-            title="Quizzes & Timed Exams"
-            subtitle="Create multiple-choice practice quizzes with instant feedback or timed exams with detailed answer explanations."
+            title="Quiz & Exam Maker"
+            subtitle="Create practice quizzes and timed exams from your study materials."
           />
         </div>
 
@@ -3338,7 +3338,7 @@ export function QuizExamSystem({
                                 {uploadFile.name}
                               </p>
                               <p className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                                {(uploadFile.size / (1024 * 1024)).toFixed(2)} MB · {uploadFile.type || 'Document'}
+                                {uploadFile.name.split('.').pop()?.toUpperCase() || 'FILE'} · {(uploadFile.size / (1024 * 1024)).toFixed(2)} MB
                               </p>
                             </div>
                           </div>
@@ -3467,7 +3467,7 @@ export function QuizExamSystem({
                     Quiz Mode
                   </p>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    Answer one question at a time and see your feedback and explanation as you progress.
+                    Answer questions and check your understanding as you go.
                   </p>
                 </button>
 
@@ -3493,7 +3493,7 @@ export function QuizExamSystem({
                     Exam Mode
                   </p>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    Complete your questions within the allotted time and receive your results when you finish.
+                    Complete your assessment and review your results when you're done.
                   </p>
                 </button>
               </div>

@@ -610,10 +610,7 @@ export function StudySummarizer({
             sectionCount: resolvedSections.length,
           });
           setNoticeMsg(
-            `Content extracted and ready, but your study library could not sync right now: ${sanitizeUserErrorMessage(
-              storageErr,
-              'saving your study material'
-            )}`
+            'Your document has been processed, but we couldn\'t save it to your study library. Your current work is still available.'
           );
         }
       }
@@ -891,7 +888,7 @@ export function StudySummarizer({
               Document Summarizer
             </h2>
             <p className="mt-1 text-sm text-slate-200 sm:text-slate-600 dark:text-slate-400">
-              Upload a PDF, note image, or lecture recording, or paste study text directly.
+              Turn your study materials into clear, well-organized summaries.
             </p>
           </div>
 
@@ -1050,7 +1047,7 @@ export function StudySummarizer({
                       {selectedFile.name}
                     </p>
                     <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums select-none dark:text-slate-400">
-                      {selectedFileCheck?.type?.toUpperCase()} · {formatBytes(selectedFile.size)}
+                      {selectedFileCheck?.type?.toUpperCase() === 'PDF' ? 'PDF' : selectedFileCheck?.type?.toUpperCase() === 'IMAGE' ? 'Image' : selectedFileCheck?.type?.toUpperCase() === 'AUDIO' ? 'Audio' : 'File'} · {formatBytes(selectedFile.size)}
                       {' · '}
                       <span
                         className={
