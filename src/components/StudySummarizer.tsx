@@ -1365,65 +1365,6 @@ export function StudySummarizer({
             </div>
           )}
 
-          {/* Summary Style Selection: Direct Short, Detailed, Comprehensive */}
-          <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <div className="flex items-center justify-between gap-2 select-none">
-              <p className="font-display text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Summary Style
-              </p>
-              <span className="text-xs font-medium text-blue-700 dark:text-cyan-300">
-                {STYLE_LABELS[summaryLevel]} selected
-              </span>
-            </div>
-
-            <div
-              role="radiogroup"
-              aria-label="Summary style"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-            >
-              {STYLE_OPTIONS.map((opt) => {
-                const active = summaryLevel === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setSummaryLevel(opt.id)}
-                    className={`flex min-h-14 flex-col justify-start rounded-xl border p-3.5 text-left transition-colors ${
-                      active
-                        ? 'border-[#1D4ED8] bg-blue-50/75 dark:border-cyan-400 dark:bg-blue-950/40'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-900'
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span
-                        className={`font-display text-sm font-semibold ${
-                          active
-                            ? 'text-[#1D4ED8] dark:text-cyan-300'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {opt.label}
-                      </span>
-                      <span
-                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 transition-colors ${
-                          active
-                            ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-cyan-400 dark:bg-cyan-400'
-                            : 'border-slate-300 dark:border-slate-600'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {opt.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Action Row */}
           <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-end border-t border-slate-100 dark:border-slate-800/60">
             <button
@@ -1435,7 +1376,7 @@ export function StudySummarizer({
               {generating ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>Generating {STYLE_LABELS[summaryLevel]} Summary...</span>
+                  <span>Generating Study Summary...</span>
                 </>
               ) : (
                 <>

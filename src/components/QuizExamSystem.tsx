@@ -3182,7 +3182,7 @@ export function QuizExamSystem({
             {/* Source Mode */}
             <div>
               <p className="mb-2.5 text-xs font-semibold text-slate-700 select-none dark:text-slate-300">
-                1. Assessment Source
+                Assessment Source
               </p>
               <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 sm:grid-cols-4 select-none">
                 {(
@@ -3445,7 +3445,7 @@ export function QuizExamSystem({
             {/* Quiz vs Exam Mode */}
             <div>
               <p className="mb-2.5 text-xs font-semibold text-slate-700 select-none dark:text-slate-300">
-                2. Assessment Mode
+                Assessment Mode
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 select-none">
                 <button
@@ -3464,11 +3464,10 @@ export function QuizExamSystem({
                         : 'text-slate-900 dark:text-white'
                     }`}
                   >
-                    Quiz Mode (Immediate Feedback)
+                    Quiz Mode
                   </p>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    One question at a time with instant answer verification, green correct answer
-                    highlighting, and detailed academic explanation.
+                    Answer one question at a time and see your feedback and explanation as you progress.
                   </p>
                 </button>
 
@@ -3491,11 +3490,10 @@ export function QuizExamSystem({
                         : 'text-slate-900 dark:text-white'
                     }`}
                   >
-                    Exam Mode (Timed Examination)
+                    Exam Mode
                   </p>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    Simulate real exam conditions with a server-enforced timer, protected answer
-                    keys, and automatic submission on expiry.
+                    Complete your questions within the allotted time and receive your results when you finish.
                   </p>
                 </button>
               </div>
@@ -3506,7 +3504,7 @@ export function QuizExamSystem({
               {/* Format */}
               <div>
                 <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  3. Question Format
+                  Question Format
                 </label>
                 <select
                   value={format}
@@ -3517,14 +3515,14 @@ export function QuizExamSystem({
                   <option value="objective">Objective (MCQ — A/B/C/D)</option>
                 </select>
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Only objective multiple-choice questions are supported.
+                  Multiple-choice questions with detailed explanations.
                 </p>
               </div>
 
               {/* Quantity */}
               <div>
                 <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  4. Question Count
+                  Question Count
                 </label>
                 <select
                   value={questionCount}
@@ -3551,7 +3549,7 @@ export function QuizExamSystem({
               {/* Difficulty */}
               <div>
                 <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  5. Difficulty Level
+                  Difficulty Level
                 </label>
                 <select
                   value={difficulty}
@@ -3568,7 +3566,7 @@ export function QuizExamSystem({
               {/* Exam Duration (active in Exam Mode) */}
               <div>
                 <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  6. Exam Duration
+                  Exam Duration
                 </label>
                 {assessmentMode === 'exam' ? (
                   <select
