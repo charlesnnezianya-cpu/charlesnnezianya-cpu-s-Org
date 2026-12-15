@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createCanvas } from '@napi-rs/canvas';
-import { generateExtractiveSummary, auditSummaryCompleteness } from './summaryEngine.ts';
+import {
+  generateExtractiveSummary,
+  auditSummaryCompleteness,
+  verifyAndRepairStructuredSummary,
+  isBrokenOrIncompleteSentence,
+} from './summaryEngine.ts';
 import { buildExtractedDocumentSections, analyzeDocumentIntelligence } from './documentEngine.ts';
 import { reconstructKnowledgeHierarchy, stitchCausalChains } from './condensationEngine.ts';
 import { extractTextFromImageLocal } from './localOcrService.ts';
@@ -1306,12 +1311,206 @@ Basal Metabolic Rate: BMR = k * M^0.75, where M represents organism body mass an
       'COS 102 binary numbers 1110/1111 must NEVER trigger a chronological timeline diagram'
     );
 
+    // Flowchart & Pseudocode Advantages and Disadvantages must both survive without polarity drop
+    const dumpDetLower = cosSummary.markdown.toLowerCase();
+    assert.ok(
+      dumpDetLower.includes('advantage') &&
+        dumpDetLower.includes('disadvantage') &&
+        dumpDetLower.includes('flowchart') &&
+        dumpDetLower.includes('pseudocode'),
+      'Detailed COS 102 summary must preserve both Advantages and Disadvantages for Flowcharts and Pseudocode'
+    );
+
     assert.equal(
       cosSummary.validationReport?.missingTopics.length ?? 0,
       0,
       `COS 102 detailed summary must have zero missing major topics (missing: ${cosSummary.validationReport?.missingTopics.join(', ')})`
     );
+    assert.ok(
+      (cosSummary.validationReport?.missingCategories || []).every((c) =>
+        /optimization|decision|simulation/i.test(c)
+      ),
+      `Any flagged COS 102 category must be limited to genuinely unexplained Page-1 terms, got: ${cosSummary.validationReport?.missingCategories?.join(', ')}`
+    );
     console.log('Test 30 [COS 102 Full Coverage, 7-Step Process, Table & Binary Anti-Timeline Guard]: PASS');
+  }
+
+  // 31. COS 102 Simple vs Detailed vs Comprehensive Modes + Post-Summary Verification & Auto-Repair Gate
+  {
+    const cosSimple = generateExtractiveSummary(
+      'COS_102_Problem_Solving.pdf',
+      'General Studies',
+      COS_102_PROBLEM_SOLVING_DOC,
+      'simple'
+    );
+    const cosDetailed = generateExtractiveSummary(
+      'COS_102_Problem_Solving.pdf',
+      'General Studies',
+      COS_102_PROBLEM_SOLVING_DOC,
+      'detailed'
+    );
+    const cosComp = generateExtractiveSummary(
+      'COS_102_Problem_Solving.pdf',
+      'General Studies',
+      COS_102_PROBLEM_SOLVING_DOC,
+      'comprehensive'
+    );
+
+    // Meaningful differentiation across Simple -> Detailed -> Comprehensive
+    assert.ok(
+      cosSimple.wordCount < cosDetailed.wordCount && cosDetailed.wordCount <= cosComp.wordCount,
+      `Expected wordCount progression simple (${cosSimple.wordCount}) < detailed (${cosDetailed.wordCount}) <= comprehensive (${cosComp.wordCount})`
+    );
+
+    const cosProfCheck = analyzeDocumentIntelligence(COS_102_PROBLEM_SOLVING_DOC, {
+      title: 'COS 102: Problem Solving in Computing',
+    });
+
+    for (const [label, sum] of [
+      ['simple', cosSimple],
+      ['detailed', cosDetailed],
+      ['comprehensive', cosComp],
+    ] as const) {
+      const checkAudit = auditSummaryCompleteness(cosProfCheck, sum);
+      assert.equal(checkAudit.missingTopics.length, 0, `COS 102 "${label}" missingTopics must be empty`);
+      assert.equal(checkAudit.missingTables.length, 0, `COS 102 "${label}" missingTables must be empty`);
+      assert.equal(
+        checkAudit.missingAdvantagesDisadvantages.length,
+        0,
+        `COS 102 "${label}" missingAdvantagesDisadvantages must be empty`
+      );
+      assert.equal(checkAudit.brokenSentences.length, 0, `COS 102 "${label}" brokenSentences must be empty`);
+      assert.equal(checkAudit.duplicateExamples.length, 0, `COS 102 "${label}" duplicateExamples must be empty`);
+      assert.equal(checkAudit.contradictions.length, 0, `COS 102 "${label}" contradictions must be empty`);
+
+      const proc7 = (sum.processesAndMechanisms || []).find((p) => p.steps.length >= 7);
+      assert.ok(
+        proc7 && proc7.steps.length === 7,
+        `COS 102 "${label}" summary must preserve all 7 ordered steps (got ${proc7?.steps.length ?? 0})`
+      );
+      assert.ok(
+        (sum.comparisonTables || []).some(
+          (t) =>
+            /Algorithms/i.test(t.headers.join(' ')) &&
+            /Heuristics/i.test(t.headers.join(' ')) &&
+            t.rows.length >= 4
+        ),
+        `COS 102 "${label}" must preserve the full 4-row Algorithms vs Heuristics table`
+      );
+      const mdLower = sum.markdown.toLowerCase();
+      assert.ok(
+        mdLower.includes('flowchart') &&
+          mdLower.includes('pseudocode') &&
+          mdLower.includes('advantage') &&
+          mdLower.includes('disadvantage'),
+        `COS 102 "${label}" must retain Flowchart and Pseudocode Advantages & Disadvantages`
+      );
+      assert.ok(
+        sum.markdown.includes('10 // 3') || sum.markdown.includes('//'),
+        `COS 102 "${label}" must include Python operator content (//)`
+      );
+      assert.ok(
+        sum.markdown.includes('1110') && sum.markdown.includes('1111'),
+        `COS 102 "${label}" must preserve binary literals 1110 and 1111`
+      );
+      assert.ok(
+        !isBrokenOrIncompleteSentence(sum.topicOverview),
+        `COS 102 "${label}" topicOverview must not end in broken sentence`
+      );
+    }
+
+    // Direct Verification & Repair Test: inject all 5 real failure modes into a damaged summary & assert automatic repair
+    const cosProfile = analyzeDocumentIntelligence(COS_102_PROBLEM_SOLVING_DOC, {
+      title: 'COS 102: Problem Solving in Computing',
+    });
+    const damagedSummary = {
+      ...cosDetailed,
+      mainConcepts: cosDetailed.mainConcepts.map((mc, idx) => ({
+        ...mc,
+        sourcePoints:
+          idx === cosDetailed.mainConcepts.length - 1
+            ? [
+                'In Python arithmetic, the floor division operator // divides two operands and',
+                ...mc.sourcePoints.slice(1).filter((pt) => !/disadvantage/i.test(pt)),
+              ]
+            : mc.sourcePoints
+                .map((pt) =>
+                  pt
+                    .split(/(?<=[.!?])\s+/)
+                    .filter((s) => !/disadvantage/i.test(s))
+                    .join(' ')
+                    .trim()
+                )
+                .filter(Boolean),
+        ...(idx === cosDetailed.mainConcepts.length - 1
+          ? {
+              examples: [
+                'In Python arithmetic, the floor division operator // divides two operands and truncates toward negative infinity.',
+              ],
+            }
+          : {}),
+      })),
+      processesAndMechanisms: (cosDetailed.processesAndMechanisms || []).map((p) => ({
+        ...p,
+        steps: p.steps.slice(0, 3), // Damage 1: truncate 7-step process down to 3 steps
+      })),
+      comparisonTables: (cosDetailed.comparisonTables || []).map((t) => ({
+        ...t,
+        rows: t.rows.slice(0, 1), // Damage 2: truncate 4-row table down to 1 row
+      })),
+      characteristicsAndExplanations: (cosDetailed.characteristicsAndExplanations || []).map((ch) => ({
+        ...ch,
+        points: ch.points.filter((pt) => !/^disadvantages?\s*:/i.test(pt)), // Damage 3: drop Disadvantages polarity
+      })),
+      relevantExamples: [
+        ...(cosDetailed.relevantExamples || []),
+        {
+          // Damage 4: duplicate example already inside mainConcepts.examples / sourcePoints
+          title: 'Floor Division Duplicate Example',
+          example: 'In Python arithmetic, the floor division operator // divides two operands and truncates toward negative infinity.',
+          origin: 'source' as const,
+        },
+      ],
+    };
+
+    const preRepairAudit = auditSummaryCompleteness(cosProfile, damagedSummary);
+    assert.equal(preRepairAudit.isComplete, false, 'Auditor must fail damaged summary');
+    assert.ok(preRepairAudit.missingTables.length >= 1, 'Auditor must flag truncated comparison table');
+    assert.ok(preRepairAudit.missingAdvantagesDisadvantages.length >= 1, 'Auditor must flag dropped disadvantages');
+    assert.ok(preRepairAudit.brokenSentences.length >= 1, 'Auditor must flag dangling broken sentence');
+    assert.ok(preRepairAudit.duplicateExamples.length >= 1, 'Auditor must flag duplicated example');
+
+    const repairedSummary = verifyAndRepairStructuredSummary(cosProfile, damagedSummary);
+    const postRepairAudit = auditSummaryCompleteness(cosProfile, repairedSummary);
+    assert.equal(postRepairAudit.missingTopics.length, 0, 'Must repair all topic/process omissions');
+    assert.equal(postRepairAudit.missingTables.length, 0, 'Must repair truncated table');
+    assert.equal(postRepairAudit.missingAdvantagesDisadvantages.length, 0, 'Must repair dropped advantages/disadvantages');
+    assert.equal(postRepairAudit.brokenSentences.length, 0, 'Must repair all broken sentences');
+    assert.equal(postRepairAudit.duplicateExamples.length, 0, 'Must remove all duplicate examples');
+    const restoredProc = repairedSummary.processesAndMechanisms.find((p) => p.steps.length >= 7);
+    assert.ok(restoredProc && restoredProc.steps.length === 7, 'Must restore full 7 steps');
+    assert.ok(
+      (repairedSummary.comparisonTables || []).some((t) => t.rows.length >= 4),
+      'Must restore full 4-row Algorithms vs Heuristics table'
+    );
+    assert.ok(
+      repairedSummary.characteristicsAndExplanations.some((ch) =>
+        ch.points.some((pt) => /^disadvantages?\s*:/i.test(pt))
+      ),
+      'Must restore dropped Disadvantages entries'
+    );
+    const dupCount = repairedSummary.relevantExamples.filter((ex) =>
+      /floor division operator \/\/ divides two operands/i.test(ex.example)
+    ).length;
+    assert.equal(dupCount, 0, 'Must remove duplicate example overlapping section prose/examples');
+    assert.ok(
+      !repairedSummary.mainConcepts.some((mc) =>
+        mc.sourcePoints.some((pt) => pt.endsWith('divides two operands and'))
+      ),
+      'Must repair dangling broken sentence back to complete sentence'
+    );
+
+    console.log('Test 31 [COS 102 Multi-Mode Progression & Post-Summary Verification/Repair]: PASS');
   }
 
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');

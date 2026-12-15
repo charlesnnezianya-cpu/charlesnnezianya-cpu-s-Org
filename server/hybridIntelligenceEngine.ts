@@ -509,18 +509,30 @@ export function validateSummaryEnhancementText(
     .trim();
   if (!cleaned || cleaned.length < 14) return '';
 
-  // Reject incomplete/dangling prose fragments, unclosed parens, or AI meta-scaffolding
+  // Reject incomplete/dangling prose fragments, trailing ellipsis, unclosed parens/brackets, or AI meta-scaffolding
+  const withoutDot = cleaned.replace(/[.!?]+\s*$/, '').trim();
+  const endsInMathVar = /(?:=|->|=>|\+|\*|\*\*|\/\/|%)\s*[a-z]\s*$/i.test(withoutDot);
+  const endsInValidEqualTo = /\bequal\s+to\s*$/i.test(withoutDot);
   if (
-    /[,;:\-–—]\s*$/.test(cleaned) ||
-    /\b(?:and|or|but|of|the|a|an|as|to|for|with|in|on|by|from|into|than|whereas|because|which|that|such|including|using|called|known|defined)\s*$/i.test(
-      cleaned
-    )
+    (/[,;:\-–—(]\s*$/.test(cleaned) && !/\*\*|\-\-$/.test(cleaned)) ||
+    /\.\.\.\s*$/.test(cleaned) ||
+    (!endsInMathVar &&
+      !endsInValidEqualTo &&
+      /\b(?:and|or|but|of|the|an|as|to|for|with|in|on|by|from|into|than|whereas|because|since|which|that|such|including|using|called|known|defined|where|while|when|via|between|among)\s*$/i.test(
+        withoutDot
+      )) ||
+    (!endsInMathVar &&
+      /\s+a\s*$/i.test(withoutDot) &&
+      !/\b(?:Option|Type|Class|Grade|Vitamin)\s+a\s*$/i.test(withoutDot))
   ) {
     return '';
   }
   const openParens = (cleaned.match(/\(/g) || []).length;
   const closeParens = (cleaned.match(/\)/g) || []).length;
   if (openParens !== closeParens) return '';
+  const openBrackets = (cleaned.match(/\[/g) || []).length;
+  const closeBrackets = (cleaned.match(/\]/g) || []).length;
+  if (openBrackets !== closeBrackets) return '';
 
   if (
     /\b(?:as an ai|ai clarification|here is (?:a|an|the) (?:summary|breakdown)|the uploaded (?:pdf|document|file)|page\s+\d+\s+of\s+\d+)\b/i.test(
@@ -563,6 +575,9 @@ export async function executeHybridSummaryGeneration(params: {
   renderMarkdown: (
     summary: Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'>
   ) => string;
+  repairSummary?: (
+    summary: Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt' | 'wordCount'>
+  ) => Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt' | 'wordCount'>;
   auditCompleteness?: (
     summary: Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'>
   ) => SummaryValidationReport;
@@ -570,7 +585,7 @@ export async function executeHybridSummaryGeneration(params: {
   Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'createdAt' | 'updatedAt'>
 > {
   // Stage 1 (50% Deterministic Document-Learning Engine): Full extraction, hierarchy reconstruction,
-  // definitions, formulas, classifications, processes, distinctions, tables, & validation.
+  // definitions, formulas, classifications, processes, advantages/disadvantages, tables, & validation.
   const baseSummary = params.buildDeterministicSummary(
     params.title,
     params.subjectArea,
@@ -604,6 +619,8 @@ export async function executeHybridSummaryGeneration(params: {
     };
   }
 
+  const batchRecoveryNotes: string[] = [];
+
   try {
     const profile = analyzeDocumentIntelligence(params.extractedText, {
       title: (params.title || '').trim(),
@@ -615,10 +632,10 @@ export async function executeHybridSummaryGeneration(params: {
       params.summaryLevel === 'short'
         ? 'Mode: SHORT — Write a crisp 2-sentence overview and 1 concise essay paragraph per core heading prioritizing essential concepts without secondary elaboration.'
         : params.summaryLevel === 'simple'
-          ? 'Mode: SIMPLE — Write accessible, easy-to-follow academic essay prose in plain English, explaining core principles clearly with concrete intuition.'
+          ? 'Mode: SIMPLE — Write accessible, easy-to-follow academic essay prose in plain English, explaining core principles, ordered procedures, and advantages/disadvantages clearly with concrete intuition.'
           : params.summaryLevel === 'comprehensive'
-            ? 'Mode: COMPREHENSIVE — Deliver university-level academic essay prose connecting mechanisms, equations, classifications, supporting examples, cause-and-effect, and cross-section relationships across every topic and subtopic.'
-            : 'Mode: DETAILED — Deliver cohesive academic essay prose synthesizing core concepts, definitions, relationships, mechanisms, and classifications cleanly.';
+            ? 'Mode: COMPREHENSIVE — Deliver university-level academic essay prose connecting mechanisms, equations, classifications, advantages and disadvantages, supporting examples, cause-and-effect, and cross-section relationships across every topic and subtopic.'
+            : 'Mode: DETAILED — Deliver cohesive academic essay prose synthesizing core concepts, definitions, relationships, ordered steps, advantages/disadvantages, tables, and classifications cleanly.';
 
     const briefTopicInstruction = baseSummary.sourceNotice
       ? '\n- Note: Some topics in this outline are brief. Where a heading only lists labels or short notes, add accurate, concise clarifying context while keeping every source heading and item intact.'
@@ -645,12 +662,27 @@ export async function executeHybridSummaryGeneration(params: {
       };
     });
 
+    const documentOutline = kr.sections.map((sec) => ({
+      heading: sec.heading,
+      ...(sec.pageNumbers && sec.pageNumbers.length > 0 ? { pages: sec.pageNumbers } : {}),
+      ...(sec.subtopics.length > 0
+        ? { subtopics: sec.subtopics.map((st) => st.heading) }
+        : {}),
+    }));
+
     const fullStructuredPayload = {
       title: baseSummary.title,
       subject: baseSummary.subjectArea,
       summaryLevel: baseSummary.summaryLevel,
+      centralThesis: kr.centralThesis,
+      documentOutline,
       overview: baseSummary.topicOverview,
       headings: fullHeadingsPayload,
+      sectionRelationships: profile.sectionRelationships.slice(0, 8).map((r) => ({
+        from: r.fromSection,
+        to: r.toSection,
+        connection: r.connectionNote,
+      })),
       definitions: (kr.definitions.length > baseSummary.importantDefinitions.length
         ? kr.definitions.map((d) => ({ term: d.term, def: d.rawDefinition }))
         : baseSummary.importantDefinitions.map((d) => ({ term: d.term, def: d.definition }))),
@@ -662,6 +694,15 @@ export async function executeHybridSummaryGeneration(params: {
         topic: cl.topic,
         overview: cl.overviewStatement,
         types: cl.types.map((t) => ({ name: t.name, detail: t.explanation })),
+      })),
+      advantagesAndDisadvantages: (kr.advantagesDisadvantages || []).map((ad) => ({
+        topic: ad.topic,
+        polarity: ad.kind,
+        statement: ad.statement,
+      })),
+      distinctions: (profile.distinctions || []).map((d) => ({
+        pair: d.pairTitle,
+        comparison: d.comparison,
       })),
       formulas: (baseSummary.formulasOrFrameworks || []).map((f) => ({
         name: f.name,
@@ -690,21 +731,22 @@ export async function executeHybridSummaryGeneration(params: {
     const MAX_SINGLE_SYNTHESIS_CHARS = 14000;
 
     // Bounded Hierarchical Stage A: When full representation exceeds single-pass capacity,
-    // comprehend coherent section batches first without dropping any chapter, then merge cleanly.
-    let preSynthesizedSectionNotes: Array<{ heading: string; keySynthesis: string }> | null = null;
+    // batch ALL sections cleanly with full document-wide context, per-batch validation,
+    // single retry for incomplete/failed batches, and cross-batch reconciliation.
+    const preSynthesizedSectionNotes: Array<{ heading: string; keySynthesis: string }> = [];
     if (serializedPayload.length > MAX_SINGLE_SYNTHESIS_CHARS && kr.sections.length > 4) {
       const batches: typeof kr.sections[] = [];
       let currentBatch: typeof kr.sections = [];
       let currentChars = 0;
-      const maxBatchChars = 9500;
-      const targetBatchLimit = 3;
+      const maxBatchChars = 8200;
+      const maxBatches = 6;
 
       for (const sec of kr.sections) {
-        const secLen = sec.preservedText.length + sec.heading.length + 120;
+        const secLen = sec.preservedText.length + sec.heading.length + 140;
         if (
           currentBatch.length > 0 &&
           currentChars + secLen > maxBatchChars &&
-          batches.length < targetBatchLimit - 1
+          batches.length < maxBatches - 1
         ) {
           batches.push(currentBatch);
           currentBatch = [];
@@ -717,99 +759,233 @@ export async function executeHybridSummaryGeneration(params: {
         batches.push(currentBatch);
       }
 
-      if (batches.length >= 2 && batches.length <= 3) {
-        const collectedSyntheses: Array<{ heading: string; keySynthesis: string }> = [];
-        for (const batch of batches) {
-          try {
-            const batchPayload = JSON.stringify({
-              title: baseSummary.title,
-              subject: baseSummary.subjectArea,
-              sections: batch.map((sec) => ({
-                heading: sec.heading,
-                subtopics: sec.subtopics.map((st) => ({
-                  heading: st.heading,
-                  text: st.preservedText,
-                })),
-                text: sec.preservedText.slice(0, Math.floor(8500 / Math.max(1, batch.length))),
-              })),
-            });
-            const batchRes = await executeHybridAiRotation({
-              systemInstruction: `You are extracting complete section-level academic understanding for ${baseSummary.subjectArea}. Summarize each section faithfully without omitting steps, definitions, examples, or operators. Return JSON: {"sectionSyntheses":[{"heading":"exact section heading","keySynthesis":"2-4 complete sentences preserving key concepts, ordered steps, operators/formulas, and examples."}]}`,
-              userPrompt: `Extract faithful section syntheses:\n${batchPayload}`,
-              jsonMode: true,
-              maxTokens: 1200,
-              temperature: 0.15,
-              timeoutMs: 8500,
-              totalBudgetMs: 12000,
-              geminiTimeoutMs: 11000,
-            });
-            const batchParsed = parseAiJsonResponse<{
-              sectionSyntheses?: Array<{ heading?: string; keySynthesis?: string }>;
-            }>(batchRes.text, 'hybrid_section_batch_comprehension');
-            if (Array.isArray(batchParsed.sectionSyntheses)) {
-              for (const item of batchParsed.sectionSyntheses) {
-                if (typeof item?.heading === 'string' && typeof item?.keySynthesis === 'string' && item.keySynthesis.trim().length >= 20) {
-                  collectedSyntheses.push({
-                    heading: item.heading.trim(),
-                    keySynthesis: item.keySynthesis.trim(),
-                  });
-                }
-              }
+      const fullCorpusLowerForBatch = kr.fullReadableText.toLowerCase();
+      let succeededBatches = 0;
+      let failedBatches = 0;
+      const incompleteBatchHeadings: string[] = [];
+
+      const runSingleSectionBatch = async (
+        batchSections: typeof kr.sections,
+        batchIndex: number,
+        totalBatches: number,
+        attemptLabel: string
+      ): Promise<Map<string, string>> => {
+        const headingSetLower = new Set(batchSections.map((s) => s.heading.toLowerCase()));
+        const batchRelationships = profile.sectionRelationships
+          .filter(
+            (r) =>
+              headingSetLower.has(r.fromSection.toLowerCase()) ||
+              headingSetLower.has(r.toSection.toLowerCase())
+          )
+          .slice(0, 4)
+          .map((r) => r.connectionNote);
+
+        const batchPayload = JSON.stringify({
+          title: baseSummary.title,
+          subject: baseSummary.subjectArea,
+          centralThesis: kr.centralThesis,
+          batch: `${batchIndex + 1}/${totalBatches}`,
+          documentOutline: documentOutline.map((o) => o.heading),
+          crossSectionConnections: batchRelationships,
+          sections: batchSections.map((sec) => ({
+            heading: sec.heading,
+            subtopics: sec.subtopics.map((st) => ({
+              heading: st.heading,
+              text: st.preservedText,
+            })),
+            advantagesDisadvantages: (kr.advantagesDisadvantages || [])
+              .filter(
+                (ad) =>
+                  ad.sectionHeading?.toLowerCase() === sec.heading.toLowerCase() ||
+                  sec.preservedText.toLowerCase().includes(ad.topic.toLowerCase())
+              )
+              .map((ad) => `${ad.topic} (${ad.kind}): ${ad.statement}`),
+            text: sec.preservedText.slice(0, Math.floor(7200 / Math.max(1, batchSections.length))),
+          })),
+        });
+
+        const batchRes = await executeHybridAiRotation({
+          systemInstruction: `You are extracting complete section-level academic understanding (${attemptLabel}) for ${baseSummary.subjectArea}. You are processing batch ${batchIndex + 1} of ${totalBatches} within a larger document. Return one synthesis entry for EVERY section in this batch, faithfully preserving steps, definitions, advantages/disadvantages, tables, examples, and programming operators/formulas in complete sentences. Return JSON: {"sectionSyntheses":[{"heading":"exact section heading","keySynthesis":"2-4 complete sentences preserving key concepts, ordered steps, advantages/disadvantages, operators/formulas, and examples."}]}`,
+          userPrompt: `Extract faithful section syntheses for EVERY section listed in this batch:\n${batchPayload}`,
+          jsonMode: true,
+          maxTokens: 1400,
+          temperature: 0.15,
+          timeoutMs: 9000,
+          totalBudgetMs: 13000,
+          geminiTimeoutMs: 11500,
+          skipCache: attemptLabel !== 'initial',
+        });
+
+        const batchParsed = parseAiJsonResponse<{
+          sectionSyntheses?: Array<{ heading?: string; keySynthesis?: string }>;
+        }>(batchRes.text, `hybrid_section_batch_${batchIndex + 1}`);
+
+        const validatedMap = new Map<string, string>();
+        if (Array.isArray(batchParsed.sectionSyntheses)) {
+          for (const item of batchParsed.sectionSyntheses) {
+            if (typeof item?.heading !== 'string' || typeof item?.keySynthesis !== 'string') continue;
+            const rawHeading = item.heading.trim();
+            const matchedSec = batchSections.find(
+              (bs) =>
+                bs.heading.toLowerCase() === rawHeading.toLowerCase() ||
+                bs.heading.toLowerCase().includes(rawHeading.toLowerCase()) ||
+                rawHeading.toLowerCase().includes(bs.heading.toLowerCase())
+            );
+            if (!matchedSec) continue;
+            const cleanedSynthesis = validateSummaryEnhancementText(
+              item.keySynthesis,
+              [matchedSec.heading, matchedSec.preservedText],
+              `${matchedSec.preservedText.toLowerCase()} ${fullCorpusLowerForBatch}`
+            );
+            if (cleanedSynthesis && cleanedSynthesis.length >= 20) {
+              validatedMap.set(matchedSec.heading.toLowerCase(), cleanedSynthesis);
             }
-          } catch {
-            // Fail-soft: preserve deterministic section representation when a batch call is unavailable
           }
         }
-        if (collectedSyntheses.length > 0) {
-          preSynthesizedSectionNotes = collectedSyntheses;
+        return validatedMap;
+      };
+
+      const batchSynthesisByHeading = new Map<string, string>();
+
+      for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+        const batch = batches[bIdx];
+        let batchMap = new Map<string, string>();
+        let batchFailedError = false;
+        try {
+          batchMap = await runSingleSectionBatch(batch, bIdx, batches.length, 'initial');
+        } catch (err) {
+          batchFailedError = true;
+          logServerWarn('summaries.hybrid.batch_retry', 'Initial section batch failed; retrying once', {
+            batchIndex: bIdx + 1,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+
+        const missingInBatch = batch.filter((s) => !batchMap.has(s.heading.toLowerCase()));
+        if (missingInBatch.length > 0 && missingInBatch.length <= batch.length) {
+          try {
+            const retryTarget = batchFailedError ? batch : missingInBatch;
+            const retryMap = await runSingleSectionBatch(
+              retryTarget,
+              bIdx,
+              batches.length,
+              'retry-missing'
+            );
+            for (const [k, v] of retryMap.entries()) {
+              if (!batchMap.has(k)) batchMap.set(k, v);
+            }
+          } catch (retryErr) {
+            logServerWarn(
+              'summaries.hybrid.batch_failed',
+              'Section batch retry failed; recovering remaining headings from verified source',
+              {
+                batchIndex: bIdx + 1,
+                error: retryErr instanceof Error ? retryErr.message : String(retryErr),
+              }
+            );
+          }
+        }
+
+        const stillMissing = batch.filter((s) => !batchMap.has(s.heading.toLowerCase()));
+        for (const [k, v] of batchMap.entries()) {
+          batchSynthesisByHeading.set(k, v);
+        }
+
+        if (batchMap.size === 0) {
+          failedBatches++;
+          for (const ms of batch) incompleteBatchHeadings.push(ms.heading);
+        } else {
+          succeededBatches++;
+          for (const ms of stillMissing) incompleteBatchHeadings.push(ms.heading);
         }
       }
 
-      // Build complete un-truncated compact payload preserving every heading, artifact, & section synthesis
+      if (batches.length > 0 && succeededBatches === 0) {
+        throw new Error(
+          `All ${batches.length} multi-section AI synthesis batches failed (${incompleteBatchHeadings.slice(0, 4).join(', ')}).`
+        );
+      }
+
+      if (failedBatches > 0 || incompleteBatchHeadings.length > 0) {
+        batchRecoveryNotes.push(
+          `Recovered ${incompleteBatchHeadings.length} section(s) from verified source text after incomplete AI batch response (${incompleteBatchHeadings.slice(0, 5).join(', ')}).`
+        );
+      }
+
+      // Reconcile across batches in original document order
+      for (const sec of kr.sections) {
+        const synth = batchSynthesisByHeading.get(sec.heading.toLowerCase());
+        if (synth) {
+          preSynthesizedSectionNotes.push({ heading: sec.heading, keySynthesis: synth });
+        }
+      }
+
+      // Build complete un-truncated compact payload preserving every heading, artifact, & reconciled batch synthesis
       const compactHeadings = baseSummary.mainConcepts.map((c) => {
-        const synthMatch = preSynthesizedSectionNotes?.find(
+        const synthMatch = preSynthesizedSectionNotes.find(
           (sn) => sn.heading.toLowerCase() === c.heading.toLowerCase()
         );
         const krSec = kr.sections.find((s) => s.heading.toLowerCase() === c.heading.toLowerCase());
         return {
           heading: c.heading,
-          points: c.sourcePoints,
+          points: synthMatch
+            ? c.sourcePoints.slice(0, 2).map((p) => (p.length > 260 ? `${p.slice(0, 257)}...` : p))
+            : c.sourcePoints.slice(0, 4),
           ...(synthMatch ? { sectionComprehension: synthMatch.keySynthesis } : {}),
           ...(!synthMatch && krSec?.preservedText
             ? {
                 sourceSectionExcerpt: krSec.preservedText.slice(
                   0,
-                  Math.max(240, Math.floor(6500 / Math.max(1, baseSummary.mainConcepts.length)))
+                  Math.max(220, Math.floor(4200 / Math.max(1, baseSummary.mainConcepts.length)))
                 ),
               }
             : {}),
           subsections: (c.subsections || []).map((s) => ({
             heading: s.heading,
-            points: s.points,
+            points: s.points.slice(0, synthMatch ? 1 : 2).map((p) => (p.length > 200 ? `${p.slice(0, 197)}...` : p)),
           })),
         };
       });
 
-      serializedPayload = JSON.stringify({
+      const compactPayload = {
         ...fullStructuredPayload,
+        overview:
+          fullStructuredPayload.overview.length > 360
+            ? fullStructuredPayload.overview.slice(0, 357) + '...'
+            : fullStructuredPayload.overview,
         headings: compactHeadings,
-      });
+      };
+      serializedPayload = JSON.stringify(compactPayload);
+      if (serializedPayload.length > 15500) {
+        serializedPayload = JSON.stringify({
+          ...compactPayload,
+          definitions: compactPayload.definitions.slice(0, 12).map((d) => ({
+            term: d.term,
+            def: d.def.length > 180 ? `${d.def.slice(0, 177)}...` : d.def,
+          })),
+          tables: compactPayload.tables.map((tbl) => ({
+            title: tbl.title,
+            headers: tbl.headers,
+            rows: tbl.rows.slice(0, 6),
+          })),
+        });
+      }
     }
 
     const aiSystemPrompt = `You are Brainstine's 50% AI Reasoning & Synthesis Layer working alongside Brainstine's 50% Deterministic Document-Learning Engine for a student studying ${baseSummary.subjectArea}.
 ${levelInstruction}
 Subject & Writing Rules:
-- Write in natural, coherent academic essay prose with flowing paragraphs under headings and subheadings—NEVER dump disconnected bullet fragments.
-- Independently synthesize mechanisms, laws, variables, systems, theorems, programming constructs, or historical/legal arguments tailored to ${baseSummary.subjectArea}, connecting scattered related ideas cleanly across early, middle, and closing sections.
-- NEVER omit, skip, contradict, or invent major extracted headings, subtopics, classification categories, ordered steps, formulas, tables, or unsupported statistics.${briefTopicInstruction}
+- Write in natural, coherent, complete academic essay prose with flowing paragraphs under headings and subheadings—NEVER dump disconnected bullet fragments or unfinished trailing clauses.
+- Independently synthesize mechanisms, laws, variables, systems, theorems, programming constructs, advantages/disadvantages, or historical/legal arguments tailored to ${baseSummary.subjectArea}, connecting scattered related ideas cleanly across early, middle, and closing sections.
+- NEVER omit, skip, contradict, swap polarities on, or invent major extracted headings, subtopics, classification categories, advantages/disadvantages, ordered steps, formulas, comparison tables, programming operators/examples, or unsupported statistics.${briefTopicInstruction}
 - Never mention "PDF", "document", "page number", filenames, "AI Clarification", or "AI".
 Return a valid JSON object:
 {
-  "enhancedOverview": "Cohesive 2-4 sentence academic essay introduction synthesizing all major themes across the material.",
+  "enhancedOverview": "Cohesive 2-4 complete academic essay sentences synthesizing all major themes across the material.",
   "conceptEnhancements": [
     {
       "heading": "Exact heading matching one in mainConcepts",
-      "essayParagraphs": ["Coherent academic prose paragraph 1 explaining core principles and connections smoothly.", "Optional paragraph 2 covering mechanisms/relationships (Detailed & Comprehensive only)."],
+      "essayParagraphs": ["Coherent complete academic prose paragraph 1 explaining core principles and connections smoothly.", "Optional paragraph 2 covering mechanisms/relationships (Detailed & Comprehensive only)."],
       "polishedClarification": "Optional unifying analytical transition sentence linking subtopics under this heading."
     }
   ],
@@ -822,7 +998,7 @@ Return a valid JSON object:
   "enhancedTakeaways": ["High-yield synthesized takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"]
 }`;
 
-    const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading, process, programming construct, or classification:\n${serializedPayload}`;
+    const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading, process, programming construct, advantage/disadvantage, comparison table, or classification:\n${serializedPayload}`;
     const aiResult = await executeHybridAiRotation({
       systemInstruction: aiSystemPrompt,
       userPrompt,
@@ -845,7 +1021,7 @@ Return a valid JSON object:
       enhancedTakeaways?: string[];
     }>(aiResult.text, 'hybrid_summary_synthesis');
 
-    // Stage 3 (50% Deterministic Anti-Hallucination & Completeness Audit Gate):
+    // Stage 3 (50% Deterministic Anti-Hallucination, Repair & Completeness Audit Gate):
     const docOverviewPool = [
       baseSummary.topicOverview,
       kr.fullReadableText,
@@ -978,7 +1154,7 @@ Return a valid JSON object:
       }
     }
 
-    const preMarkdown: Omit<
+    let preMarkdown: Omit<
       StructuredSummary,
       'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt'
     > = {
@@ -996,6 +1172,14 @@ Return a valid JSON object:
       }),
     };
 
+    if (params.repairSummary) {
+      const repaired = params.repairSummary(preMarkdown);
+      preMarkdown = {
+        ...repaired,
+        wordCount: computeRenderedSummaryWordCount(repaired),
+      };
+    }
+
     if (params.auditCompleteness) {
       let postAudit = params.auditCompleteness(preMarkdown);
       if ((postAudit.contradictions?.length ?? 0) > 0 || (postAudit.missingTopics?.length ?? 0) > 0) {
@@ -1003,6 +1187,16 @@ Return a valid JSON object:
         preMarkdown.topicOverview = baseSummary.topicOverview;
         preMarkdown.mainConcepts = baseSummary.mainConcepts;
         preMarkdown.keyTakeaways = baseSummary.keyTakeaways;
+        batchRecoveryNotes.push(
+          'Reverted conflicting AI prose synthesis segment to verified document content.'
+        );
+        if (params.repairSummary) {
+          const reRepaired = params.repairSummary(preMarkdown);
+          preMarkdown = {
+            ...reRepaired,
+            wordCount: computeRenderedSummaryWordCount(reRepaired),
+          };
+        }
         postAudit = params.auditCompleteness(preMarkdown);
       }
       preMarkdown.validationReport = {
@@ -1015,6 +1209,21 @@ Return a valid JSON object:
           notes: [],
         }),
         ...postAudit,
+        notes: Array.from(new Set([...batchRecoveryNotes, ...(postAudit.notes || [])])),
+      };
+    } else if (batchRecoveryNotes.length > 0) {
+      preMarkdown.validationReport = {
+        ...(preMarkdown.validationReport || {
+          isComplete: true,
+          sectionsConsidered: 0,
+          sectionsCovered: 0,
+          classificationsCovered: 0,
+          missingTopics: [],
+          notes: [],
+        }),
+        notes: Array.from(
+          new Set([...batchRecoveryNotes, ...(preMarkdown.validationReport?.notes || [])])
+        ),
       };
     }
 
@@ -1027,13 +1236,24 @@ Return a valid JSON object:
       markdown,
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
     logServerWarn(
       'summaries.hybrid.fallback',
       'AI synthesis failed; returning validated 50% deterministic document-learning summary',
-      { error: err instanceof Error ? err.message : String(err) }
+      { error: errMsg }
+    );
+    const mergedNotes = Array.from(
+      new Set([
+        ...batchRecoveryNotes,
+        ...(baseSummary.validationReport?.notes || []),
+        `AI synthesis fallback triggered: ${errMsg.slice(0, 140)}`,
+      ])
     );
     return {
       ...baseSummary,
+      ...(baseSummary.validationReport
+        ? { validationReport: { ...baseSummary.validationReport, notes: mergedNotes } }
+        : {}),
       generationMode: 'extractive',
       hybridArchitecture: buildHybridArchitectureMeta({
         provider: 'deterministic-fallback',

@@ -51,7 +51,11 @@ Divide and conquer splits a large problem into independent smaller subproblems, 
 Dynamic programming stores solutions to overlapping subproblems in memory so redundant recomputations are eliminated.
 Design representations communicate computational logic clearly before coding begins:
 A flowchart is a graphical diagram that depicts execution control flow using standardized geometric symbols such as ovals for terminal start/stop, rectangles for processing actions, and diamonds for conditional branching decisions.
+Advantages of flowcharts include intuitive visual communication of branching paths and straightforward logic verification before coding begins.
+Disadvantages of flowcharts include tedious redrawing when complex algorithms change frequently and awkward representation of large nested iterations.
 Pseudocode is a human-readable, structured English-like notation that expresses algorithmic control structures independently of strict compiler syntax rules.
+Advantages of pseudocode include rapid editing with ordinary text editors and seamless translation into Python or C implementations.
+Disadvantages of pseudocode include the lack of a uniform graphical standard and inability to visualize concurrent control branches at a glance.
 Decision tables map combinations of multi-variable boolean conditions systematically onto corresponding output actions, whereas decision trees visualize nested branching outcomes hierarchically.
 
 [Page 5]

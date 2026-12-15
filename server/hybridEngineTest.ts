@@ -1658,6 +1658,173 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     console.log('Test 11 [COS 102 Hybrid Guard, Incomplete Prose Rejection & Adversarial Quiz Verification]: PASS');
   }
 
+  // 12. COS 102 Hybrid Modes (Simple / Detailed / Comprehensive) + Multi-Section Batch Retry, Cross-Batch Recovery & Honest Fallback
+  {
+    const origFetch12 = globalThis.fetch;
+    const savedK12 = process.env.GROQ_API_KEY_1;
+    process.env.GROQ_API_KEY_1 = 'gsk_test_batch_recovery_key1_12345';
+
+    // Build an 8-section document exceeding 14,000 serialized chars to force multi-section Stage A batching
+    const longMultiChapterDoc = [
+      COS_102_PROBLEM_SOLVING_DOC,
+      `[Page 7]\n## Structured Testing and Debugging Methods\nSoftware engineers conduct unit testing, integration testing, and boundary-value analysis to isolate defects systematically. Advantages of unit testing include rapid localization of regressions during continuous refactoring. Disadvantages of unit testing include extra test harness maintenance overhead when interfaces evolve rapidly.\n`.repeat(3),
+      `[Page 8]\n## Complexity Asymptotics and Memory Management\nBig-O notation characterizes asymptotic upper bounds on algorithmic time and auxiliary space growth as input size N scales cleanly toward infinity. Advantages of hash indexing include expected constant-time lookup across large associative dictionaries. Disadvantages of hash indexing include potential worst-case bucket collisions and lack of sorted traversal order.\n`.repeat(3),
+      `[Page 9]\n## Modular Decomposition and Recursion Design\nRecursive problem decomposition reduces complex hierarchical structures into explicit base cases paired with self-similar inductive steps cleanly.\nWell-defined module interfaces minimize tight coupling across software subsystems while supporting independent unit verification.\nTail-call optimization and explicit memoization prevent redundant stack growth when evaluating overlapping recursive subproblems.\n`,
+    ].join('\n\n');
+
+    try {
+      // 12a. COS 102 Offline Hybrid simple / detailed / comprehensive comparison (no API key active)
+      delete process.env.GROQ_API_KEY_1;
+      clearGenerationCache();
+      const hySimple = await generateHybridSummary('COS 102', 'Computer Science', COS_102_PROBLEM_SOLVING_DOC, 'simple');
+      const hyDetailed = await generateHybridSummary('COS 102', 'Computer Science', COS_102_PROBLEM_SOLVING_DOC, 'detailed');
+      const hyComp = await generateHybridSummary('COS 102', 'Computer Science', COS_102_PROBLEM_SOLVING_DOC, 'comprehensive');
+      assert.ok(hySimple.wordCount < hyDetailed.wordCount && hyDetailed.wordCount <= hyComp.wordCount);
+      assert.equal(hyDetailed.validationReport?.missingTopics.length ?? 0, 0);
+      assert.equal(hyComp.validationReport?.missingTopics.length ?? 0, 0);
+      assert.ok((hyComp.processesAndMechanisms || []).some((p) => p.steps.length === 7));
+
+      // 12b. Multi-section batch test: Batch 2 returns partial section coverage on first try and recovers missing headings on retry
+      process.env.GROQ_API_KEY_1 = 'gsk_test_batch_recovery_key1_12345';
+      resetGroqRotationState();
+      clearGenerationCache();
+      let batchCallCount = 0;
+      let sawRetryMissing = false;
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+        const sysText = String(parsedBody?.messages?.[0]?.content || '');
+        const userText = String(parsedBody?.messages?.[1]?.content || '');
+
+        if (sysText.includes('section-level academic understanding')) {
+          batchCallCount++;
+          if (sysText.includes('(retry-missing)')) sawRetryMissing = true;
+          const jsonPart = userText.split(':\n').slice(1).join(':\n');
+          const reqPayload = JSON.parse(jsonPart) as {
+            batch?: string;
+            sections: Array<{ heading: string; text?: string }>;
+          };
+          // Return only the first section on Batch 2's initial attempt to force missing-section retry
+          const sectionsToReturn =
+            sysText.includes('(initial)') && String(reqPayload.batch || '').startsWith('2/') && reqPayload.sections.length > 1
+              ? reqPayload.sections.slice(0, 1)
+              : reqPayload.sections;
+
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      sectionSyntheses: sectionsToReturn.map((s) => {
+                        const sentences = String(s.text || '')
+                          .replace(/\s+/g, ' ')
+                          .trim()
+                          .split(/(?<=[.!?])\s+/)
+                          .filter((seg) => seg.trim().length >= 20 && !/[.:;,-]\s*$/.test(seg.trim().slice(0, -1)));
+                        const grounded = sentences.slice(0, 2).join(' ').trim();
+                        return {
+                          heading: s.heading,
+                          keySynthesis:
+                            grounded.length >= 24
+                              ? grounded
+                              : `${s.heading} explains core definitions, systematic steps, examples, and practical considerations.`,
+                        };
+                      }),
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    enhancedOverview:
+                      'COS 102 integrates systematic seven-step problem solving, algorithms versus heuristics, flowchart and pseudocode design, binary logic, Python operators, and software testing.',
+                    conceptEnhancements: [],
+                    difficultClarifications: [],
+                    enhancedTakeaways: [
+                      'Algorithms guarantee exact optimal results while heuristics trade exactness for speed.',
+                      'Flowcharts and pseudocode exhibit complementary advantages and disadvantages before Python implementation.',
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const batchedRecovered = await generateHybridSummary(
+        'COS 102 Extended Study Guide',
+        'Computer Science',
+        longMultiChapterDoc,
+        'comprehensive'
+      );
+      assert.ok(batchCallCount >= 3, `Expected multi-section batching + retry (>= 3 batch calls), ran ${batchCallCount}`);
+      assert.ok(sawRetryMissing, 'Expected incomplete Batch 2 to trigger targeted retry-missing attempt');
+      assert.equal(batchedRecovered.generationMode, 'ai');
+      assert.ok(
+        batchedRecovered.mainConcepts.some((c) => /Modular Decomposition/i.test(c.heading)),
+        'Final chapter must survive multi-section batched hybrid synthesis'
+      );
+      assert.ok(
+        (batchedRecovered.processesAndMechanisms || []).some((p) => p.steps.length === 7),
+        'All 7 ordered problem-solving steps must remain intact after hybrid synthesis & repair'
+      );
+
+      // 12c. All batches failing must abort AI batch mode cleanly & fall back honestly to extractive
+      resetGroqRotationState();
+      clearGenerationCache();
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+        const sysText = String(parsedBody?.messages?.[0]?.content || '');
+        if (sysText.includes('section-level academic understanding')) {
+          return new Response(JSON.stringify({ error: { message: 'upstream unavailable' } }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: { message: 'should not be called' } }), { status: 503 });
+      }) as typeof fetch;
+
+      const allBatchFailed = await generateHybridSummary(
+        'COS 102 Extended Fallback Test',
+        'Computer Science',
+        longMultiChapterDoc,
+        'detailed'
+      );
+      assert.equal(
+        allBatchFailed.generationMode,
+        'extractive',
+        'When all section batches fail, hybrid engine must fall back cleanly to verified deterministic mode'
+      );
+      assert.equal(allBatchFailed.hybridArchitecture?.aiShare, 0);
+      assert.ok(
+        allBatchFailed.validationReport?.notes.some((n) => /fallback triggered|batches failed/i.test(n)),
+        'Must attach explicit failure diagnostic note when all AI batches fail'
+      );
+    } finally {
+      globalThis.fetch = origFetch12;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedK12 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedK12;
+    }
+
+    console.log('Test 12 [COS 102 Multi-Mode Hybrid, Section Batch Retry & Honest Failure Fallback]: PASS');
+  }
+
   console.log('\nALL HYBRID ENGINE TESTS PASSED!');
 }
 

@@ -334,7 +334,19 @@ Mass                Constant invariant scalar    Relativistic energy-momentum`;
       cosProfile.programmingConcepts.some((pc) => /\/\/|\*\*|%|floor division/i.test(`${pc.codeOrExpression || ''} ${pc.explanation}`)),
       'Must extract Python operator concepts cleanly'
     );
-    console.log('Test 17 [COS 102 Full Comprehension, Step Integrity, Binary Literals & Python Extraction]: PASS');
+
+    // Advantages & Disadvantages for Flowcharts and Pseudocode must be preserved with distinct polarities
+    assert.ok(
+      cosProfile.advantagesDisadvantages.some((a) => /flowchart/i.test(a.topic) && a.kind === 'advantage') &&
+        cosProfile.advantagesDisadvantages.some((a) => /flowchart/i.test(a.topic) && a.kind === 'disadvantage'),
+      'Must extract both advantages and disadvantages for Flowcharts'
+    );
+    assert.ok(
+      cosProfile.advantagesDisadvantages.some((a) => /pseudocode/i.test(a.topic) && a.kind === 'advantage') &&
+        cosProfile.advantagesDisadvantages.some((a) => /pseudocode/i.test(a.topic) && a.kind === 'disadvantage'),
+      'Must extract both advantages and disadvantages for Pseudocode'
+    );
+    console.log('Test 17 [COS 102 Full Comprehension, Step Integrity, Advantages/Disadvantages & Python Extraction]: PASS');
   }
 
   console.log('[DocumentEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');

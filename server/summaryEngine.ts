@@ -166,18 +166,31 @@ export function buildDocumentSummaryMarkdown(
     }
   }
 
-  // E. Characteristics, Processes, and Formulas
+  // E. Characteristics, Advantages/Disadvantages, Processes, and Formulas
   if (
     summary.characteristicsAndExplanations &&
     summary.characteristicsAndExplanations.length > 0
   ) {
     lines.push('## Characteristics and Explanations');
     for (const grp of summary.characteristicsAndExplanations) {
-      if (summary.characteristicsAndExplanations.length > 1) {
+      if (
+        summary.characteristicsAndExplanations.length > 1 ||
+        /advantages|disadvantages|limitations/i.test(grp.topic)
+      ) {
         lines.push(`### ${grp.topic}`);
       }
       if (grp.points.length > 0) {
-        lines.push(grp.points.join(' '), '');
+        const hasAdvDisPoints = grp.points.some((pt) =>
+          /^(?:Advantages?|Disadvantages?|Limitations?)\s*:/i.test(pt)
+        );
+        if (hasAdvDisPoints) {
+          for (const pt of grp.points) {
+            lines.push(`- ${pt}`);
+          }
+          lines.push('');
+        } else {
+          lines.push(grp.points.join(' '), '');
+        }
       }
     }
   }
@@ -758,6 +771,7 @@ export function generateExtractiveSummary(
   const isVeryLargeDoc = profile.units.length >= 50;
 
   const isShort = summaryLevel === 'short';
+  const isSimple = summaryLevel === 'simple';
   const isComprehensive = summaryLevel === 'comprehensive';
 
   // Complexity-adaptive capacities: scale with real substantive source elements instead of arbitrary rigid caps
@@ -784,89 +798,113 @@ export function generateExtractiveSummary(
         revision: 0,
         takeaways: 2,
       }
-    : isComprehensive
+    : isSimple
       ? {
-          overview: 3,
+          // Simple mode: accessible student-friendly language covering all key topics, full ordered steps, core pros/cons & tables cleanly
+          overview: 1,
           concepts: totalSections,
-          pointsPerConcept: isVeryLargeDoc ? 8 : 6,
-          defs: profile.definitions.length,
+          pointsPerConcept: 1,
+          defs: Math.min(profile.definitions.length, isLargeDoc ? 10 : 6),
           clsGroups: profile.classifications.length,
-          charsPerType: 6,
-          exPerType: 4,
-          charTopics: Math.max(10, totalSections + 4),
-          charPoints: 6,
+          charsPerType: 1,
+          exPerType: 1,
+          charTopics: Math.max(4, totalSections + 2),
+          charPoints: 4,
           procGroups: profile.processes.length,
-          procSteps: 24,
+          procSteps: 28,
           formulas: profile.formulas.length,
-          facts: isVeryLargeDoc ? 8 : isLargeDoc ? 5 : 4,
-          examples: profile.examples.length,
-          distinctions: profile.distinctions.length,
-          terms: Math.max(12, Math.min(28, profile.keyTerminology.length)),
-          difficult: isLargeDoc
-            ? Math.max(2, Math.min(8, profile.difficultConcepts.length))
-            : Math.min(1, profile.difficultConcepts.length),
-          tables: profile.tables.length + 6,
-          revision: !isLargeDoc
-            ? Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length)
-            : Math.max(
-                4,
-                Math.min(
-                  12,
-                  profile.sectionRelationships.length +
-                    hierarchy.causalChains.length +
-                    profile.causeEffects.length +
-                    2
-                )
-              ),
-          takeaways: isVeryLargeDoc ? 6 : isLargeDoc ? 4 : 3,
+          facts: isLargeDoc ? 2 : 1,
+          examples: Math.min(Math.max(4, Math.ceil(totalSections * 0.5)), profile.examples.length),
+          distinctions: Math.min(6, profile.distinctions.length),
+          terms: Math.min(8, profile.keyTerminology.length),
+          difficult: Math.min(2, profile.difficultConcepts.length),
+          tables: profile.tables.length > 0 ? profile.tables.length + 2 : 0,
+          revision: Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length),
+          takeaways: Math.min(3, Math.max(2, Math.ceil(totalSections / 3))),
         }
-      : isLargeDoc || profile.quality.alphaWordCount >= 750
+      : isComprehensive
         ? {
-            // Detailed on substantial multi-section documents — scale proportionally so late topics & multi-step processes survive
-            overview: 2,
+            overview: 3,
             concepts: totalSections,
-            pointsPerConcept: isVeryLargeDoc ? 4 : 3,
-            defs: Math.max(4, Math.min(18, profile.definitions.length)),
+            pointsPerConcept: isVeryLargeDoc ? 8 : 6,
+            defs: profile.definitions.length,
             clsGroups: profile.classifications.length,
-            charsPerType: 2,
-            exPerType: 2,
-            charTopics: Math.min(Math.max(5, Math.ceil(totalSections * 0.7)), totalSections),
-            charPoints: 2,
-            procGroups: Math.min(Math.max(4, totalSections), profile.processes.length),
-            procSteps: 16,
+            charsPerType: 6,
+            exPerType: 4,
+            charTopics: Math.max(12, totalSections + 6),
+            charPoints: 8,
+            procGroups: profile.processes.length,
+            procSteps: 36,
             formulas: profile.formulas.length,
-            facts: 3,
-            examples: Math.min(Math.max(5, Math.ceil(totalSections * 0.6)), profile.examples.length),
-            distinctions: Math.min(6, profile.distinctions.length),
-            terms: Math.max(6, Math.min(16, profile.keyTerminology.length)),
-            difficult: Math.min(2, profile.difficultConcepts.length),
-            tables: profile.tables.length > 0 ? Math.min(Math.max(4, profile.tables.length), profile.tables.length + 2) : 0,
-            revision: Math.min(4, profile.sectionRelationships.length + hierarchy.causalChains.length),
-            takeaways: Math.min(4, Math.max(2, Math.ceil(totalSections / 3))),
+            facts: isVeryLargeDoc ? 8 : isLargeDoc ? 5 : 4,
+            examples: profile.examples.length,
+            distinctions: profile.distinctions.length,
+            terms: Math.max(12, Math.min(28, profile.keyTerminology.length)),
+            difficult: isLargeDoc
+              ? Math.max(2, Math.min(8, profile.difficultConcepts.length))
+              : Math.min(1, profile.difficultConcepts.length),
+            tables: profile.tables.length + 6,
+            revision: !isLargeDoc
+              ? Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length)
+              : Math.max(
+                  4,
+                  Math.min(
+                    12,
+                    profile.sectionRelationships.length +
+                      hierarchy.causalChains.length +
+                      profile.causeEffects.length +
+                      2
+                  )
+                ),
+            takeaways: isVeryLargeDoc ? 6 : isLargeDoc ? 4 : 3,
           }
-        : {
-            // Detailed on compact documents — condense cleanly without bloating
-            overview: 2,
-            concepts: totalSections,
-            pointsPerConcept: 2,
-            defs: Math.max(4, Math.min(8, profile.definitions.length)),
-            clsGroups: profile.classifications.length,
-            charsPerType: 2,
-            exPerType: 1,
-            charTopics: Math.min(3, totalSections),
-            charPoints: 2,
-            procGroups: Math.min(3, profile.processes.length),
-            procSteps: 12,
-            formulas: profile.formulas.length,
-            facts: 2,
-            examples: Math.min(3, profile.examples.length),
-            distinctions: Math.min(4, profile.distinctions.length),
-            terms: Math.max(5, Math.min(12, profile.keyTerminology.length)),
-            difficult: Math.min(1, profile.difficultConcepts.length),
-            tables: profile.tables.length > 0 ? Math.min(Math.max(2, profile.tables.length), profile.tables.length + 1) : 0,
-            revision: Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length),
-            takeaways: 2,
-          };
+        : isLargeDoc
+          ? {
+              // Detailed on large academic documents — full topic/process/table/advantage coverage
+              overview: 2,
+              concepts: totalSections,
+              pointsPerConcept: isVeryLargeDoc ? 4 : 3,
+              defs: Math.max(4, Math.min(18, profile.definitions.length)),
+              clsGroups: profile.classifications.length,
+              charsPerType: 2,
+              exPerType: 1,
+              charTopics: (profile.advantagesDisadvantages?.length ?? 0) > 0 ? Math.max(6, totalSections + 4) : 2,
+              charPoints: (profile.advantagesDisadvantages?.length ?? 0) > 0 ? 4 : 2,
+              procGroups: profile.processes.length,
+              procSteps: 30,
+              formulas: profile.formulas.length,
+              facts: 2,
+              examples: Math.min(Math.max(4, totalSections), profile.examples.length),
+              distinctions: Math.min(6, profile.distinctions.length),
+              terms: Math.max(6, Math.min(14, profile.keyTerminology.length)),
+              difficult: Math.min(2, profile.difficultConcepts.length),
+              tables: profile.tables.length > 0 ? profile.tables.length + 2 : 1,
+              revision: Math.min(3, profile.sectionRelationships.length + hierarchy.causalChains.length),
+              takeaways: Math.min(4, Math.max(2, Math.ceil(totalSections / 3))),
+            }
+          : {
+              // Detailed on compact/medium documents — keep strong condensation while preserving 100% of structure & pros/cons
+              overview: 1,
+              concepts: totalSections,
+              pointsPerConcept: 2,
+              defs: Math.min(profile.definitions.length, 6),
+              clsGroups: profile.classifications.length,
+              charsPerType: 1,
+              exPerType: 1,
+              charTopics: Math.max(2, (profile.advantagesDisadvantages?.length ?? 0) > 0 ? totalSections + 2 : 1),
+              charPoints: (profile.advantagesDisadvantages?.length ?? 0) > 0 ? 4 : 2,
+              procGroups: profile.processes.length,
+              procSteps: 28,
+              formulas: profile.formulas.length,
+              facts: 1,
+              examples: Math.min(2, profile.examples.length),
+              distinctions: Math.min(2, profile.distinctions.length),
+              terms: Math.max(4, Math.min(8, profile.keyTerminology.length)),
+              difficult: Math.min(1, profile.difficultConcepts.length),
+              tables: profile.tables.length > 0 ? profile.tables.length + 1 : 0,
+              revision: 1,
+              takeaways: 2,
+            };
 
   const usedPool: Array<{ fp: string; tokens: Set<string> }> = [];
   const markUsed = (text: string, tokens?: Set<string>) => {
@@ -1003,7 +1041,16 @@ export function generateExtractiveSummary(
       };
     });
 
-  // Reserve ordered process steps before Main Concepts so multi-step pathways keep contiguous step numbering
+  // Reserve ordered process steps before Main Concepts so multi-step pathways keep complete contiguous step numbering
+  const clsTextsForProcGuard = classificationsAndTypes.flatMap((c) => [
+    c.topic,
+    ...c.types.map((t) => `${t.name} ${t.explanation}`),
+  ]);
+  const clsPoolForProcGuard = clsTextsForProcGuard.map((t) => ({
+    fp: normalizedFingerprint(t),
+    tokens: contentTokens(t),
+  }));
+
   const processesAndMechanisms: ProcessMechanismGroup[] = [];
   for (const proc of profile.processes) {
     if (processesAndMechanisms.length >= limits.procGroups) break;
@@ -1018,11 +1065,18 @@ export function generateExtractiveSummary(
         summaryLevel === 'short' ? Infinity : 2
       )
     ).length;
-    // Skip whole process ONLY if nearly all steps are already covered; never drop individual middle steps
-    if (redundantStepsCount === proc.steps.length || (proc.steps.length >= 3 && redundantStepsCount / proc.steps.length >= 0.75)) {
+    const overlapsClsCount = proc.steps.filter((s) =>
+      isRedundantAgainstPool(s.rawText, contentTokens(s.rawText), clsPoolForProcGuard, 0.55, 0.72)
+    ).length;
+    // Skip whole process if already covered in classificationsAndTypes or nearly all steps are covered
+    if (
+      redundantStepsCount === proc.steps.length ||
+      (proc.steps.length >= 3 && overlapsClsCount / proc.steps.length >= 0.5) ||
+      (proc.steps.length >= 3 && redundantStepsCount / proc.steps.length >= 0.85)
+    ) {
       continue;
     }
-    const chosen = proc.steps.slice(0, limits.procSteps);
+    const chosen = isShort ? proc.steps.slice(0, limits.procSteps) : proc.steps.slice(0, Math.max(limits.procSteps, proc.steps.length));
     if (chosen.length >= 2 || (chosen.length === 1 && proc.steps.length === 1)) {
       processesAndMechanisms.push({
         heading: sanitizeLabel(proc.heading),
@@ -1097,13 +1151,23 @@ export function generateExtractiveSummary(
   // --------------------------------------------------------------------------
   const mainConcepts: MainConceptSection[] = [];
   const attachedExampleIndices = new Set<number>();
+  const renderedExampleFps = new Set<string>();
   const alreadyCoveredHeadings = new Set<string>();
 
   const attachExamplesToHeading = (
     heading: string,
-    sectionUnits: AnalyzedUnit[]
+    sectionUnits: AnalyzedUnit[],
+    renderedSectionPoints: string[] = []
   ): string[] => {
     const attached: string[] = [];
+    const maxPerSection = isShort ? 0 : isSimple ? 1 : isComprehensive ? 4 : (profile.programmingConcepts?.length ?? 0) > 0 ? 2 : 1;
+    if (maxPerSection === 0) return attached;
+
+    const sectionRenderedPool = renderedSectionPoints.map((pt) => ({
+      fp: normalizedFingerprint(pt),
+      tokens: contentTokens(pt),
+    }));
+
     const headingTokens = contentTokens(heading);
     const secTokenUnion = new Set<string>(headingTokens);
     for (const u of sectionUnits) {
@@ -1111,7 +1175,7 @@ export function generateExtractiveSummary(
     }
 
     profile.examples.forEach((ex, idx) => {
-      if (attached.length >= 2 || attachedExampleIndices.has(idx)) return;
+      if (attached.length >= maxPerSection || attachedExampleIndices.has(idx)) return;
       const sameSection =
         ex.sectionHeading &&
         ex.sectionHeading.toLowerCase() === heading.toLowerCase();
@@ -1120,27 +1184,45 @@ export function generateExtractiveSummary(
       const matchesSection = ex.sectionHeading
         ? sameSection
         : containment >= 0.45;
+      const exFp = normalizedFingerprint(ex.example);
       if (
         matchesSection &&
-        !isRedundantAgainstPool(ex.example, exTokens, usedPool, 0.65, 0.82)
+        !renderedExampleFps.has(exFp) &&
+        !isRedundantAgainstPool(ex.example, exTokens, sectionRenderedPool, 0.72, 0.88) &&
+        !isRedundantAgainstPool(ex.example, exTokens, usedPool, 0.72, 0.88)
       ) {
-        attached.push(condenseAndSanitize(ex.example));
-        attachedExampleIndices.add(idx);
-        markUsed(ex.example, exTokens);
+        const rendered = condenseAndSanitize(ex.example);
+        if (rendered) {
+          attached.push(rendered);
+          attachedExampleIndices.add(idx);
+          renderedExampleFps.add(exFp);
+          renderedExampleFps.add(normalizedFingerprint(rendered));
+          markUsed(ex.example, exTokens);
+        }
       }
     });
 
-    if (attached.length < 2 && (profile.programmingConcepts?.length ?? 0) > 0) {
+    if (attached.length < maxPerSection && (profile.programmingConcepts?.length ?? 0) > 0) {
       for (const pc of profile.programmingConcepts) {
-        if (attached.length >= 2) break;
+        if (attached.length >= maxPerSection) break;
         const sameSection =
           pc.sectionHeading &&
           pc.sectionHeading.toLowerCase() === heading.toLowerCase();
         if (!sameSection || !pc.codeOrExpression) continue;
+        const pcFp = normalizedFingerprint(pc.explanation);
+        if (renderedExampleFps.has(pcFp)) continue;
         const pcTokens = contentTokens(pc.explanation);
-        if (!isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.72, 0.86, 2)) {
-          attached.push(condenseAndSanitize(pc.explanation, { preserveFormula: true }));
-          markUsed(pc.explanation, pcTokens);
+        if (
+          !isRedundantAgainstPool(pc.explanation, pcTokens, sectionRenderedPool, 0.78, 0.90) &&
+          !isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.78, 0.90, 2)
+        ) {
+          const rendered = condenseAndSanitize(pc.explanation, { preserveFormula: true });
+          if (rendered) {
+            attached.push(rendered);
+            renderedExampleFps.add(pcFp);
+            renderedExampleFps.add(normalizedFingerprint(rendered));
+            markUsed(pc.explanation, pcTokens);
+          }
         }
       }
     }
@@ -1295,13 +1377,14 @@ export function generateExtractiveSummary(
         sub.nestedSubsections?.forEach((nest) => nest.points.forEach((pt) => markUsed(pt)));
       }
 
-      const rawAttached = attachExamplesToHeading(sec.heading, candidateGroup);
-      const attachedExamples =
-        summaryLevel === 'short'
-          ? []
-          : summaryLevel === 'detailed'
-            ? rawAttached.slice(0, 1)
-            : rawAttached;
+      const sectionFlatText = [
+        ...sourcePoints,
+        ...subsections.flatMap((s) => [
+          ...s.points,
+          ...(s.nestedSubsections?.flatMap((n) => n.points) ?? []),
+        ]),
+      ];
+      const attachedExamples = attachExamplesToHeading(sec.heading, candidateGroup, sectionFlatText);
 
       mainConcepts.push({
         heading: sanitizeLabel(sec.heading),
@@ -1381,9 +1464,48 @@ export function generateExtractiveSummary(
   }
 
   // --------------------------------------------------------------------------
-  // E. Characteristics, Processes & Formulas
+  // E. Characteristics, Advantages & Disadvantages, Processes & Formulas
   // --------------------------------------------------------------------------
   const characteristicsByTopic = new Map<string, string[]>();
+
+  // First preserve structured Advantages & Disadvantages cleanly with polarity labels (never truncated or suppressed across polarities)
+  if (!isShort && (profile.advantagesDisadvantages?.length ?? 0) > 0) {
+    const groupedAdvDis = new Map<string, { advantages: string[]; disadvantages: string[] }>();
+    for (const item of profile.advantagesDisadvantages) {
+      const topicKey = sanitizeLabel(`${item.topic} — Advantages & Disadvantages`);
+      let entry = groupedAdvDis.get(topicKey);
+      if (!entry) {
+        entry = { advantages: [], disadvantages: [] };
+        groupedAdvDis.set(topicKey, entry);
+      }
+      const cleanStmt = condenseAndSanitize(item.statement, { preserveContrast: true });
+      if (!cleanStmt) continue;
+      const targetArr = item.kind === 'advantage' ? entry.advantages : entry.disadvantages;
+      const stmtFp = normalizedFingerprint(cleanStmt);
+      if (!targetArr.some((prev) => normalizedFingerprint(prev) === stmtFp)) {
+        targetArr.push(cleanStmt);
+      }
+      markUsed(item.sourceText, contentTokens(item.sourceText));
+    }
+
+    for (const [topicKey, grp] of groupedAdvDis.entries()) {
+      const points: string[] = [];
+      for (const adv of grp.advantages) {
+        const stripped = adv.replace(/^advantages?\s+(?:of\s+[^:]+?\s+(?:include|are)\s+|include\s+|are\s+|:\s*)/i, '').trim();
+        const normalizedAdv = stripped ? stripped.charAt(0).toUpperCase() + stripped.slice(1) : adv;
+        points.push(`Advantages: ${normalizedAdv}`);
+      }
+      for (const dis of grp.disadvantages) {
+        const stripped = dis.replace(/^disadvantages?\s+(?:of\s+[^:]+?\s+(?:include|are)\s+|include\s+|are\s+|:\s*)/i, '').trim();
+        const normalizedDis = stripped ? stripped.charAt(0).toUpperCase() + stripped.slice(1) : dis;
+        points.push(`Disadvantages: ${normalizedDis}`);
+      }
+      if (points.length > 0) {
+        characteristicsByTopic.set(topicKey, points);
+      }
+    }
+  }
+
   for (const ch of profile.characteristics) {
     if (characteristicsByTopic.size >= limits.charTopics && !characteristicsByTopic.has(ch.topic)) {
       continue;
@@ -1439,26 +1561,38 @@ export function generateExtractiveSummary(
   const relevantExamples: RelevantExample[] = [];
   profile.examples.forEach((ex, idx) => {
     if (relevantExamples.length >= limits.examples || attachedExampleIndices.has(idx)) return;
+    const exFp = normalizedFingerprint(ex.example);
+    if (renderedExampleFps.has(exFp)) return;
     const exTokens = contentTokens(ex.example);
     if (isRedundantAgainstPool(ex.example, exTokens, usedPool, 0.62, 0.82)) return;
+    const rendered = condenseAndSanitize(ex.example);
+    if (!rendered || renderedExampleFps.has(normalizedFingerprint(rendered))) return;
     relevantExamples.push({
       title: sanitizeLabel(ex.title),
-      example: condenseAndSanitize(ex.example),
+      example: rendered,
       origin: ex.origin,
     });
+    renderedExampleFps.add(exFp);
+    renderedExampleFps.add(normalizedFingerprint(rendered));
     markUsed(ex.example, exTokens);
   });
   if (summaryLevel !== 'short' && (profile.programmingConcepts?.length ?? 0) > 0) {
-    const progCap = summaryLevel === 'comprehensive' ? limits.examples + 4 : Math.max(limits.examples, 4);
+    const progCap = summaryLevel === 'comprehensive' ? limits.examples + 6 : Math.max(limits.examples, 5);
     for (const pc of profile.programmingConcepts) {
       if (relevantExamples.length >= progCap) break;
+      const pcFp = normalizedFingerprint(pc.explanation);
+      if (renderedExampleFps.has(pcFp)) continue;
       const pcTokens = contentTokens(pc.explanation);
-      if (isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.68, 0.84, 2)) continue;
+      if (isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.72, 0.86, 2)) continue;
+      const rendered = condenseAndSanitize(pc.explanation, { preserveFormula: true });
+      if (!rendered || renderedExampleFps.has(normalizedFingerprint(rendered))) continue;
       relevantExamples.push({
         title: sanitizeLabel(pc.concept),
-        example: condenseAndSanitize(pc.explanation, { preserveFormula: true }),
+        example: rendered,
         origin: 'source',
       });
+      renderedExampleFps.add(pcFp);
+      renderedExampleFps.add(normalizedFingerprint(rendered));
       markUsed(pc.explanation, pcTokens);
     }
   }
@@ -1943,33 +2077,60 @@ export function generateExtractiveSummary(
       validationNotes.push(`Recovered omitted formula/principle: ${f.name}`);
     }
 
-    // Also recover omitted programming operators/constructs in Pass 2 so late CS/Python concepts aren't starved
+    // Also recover omitted programming operators/constructs in Pass 2 without duplicating already-rendered examples
     if ((profile.programmingConcepts?.length ?? 0) > 0) {
       const renderedTextSoFar = [
-        ...mainConcepts.flatMap((c) => c.sourcePoints),
+        ...mainConcepts.flatMap((c) => [
+          ...c.sourcePoints,
+          ...(c.examples || []),
+          ...(c.subsections?.flatMap((s) => s.points) || []),
+        ]),
         ...relevantExamples.map((e) => e.example),
         ...importantDefinitions.map((d) => `${d.term} ${d.definition}`),
       ]
         .join(' ')
         .toLowerCase();
       for (const pc of profile.programmingConcepts) {
+        const pcFp = normalizedFingerprint(pc.explanation);
+        if (renderedExampleFps.has(pcFp)) continue;
         const exprToken = (pc.codeOrExpression || pc.concept).toLowerCase();
         if (exprToken.length >= 2 && renderedTextSoFar.includes(exprToken)) continue;
         const targetConcept = mainConcepts.find(
           (mc) => pc.sectionHeading && mc.heading.toLowerCase() === pc.sectionHeading.toLowerCase()
         );
         const line = condenseAndSanitize(pc.explanation, { preserveFormula: true });
-        if (!line) continue;
+        if (!line || renderedExampleFps.has(normalizedFingerprint(line))) continue;
+        if (
+          isRedundantAgainstPool(
+            pc.explanation,
+            contentTokens(pc.explanation),
+            usedPool,
+            0.65,
+            0.82
+          )
+        ) {
+          continue;
+        }
         if (targetConcept && targetConcept.sourcePoints.length < 8) {
+          const alreadyInSection = targetConcept.sourcePoints.some(
+            (sp) =>
+              normalizedFingerprint(sp).includes(pcFp) ||
+              tokenSimilarity(contentTokens(pc.explanation), contentTokens(sp)).containment >= 0.78
+          );
+          if (alreadyInSection) continue;
           targetConcept.sourcePoints.push(line);
+          renderedExampleFps.add(pcFp);
+          renderedExampleFps.add(normalizedFingerprint(line));
           markUsed(pc.explanation);
           validationNotes.push(`Preserved programming concept: ${pc.concept}`);
-        } else if (relevantExamples.length < 10) {
+        } else if (relevantExamples.length < 12) {
           relevantExamples.push({
             title: sanitizeLabel(pc.concept),
             example: line,
             origin: 'source',
           });
+          renderedExampleFps.add(pcFp);
+          renderedExampleFps.add(normalizedFingerprint(line));
           markUsed(pc.explanation);
           validationNotes.push(`Preserved programming construct: ${pc.concept}`);
         }
@@ -2138,7 +2299,7 @@ export function generateExtractiveSummary(
 
   const sourceNotice = noticeParts.length > 0 ? noticeParts.join(' ') : undefined;
 
-  const basePreCount: Omit<StructuredSummary, 'markdown' | 'wordCount'> = {
+  const preRepairSummary: Omit<StructuredSummary, 'markdown' | 'wordCount'> = {
     title: resolvedTitle,
     subjectArea: profile.subjectArea,
     summaryLevel,
@@ -2177,42 +2338,11 @@ export function generateExtractiveSummary(
     generationMode: 'extractive',
   };
 
-  const fullAudit = auditSummaryCompleteness(profile, basePreCount);
-  const mergedSectionsConsidered = Math.max(substantiveSectionsConsidered, fullAudit.sectionsConsidered);
-  const mergedSectionsCovered = Math.min(
-    mergedSectionsConsidered,
-    Math.max(coveredSubstantiveTopics.size, fullAudit.sectionsCovered)
-  );
-  const mergedValidationReport: SummaryValidationReport = {
-    isComplete:
-      fullAudit.isComplete &&
-      postRepairMissingTopics.length === 0 &&
-      trulyMissingCategories.length === 0,
-    sectionsConsidered: mergedSectionsConsidered,
-    sectionsCovered: mergedSectionsCovered,
-    classificationsCovered: fullAudit.classificationsCovered,
-    missingTopics: Array.from(new Set([...postRepairMissingTopics, ...fullAudit.missingTopics])),
-    missingCategories: Array.from(
-      new Set([
-        ...(trulyMissingCategories.map((c) => `Unexplained category: ${c}`)),
-        ...fullAudit.missingCategories,
-      ])
-    ),
-    ...(fullAudit.missingSubtopics?.length ? { missingSubtopics: fullAudit.missingSubtopics } : {}),
-    ...(fullAudit.missingDefinitions?.length ? { missingDefinitions: fullAudit.missingDefinitions } : {}),
-    ...(fullAudit.missingFormulas?.length ? { missingFormulas: fullAudit.missingFormulas } : {}),
-    ...(fullAudit.missingRelationships?.length
-      ? { missingRelationships: fullAudit.missingRelationships }
-      : {}),
-    ...(fullAudit.inventedClassifications?.length
-      ? { inventedClassifications: fullAudit.inventedClassifications }
-      : {}),
-    ...(fullAudit.groupingErrors?.length ? { groupingErrors: fullAudit.groupingErrors } : {}),
-    ...(fullAudit.contradictions?.length ? { contradictions: fullAudit.contradictions } : {}),
-    notes: Array.from(new Set([...validationNotes, ...fullAudit.notes])),
-  };
-
-  basePreCount.validationReport = mergedValidationReport;
+  const basePreCount = verifyAndRepairStructuredSummary(profile, preRepairSummary, {
+    extraNotes: validationNotes,
+    sectionsConsideredFloor: substantiveSectionsConsidered,
+    sectionsCoveredFloor: coveredSubstantiveTopics.size,
+  });
 
   const condensedWordCount = computeRenderedSummaryWordCount(basePreCount);
 
@@ -2401,11 +2531,662 @@ function detectSentenceContradictions(
   return Array.from(new Set(contradictions));
 }
 
+export function isBrokenOrIncompleteSentence(rawText: string): boolean {
+  const text = (rawText || '').trim();
+  if (!text) return false;
+  if (text.length < 10) return false;
+
+  // Dangling trailing continuation punctuation or mid-word hyphenation cut
+  if (/[,;:\-–—(]\s*$/.test(text) && !/\*\*|\-\-$/.test(text)) {
+    return true;
+  }
+
+  // Unbalanced parentheses or square brackets
+  const openParens = (text.match(/\(/g) || []).length;
+  const closeParens = (text.match(/\)/g) || []).length;
+  if (openParens !== closeParens) return true;
+  const openBrackets = (text.match(/\[/g) || []).length;
+  const closeBrackets = (text.match(/\]/g) || []).length;
+  if (openBrackets !== closeBrackets) return true;
+
+  // Trailing ellipsis cut off mid-thought
+  if (/\.\.\.\s*$/.test(text)) return true;
+
+  // Dangling incomplete clause word at end of sentence (ignoring math assignments like "a = b + c")
+  const withoutTrailingDot = text.replace(/[.!?]+\s*$/, '').trim();
+  if (!withoutTrailingDot) return false;
+
+  const endsInMathVar = /(?:=|->|=>|\+|\*|\*\*|\/\/|%)\s*[a-z]\s*$/i.test(withoutTrailingDot);
+  const endsInValidEqualTo = /\bequal\s+to\s*$/i.test(withoutTrailingDot);
+  if (!endsInMathVar && !endsInValidEqualTo) {
+    if (
+      /\b(?:and|or|but|of|the|an|as|to|for|with|in|on|by|from|into|than|whereas|because|since|which|that|such|including|using|called|known|defined|where|while|when|via|between|among)\s*$/i.test(
+        withoutTrailingDot
+      )
+    ) {
+      return true;
+    }
+    if (/\s+a\s*$/i.test(withoutTrailingDot) && !/\b(?:Option|Type|Class|Grade|Vitamin)\s+a\s*$/i.test(withoutTrailingDot)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function repairSentenceFromProfile(
+  brokenText: string,
+  profile: DocumentIntelligenceProfile,
+  sanitizeOutFn: (text: string) => string
+): string | null {
+  const cleanedRaw = (brokenText || '').trim();
+  if (!cleanedRaw) return null;
+
+  const prefixNorm = cleanedRaw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32);
+  const brokenTokens = contentTokens(cleanedRaw);
+
+  let bestUnit: AnalyzedUnit | null = null;
+  let bestScore = 0;
+
+  for (const unit of profile.units) {
+    const uNorm = unit.formattedText
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    let score = 0;
+    if (prefixNorm.length >= 16 && uNorm.startsWith(prefixNorm)) {
+      score = 1.0;
+    } else if (brokenTokens.size >= 2) {
+      const sim = tokenSimilarity(brokenTokens, unit.tokens);
+      score = sim.containment * 0.65 + sim.jaccard * 0.35;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestUnit = unit;
+    }
+  }
+
+  if (bestUnit && bestScore >= 0.45) {
+    const candidate = sanitizeOutFn(bestUnit.formattedText);
+    if (candidate && !isBrokenOrIncompleteSentence(candidate)) {
+      return candidate;
+    }
+  }
+
+  // Fallback clause recovery: close balanced parens or trim trailing dangling connector cleanly
+  let patched = cleanedRaw.replace(/[,;:\-–—(\[]+\s*$/, '').trim();
+  patched = patched.replace(
+    /\s+\b(?:and|or|but|of|the|a|an|as|to|for|with|in|on|by|from|into|than|whereas|because|since|which|that|such|including|using|called|known|defined|where|while|when|via|between|among)\s*\.?\s*$/i,
+    ''
+  ).trim();
+  if (patched.length >= 18 && !/[.!?]$/.test(patched)) {
+    patched = `${patched}.`;
+  }
+  if (patched && patched.length >= 18 && !isBrokenOrIncompleteSentence(patched)) {
+    return patched;
+  }
+
+  return null;
+}
+
+export function verifyAndRepairStructuredSummary<
+  T extends Omit<StructuredSummary, 'id' | 'userId' | 'materialId' | 'markdown' | 'createdAt' | 'updatedAt' | 'wordCount'> & {
+    wordCount?: number;
+    markdown?: string;
+  }
+>(
+  profile: DocumentIntelligenceProfile,
+  summary: T,
+  options?: {
+    extraNotes?: string[];
+    sectionsConsideredFloor?: number;
+    sectionsCoveredFloor?: number;
+  }
+): T {
+  const summaryLevel = summary.summaryLevel;
+  const isShort = summaryLevel === 'short';
+  const hierarchy = reconstructKnowledgeHierarchy(profile);
+
+  const sanitizeLabel = (text: string) =>
+    formatScientificText(sanitizeSummaryText(text)).replace(/[.]+$/, '').trim();
+  const sanitizeOut = (text: string) => {
+    const base = formatScientificText(sanitizeSummaryText(text));
+    return summaryLevel === 'simple' || summaryLevel === 'short'
+      ? simplifyAcademicLanguage(base, profile.definitions)
+      : base;
+  };
+  const condenseAndSanitize = (
+    text: string,
+    opts?: { preserveContrast?: boolean; preserveFormula?: boolean }
+  ) => sanitizeOut(condenseAcademicSentence(text, summaryLevel, opts));
+
+  const cleanCell = (val: string) => formatScientificText(sanitizeSummaryText(val));
+
+  const mainConcepts = (summary.mainConcepts || []).map((c) => ({
+    ...c,
+    sourcePoints: [...(c.sourcePoints || [])],
+    ...(c.examples ? { examples: [...c.examples] } : {}),
+    ...(c.subsections
+      ? {
+          subsections: c.subsections.map((s) => ({
+            ...s,
+            points: [...(s.points || [])],
+            ...(s.nestedSubsections
+              ? {
+                  nestedSubsections: s.nestedSubsections.map((n) => ({
+                    ...n,
+                    points: [...(n.points || [])],
+                  })),
+                }
+              : {}),
+          })),
+        }
+      : {}),
+  }));
+  const importantDefinitions = (summary.importantDefinitions || []).map((d) => ({ ...d }));
+  const classificationsAndTypes = (summary.classificationsAndTypes || []).map((g) => ({
+    ...g,
+    types: g.types.map((t) => ({ ...t })),
+  }));
+  const characteristicsAndExplanations = (summary.characteristicsAndExplanations || []).map((ch) => ({
+    ...ch,
+    points: [...ch.points],
+  }));
+  const processesAndMechanisms = (summary.processesAndMechanisms || []).map((p) => ({
+    ...p,
+    steps: [...p.steps],
+  }));
+  const comparisonTables = (summary.comparisonTables || []).map((tbl) => ({
+    ...tbl,
+    headers: [...tbl.headers],
+    rows: tbl.rows.map((r) => ({ criterion: r.criterion, values: [...r.values] })),
+  }));
+  const relevantExamples = (summary.relevantExamples || []).map((e) => ({ ...e }));
+  const importantFacts = [...(summary.importantFacts || [])];
+  const importantDistinctions = (summary.importantDistinctions || []).map((d) => ({ ...d }));
+  const keyTakeaways = [...(summary.keyTakeaways || [])];
+  const finalRecap = [...(summary.finalRecap || [])];
+  let topicOverview = summary.topicOverview || '';
+
+  const repairNotes: string[] = [...(options?.extraNotes || [])];
+
+  if (!isShort) {
+    // 1. Repair missing substantive topics & explicit Depth 2/3 subtopics from KnowledgeHierarchy
+    const coveredHeadingsLower = new Set([
+      ...mainConcepts.map((c) => c.heading.toLowerCase()),
+      ...classificationsAndTypes.map((c) => c.topic.toLowerCase()),
+      ...processesAndMechanisms.map((p) => p.heading.toLowerCase()),
+    ]);
+    for (const topicNode of hierarchy.topics) {
+      if (topicNode.units.length < 2) continue;
+      const lowerHeading = sanitizeLabel(topicNode.heading).toLowerCase();
+      const parentConcept = mainConcepts.find(
+        (mc) =>
+          mc.heading.toLowerCase() === lowerHeading ||
+          mc.heading.toLowerCase().includes(lowerHeading) ||
+          lowerHeading.includes(mc.heading.toLowerCase())
+      );
+      const coveredElsewhere =
+        coveredHeadingsLower.has(lowerHeading) ||
+        Array.from(coveredHeadingsLower).some(
+          (h) => h.includes(lowerHeading) || lowerHeading.includes(h)
+        );
+
+      if (!parentConcept && !coveredElsewhere) {
+        const recBudget = summaryLevel === 'comprehensive' ? 5 : summaryLevel === 'simple' ? 2 : 3;
+        const topRecUnits = [...topicNode.units]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, Math.max(recBudget, topicNode.subtopics.length * 2))
+          .sort((a, b) => a.orderIndex - b.orderIndex);
+        const built = buildSectionPointsAndSubsections(
+          topRecUnits,
+          summaryLevel,
+          profile.definitions,
+          recBudget,
+          sanitizeOut,
+          sanitizeLabel,
+          topicNode
+        );
+        if (built.sourcePoints.length > 0 || built.subsections.length > 0) {
+          mainConcepts.push({
+            heading: sanitizeLabel(topicNode.heading),
+            sourcePoints: built.sourcePoints,
+            aiClarification: '',
+            ...(built.subsections.length > 0 ? { subsections: built.subsections } : {}),
+          });
+          coveredHeadingsLower.add(lowerHeading);
+          repairNotes.push(`Repaired omitted topic: ${topicNode.heading}`);
+        }
+      } else if (parentConcept) {
+        // Check omitted explicit subtopics under this existing topic
+        for (const sub of topicNode.subtopics) {
+          if (!sub.isExplicit || !sub.heading || sub.units.length === 0) continue;
+          const subLabel = sanitizeLabel(sub.heading);
+          const subLower = subLabel.toLowerCase();
+          parentConcept.subsections = parentConcept.subsections || [];
+          const hasSub = parentConcept.subsections.some(
+            (s) => s.heading.toLowerCase() === subLower || s.heading.toLowerCase().includes(subLower)
+          );
+          if (!hasSub) {
+            const pts = synthesizeAcademicParagraphs(sub.units.slice(0, summaryLevel === 'comprehensive' ? 4 : 2), summaryLevel, {
+              maxSentences: summaryLevel === 'comprehensive' ? 4 : 2,
+              maxParagraphs: summaryLevel === 'comprehensive' ? 2 : 1,
+              definitions: profile.definitions,
+              sanitizeFn: sanitizeOut,
+            });
+            if (pts.length > 0) {
+              parentConcept.subsections.push({ heading: subLabel, points: pts });
+              repairNotes.push(`Repaired omitted subtopic "${subLabel}" under "${parentConcept.heading}"`);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Repair omitted or step-truncated ordered processes (skipring non-process classification lists already rendered in classificationsAndTypes)
+    const repairClsPool = classificationsAndTypes.flatMap((c) =>
+      c.types.map((t) => ({ fp: normalizedFingerprint(t.explanation), tokens: contentTokens(`${t.name} ${t.explanation}`) }))
+    );
+    for (const proc of profile.processes) {
+      if (proc.steps.length < 2) continue;
+      const clsOverlapCount = proc.steps.filter((s) =>
+        isRedundantAgainstPool(s.rawText, contentTokens(s.rawText), repairClsPool, 0.55, 0.72)
+      ).length;
+      if (proc.steps.length >= 3 && clsOverlapCount / proc.steps.length >= 0.5) continue;
+
+      const procTitle = sanitizeLabel(proc.heading);
+      const procLower = procTitle.toLowerCase();
+      const firstStepTokens = contentTokens(proc.steps[0]?.text || '');
+
+      const matchIdx = processesAndMechanisms.findIndex((p) => {
+        const pLower = p.heading.toLowerCase();
+        if (pLower === procLower || pLower.includes(procLower) || procLower.includes(pLower)) return true;
+        if (p.steps.length > 0 && firstStepTokens.size >= 2) {
+          const sim = tokenSimilarity(firstStepTokens, contentTokens(p.steps[0]));
+          return sim.jaccard >= 0.45 || sim.containment >= 0.65;
+        }
+        return false;
+      });
+
+      if (matchIdx === -1) {
+        processesAndMechanisms.push({
+          heading: procTitle,
+          steps: proc.steps.map((s) => condenseAndSanitize(s.text, { preserveFormula: true })),
+        });
+        repairNotes.push(`Restored omitted process "${procTitle}" (${proc.steps.length} steps)`);
+      } else if (processesAndMechanisms[matchIdx].steps.length < proc.steps.length) {
+        processesAndMechanisms[matchIdx] = {
+          heading: processesAndMechanisms[matchIdx].heading || procTitle,
+          steps: proc.steps.map((s) => condenseAndSanitize(s.text, { preserveFormula: true })),
+        };
+        repairNotes.push(
+          `Restored complete ${proc.steps.length}-step sequence for "${procTitle}"`
+        );
+      }
+    }
+
+    // 3. Repair missing or row/column-damaged source comparison tables
+    for (const srcTable of profile.tables) {
+      if (srcTable.headers.length < 2 || srcTable.rows.length < 1) continue;
+      const colHeaders = srcTable.headers.slice(1).map(cleanCell).filter(Boolean);
+      if (colHeaders.length === 0) continue;
+
+      const canonicalRows = srcTable.rows
+        .map((r) => {
+          const crit = cleanCell(r[0] || '');
+          const vals = colHeaders.map((_, idx) => cleanCell(r[idx + 1] || '—') || '—');
+          return { criterion: crit || 'Item', values: vals };
+        })
+        .filter((r) => r.criterion.length > 0 && r.values.some((v) => v !== '—'));
+
+      if (canonicalRows.length === 0) continue;
+
+      const col0Header = cleanCell(srcTable.headers[0]);
+      const baseTitle = cleanCell(srcTable.title) || 'Structured Comparison';
+      const canonicalTable: ComparisonTable = {
+        title:
+          col0Header && !baseTitle.toLowerCase().includes(col0Header.toLowerCase()) && /^(?:Structured|Tabular)/i.test(baseTitle)
+            ? `${baseTitle} (${col0Header})`
+            : baseTitle,
+        ...(col0Header && !/^criterion$/i.test(col0Header) ? { criterionHeader: col0Header } : {}),
+        headers: colHeaders,
+        rows: canonicalRows,
+        ...(col0Header && !/^criterion$/i.test(col0Header) ? { caption: `Grouped by ${col0Header}` } : {}),
+      };
+
+      const existingIdx = comparisonTables.findIndex((t) => {
+        const headersMatch =
+          t.headers.length >= colHeaders.length &&
+          colHeaders.every((ch) =>
+            t.headers.some((th) => th.toLowerCase().includes(ch.toLowerCase()) || ch.toLowerCase().includes(th.toLowerCase()))
+          );
+        const titleMatch =
+          t.title.toLowerCase() === canonicalTable.title.toLowerCase() ||
+          t.title.toLowerCase().includes(colHeaders.join(' ').toLowerCase());
+        return headersMatch || titleMatch;
+      });
+
+      if (existingIdx === -1) {
+        comparisonTables.unshift(canonicalTable);
+        repairNotes.push(`Restored omitted comparison table: ${canonicalTable.title}`);
+      } else {
+        const existingTbl = comparisonTables[existingIdx];
+        const rowTruncated = existingTbl.rows.length < canonicalRows.length;
+        const headerDamaged = existingTbl.headers.length < colHeaders.length;
+        const cellDamaged = existingTbl.rows.some(
+          (r) => !r.criterion || r.values.length < colHeaders.length || r.values.some((v) => !v.trim())
+        );
+        if (rowTruncated || headerDamaged || cellDamaged) {
+          comparisonTables[existingIdx] = canonicalTable;
+          repairNotes.push(
+            `Repaired truncated/damaged comparison table "${canonicalTable.title}" (${canonicalRows.length} rows)`
+          );
+        }
+      }
+    }
+
+    // 4. Repair dropped Advantages & Disadvantages polarities
+    if ((profile.advantagesDisadvantages?.length ?? 0) > 0) {
+      for (const item of profile.advantagesDisadvantages) {
+        const topicClean = sanitizeLabel(item.topic);
+        const polarityWord = item.kind === 'advantage' ? 'advantage' : 'disadvantage';
+        const prefixLabel = item.kind === 'advantage' ? 'Advantages:' : 'Disadvantages:';
+        const itemFp = normalizedFingerprint(item.statement);
+        const topicTokens = contentTokens(topicClean);
+
+        const targetGroupIdx = characteristicsAndExplanations.findIndex((grp) => {
+          const gLower = grp.topic.toLowerCase();
+          if (gLower.includes(topicClean.toLowerCase()) || topicClean.toLowerCase().includes(gLower.replace(/\s*—\s*advantages.*$/i, ''))) {
+            return true;
+          }
+          if (topicTokens.size >= 1) {
+            return Array.from(topicTokens).every((tok) => gLower.includes(tok));
+          }
+          return false;
+        });
+
+        const hasPolarityInGroup =
+          targetGroupIdx >= 0 &&
+          characteristicsAndExplanations[targetGroupIdx].points.some(
+            (pt) =>
+              new RegExp(`^${polarityWord}s?\\s*:`, 'i').test(pt) ||
+              normalizedFingerprint(pt) === itemFp ||
+              tokenSimilarity(contentTokens(item.statement), contentTokens(pt)).containment >= 0.72
+          );
+
+        if (!hasPolarityInGroup) {
+          const cleanStmt = condenseAndSanitize(item.statement, { preserveContrast: true });
+          if (cleanStmt) {
+            const stripPrefixRx =
+              item.kind === 'advantage'
+                ? /^advantages?\s+(?:of\s+[^:]+?\s+(?:include|are)\s+|include\s+|are\s+|:\s*)/i
+                : /^disadvantages?\s+(?:of\s+[^:]+?\s+(?:include|are)\s+|include\s+|are\s+|:\s*)/i;
+            const stripped = cleanStmt.replace(stripPrefixRx, '').trim();
+            const normalizedBody = stripped
+              ? stripped.charAt(0).toUpperCase() + stripped.slice(1)
+              : cleanStmt;
+            const formattedPoint = `${prefixLabel} ${normalizedBody}`;
+            if (targetGroupIdx >= 0) {
+              characteristicsAndExplanations[targetGroupIdx].points.push(formattedPoint);
+            } else {
+              characteristicsAndExplanations.push({
+                topic: `${topicClean} — Advantages & Disadvantages`,
+                points: [formattedPoint],
+              });
+            }
+            repairNotes.push(`Restored omitted ${polarityWord} for "${topicClean}"`);
+          }
+        }
+      }
+    }
+
+    // 5. Repair omitted high-salience definitions and unexplained classification members
+    const existingTermsLower = new Set(importantDefinitions.map((d) => d.term.toLowerCase()));
+    for (const def of profile.definitions) {
+      if (def.salience < 1.35 || def.term.length < 3) continue;
+      if (existingTermsLower.has(def.term.toLowerCase())) continue;
+      const termRx = new RegExp(`\\b${def.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      const alreadyMentioned =
+        termRx.test(topicOverview) ||
+        mainConcepts.some((c) => c.sourcePoints.some((p) => termRx.test(p)));
+      if (!alreadyMentioned) {
+        importantDefinitions.push({
+          term: sanitizeLabel(def.term),
+          definition: condenseAndSanitize(def.definition),
+          origin: def.origin,
+        });
+        existingTermsLower.add(def.term.toLowerCase());
+        repairNotes.push(`Restored omitted essential definition: ${def.term}`);
+      }
+    }
+
+    for (const grp of classificationsAndTypes) {
+      for (const t of grp.types) {
+        if (!isMissingTypeExplanation(t.explanation)) continue;
+        const escaped = t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const unitMatch = profile.units.find(
+          (u) =>
+            new RegExp(`\\b${escaped}\\b`, 'i').test(u.formattedText) &&
+            u.formattedText.length >= t.name.length + 20 &&
+            !/\btypes of\b|\bare divided into\b|\bcan be classified as\b/i.test(u.formattedText)
+        );
+        if (unitMatch) {
+          t.explanation = condenseAndSanitize(unitMatch.formattedText);
+          repairNotes.push(`Repaired unexplained category "${t.name}" from source explanation`);
+        }
+      }
+    }
+
+    // 6. Deduplicate identical/overlapping examples across mainConcepts.sourcePoints, mainConcepts.examples & relevantExamples
+    const seenExampleFps = new Set<string>();
+    const seenExampleTokens: Array<{ tokens: Set<string> }> = [];
+    for (const mc of mainConcepts) {
+      for (const pt of mc.sourcePoints) {
+        const fp = normalizedFingerprint(pt);
+        if (fp) seenExampleFps.add(fp);
+        seenExampleTokens.push({ tokens: contentTokens(pt) });
+      }
+      if (mc.examples && mc.examples.length > 0) {
+        const uniqueSectionExamples: string[] = [];
+        for (const ex of mc.examples) {
+          const exFp = normalizedFingerprint(ex);
+          const exToks = contentTokens(ex);
+          const isDupInSectionProse =
+            seenExampleFps.has(exFp) ||
+            seenExampleTokens.some(
+              (s) =>
+                exToks.size >= 4 &&
+                tokenSimilarity(exToks, s.tokens).containment >= 0.84
+            );
+          if (isDupInSectionProse) {
+            repairNotes.push(`Removed duplicate section example under "${mc.heading}"`);
+            continue;
+          }
+          uniqueSectionExamples.push(ex);
+          if (exFp) seenExampleFps.add(exFp);
+          seenExampleTokens.push({ tokens: exToks });
+        }
+        mc.examples = uniqueSectionExamples;
+      }
+    }
+
+    const dedupedRelevantExamples: RelevantExample[] = [];
+    for (const ex of relevantExamples) {
+      const exFp = normalizedFingerprint(ex.example);
+      const exToks = contentTokens(ex.example);
+      const isDuplicate =
+        seenExampleFps.has(exFp) ||
+        seenExampleTokens.some(
+          (s) =>
+            exToks.size >= 4 &&
+            tokenSimilarity(exToks, s.tokens).containment >= 0.84
+        );
+      if (isDuplicate) {
+        repairNotes.push(`Removed duplicate standalone example: "${ex.title}"`);
+        continue;
+      }
+      dedupedRelevantExamples.push(ex);
+      if (exFp) seenExampleFps.add(exFp);
+      seenExampleTokens.push({ tokens: exToks });
+    }
+    relevantExamples.splice(0, relevantExamples.length, ...dedupedRelevantExamples);
+
+    // Ensure programming concepts in profile aren't completely missing from summary
+    if ((profile.programmingConcepts?.length ?? 0) > 0) {
+      const currentTextLower = [
+        topicOverview,
+        ...mainConcepts.flatMap((c) => [...c.sourcePoints, ...(c.examples || [])]),
+        ...relevantExamples.map((e) => e.example),
+      ]
+        .join(' ')
+        .toLowerCase();
+      for (const pc of profile.programmingConcepts) {
+        const tokenToCheck = (pc.codeOrExpression || pc.concept).toLowerCase();
+        if (tokenToCheck.length >= 2 && currentTextLower.includes(tokenToCheck)) continue;
+        const pcFp = normalizedFingerprint(pc.explanation);
+        if (seenExampleFps.has(pcFp)) continue;
+        const line = condenseAndSanitize(pc.explanation, { preserveFormula: true });
+        if (!line) continue;
+        const targetConcept = mainConcepts.find(
+          (mc) => pc.sectionHeading && mc.heading.toLowerCase() === pc.sectionHeading.toLowerCase()
+        );
+        if (targetConcept && targetConcept.sourcePoints.length < 10) {
+          targetConcept.sourcePoints.push(line);
+        } else {
+          relevantExamples.push({
+            title: sanitizeLabel(pc.concept),
+            example: line,
+            origin: 'source',
+          });
+        }
+        seenExampleFps.add(pcFp);
+        repairNotes.push(`Restored omitted programming concept: ${pc.concept}`);
+      }
+    }
+  }
+
+  // 7. Broken / incomplete sentence scan & automatic repair across ALL modes (including 'short')
+  const repairLineIfBroken = (text: string, label: string): string => {
+    if (!isBrokenOrIncompleteSentence(text)) return text;
+    const repaired = repairSentenceFromProfile(text, profile, sanitizeOut);
+    if (repaired && !isBrokenOrIncompleteSentence(repaired)) {
+      repairNotes.push(`Repaired broken sentence in ${label}`);
+      return repaired;
+    }
+    return text;
+  };
+
+  if (topicOverview) {
+    const overviewSents = topicOverview.split(/(?<=[.!?])\s+/);
+    topicOverview = overviewSents.map((s) => repairLineIfBroken(s, 'Topic Overview')).join(' ').trim();
+  }
+  for (const mc of mainConcepts) {
+    mc.sourcePoints = mc.sourcePoints.map((pt) => repairLineIfBroken(pt, `Main Concepts (${mc.heading})`));
+    if (mc.examples) {
+      mc.examples = mc.examples.map((ex) => repairLineIfBroken(ex, `Section Example (${mc.heading})`));
+    }
+    if (mc.subsections) {
+      for (const sub of mc.subsections) {
+        sub.points = sub.points.map((pt) => repairLineIfBroken(pt, `Subtopic (${sub.heading})`));
+        if (sub.nestedSubsections) {
+          for (const nest of sub.nestedSubsections) {
+            nest.points = nest.points.map((pt) => repairLineIfBroken(pt, `Nested Subtopic (${nest.heading})`));
+          }
+        }
+      }
+    }
+  }
+  for (const def of importantDefinitions) {
+    def.definition = repairLineIfBroken(def.definition, `Definition (${def.term})`);
+  }
+  for (const ch of characteristicsAndExplanations) {
+    ch.points = ch.points.map((pt) => repairLineIfBroken(pt, `Characteristics (${ch.topic})`));
+  }
+  for (const proc of processesAndMechanisms) {
+    proc.steps = proc.steps.map((st, i) => repairLineIfBroken(st, `Process ${proc.heading} Step ${i + 1}`));
+  }
+  for (const dist of importantDistinctions) {
+    dist.comparison = repairLineIfBroken(dist.comparison, `Distinction (${dist.pairTitle})`);
+  }
+  for (let i = 0; i < importantFacts.length; i++) {
+    importantFacts[i] = repairLineIfBroken(importantFacts[i], 'Important Facts');
+  }
+  for (const ex of relevantExamples) {
+    ex.example = repairLineIfBroken(ex.example, `Example (${ex.title})`);
+  }
+  for (let i = 0; i < keyTakeaways.length; i++) {
+    keyTakeaways[i] = repairLineIfBroken(keyTakeaways[i], 'Key Takeaways');
+  }
+  for (let i = 0; i < finalRecap.length; i++) {
+    finalRecap[i] = repairLineIfBroken(finalRecap[i], 'Final Recap');
+  }
+
+  const repairedCandidate = {
+    ...summary,
+    topicOverview,
+    mainConcepts,
+    importantDefinitions,
+    classificationsAndTypes,
+    characteristicsAndExplanations,
+    processesAndMechanisms,
+    comparisonTables,
+    relevantExamples,
+    importantFacts,
+    importantDistinctions,
+    keyTakeaways,
+    finalRecap,
+  };
+
+  const finalAudit = auditSummaryCompleteness(profile, repairedCandidate);
+  const considered = Math.max(
+    finalAudit.sectionsConsidered,
+    options?.sectionsConsideredFloor ?? 0
+  );
+  const covered = Math.min(
+    considered,
+    Math.max(finalAudit.sectionsCovered, options?.sectionsCoveredFloor ?? 0)
+  );
+  const mergedNotes = Array.from(new Set([...repairNotes, ...(finalAudit.notes || [])]));
+
+  const updatedValidation: SummaryValidationReport = {
+    isComplete: finalAudit.isComplete,
+    sectionsConsidered: considered,
+    sectionsCovered: covered,
+    classificationsCovered: finalAudit.classificationsCovered,
+    missingTopics: finalAudit.missingTopics,
+    ...(finalAudit.missingCategories.length > 0 ? { missingCategories: finalAudit.missingCategories } : {}),
+    ...(finalAudit.missingSubtopics.length > 0 ? { missingSubtopics: finalAudit.missingSubtopics } : {}),
+    ...(finalAudit.missingDefinitions.length > 0 ? { missingDefinitions: finalAudit.missingDefinitions } : {}),
+    ...(finalAudit.missingFormulas.length > 0 ? { missingFormulas: finalAudit.missingFormulas } : {}),
+    ...(finalAudit.missingRelationships.length > 0 ? { missingRelationships: finalAudit.missingRelationships } : {}),
+    ...(finalAudit.inventedClassifications.length > 0
+      ? { inventedClassifications: finalAudit.inventedClassifications }
+      : {}),
+    ...(finalAudit.groupingErrors.length > 0 ? { groupingErrors: finalAudit.groupingErrors } : {}),
+    ...(finalAudit.contradictions.length > 0 ? { contradictions: finalAudit.contradictions } : {}),
+    notes: mergedNotes,
+  };
+
+  return {
+    ...repairedCandidate,
+    validationReport: updatedValidation,
+  };
+}
+
 /**
  * Standalone completeness & integrity auditor comparing a generated (or edited) StructuredSummary
  * against the source DocumentIntelligenceProfile & reconstructed KnowledgeHierarchy.
  * Detects omitted topics, Depth 2/3 subtopics, classification members, definitions, formulas,
- * cross-section relationships, invented classifications, grouping errors, and contradictions.
+ * truncated processes, missing/damaged comparison tables, dropped advantages/disadvantages,
+ * broken sentences, duplicate examples, cross-section relationships, invented classifications,
+ * grouping errors, and contradictions.
  */
 export function auditSummaryCompleteness(
   profile: DocumentIntelligenceProfile,
@@ -2421,13 +3202,23 @@ export function auditSummaryCompleteness(
     | 'importantFacts'
     | 'revisionNotes'
     | 'keyTakeaways'
-  >
+  > &
+    Partial<
+      Pick<
+        StructuredSummary,
+        'comparisonTables' | 'characteristicsAndExplanations' | 'relevantExamples'
+      >
+    >
 ): SummaryValidationReport & {
   missingCategories: string[];
   missingSubtopics: string[];
   missingDefinitions: string[];
   missingFormulas: string[];
   missingRelationships: string[];
+  missingTables: string[];
+  missingAdvantagesDisadvantages: string[];
+  brokenSentences: string[];
+  duplicateExamples: string[];
   inventedClassifications: string[];
   groupingErrors: string[];
   contradictions: string[];
@@ -2440,6 +3231,10 @@ export function auditSummaryCompleteness(
   const missingDefinitions: string[] = [];
   const missingFormulas: string[] = [];
   const missingRelationships: string[] = [];
+  const missingTables: string[] = [];
+  const missingAdvantagesDisadvantages: string[] = [];
+  const brokenSentences: string[] = [];
+  const duplicateExamples: string[] = [];
   const inventedClassifications: string[] = [];
   const groupingErrors: string[] = [];
   const isShort = summary.summaryLevel === 'short';
@@ -2449,6 +3244,7 @@ export function auditSummaryCompleteness(
     ...(summary.mainConcepts || []).flatMap((c) => [
       c.heading,
       ...(c.sourcePoints || []),
+      ...(c.examples || []),
       c.aiClarification || '',
       ...(c.subsections?.flatMap((s) => [
         s.heading,
@@ -2462,7 +3258,14 @@ export function auditSummaryCompleteness(
       c.overviewStatement || '',
       ...c.types.map((t) => `${t.name} ${t.explanation}`),
     ]),
+    ...(summary.characteristicsAndExplanations || []).flatMap((ch) => [ch.topic, ...ch.points]),
     ...(summary.processesAndMechanisms || []).flatMap((p) => [p.heading, ...p.steps]),
+    ...(summary.comparisonTables || []).flatMap((t) => [
+      t.title,
+      ...t.headers,
+      ...t.rows.flatMap((r) => [r.criterion, ...r.values]),
+    ]),
+    ...(summary.relevantExamples || []).map((e) => `${e.title} ${e.example}`),
     ...(summary.formulasOrFrameworks || []).map(
       (f) => `${f.name} ${f.expressionOrStructure} ${f.usage}`
     ),
@@ -2618,7 +3421,7 @@ export function auditSummaryCompleteness(
     }
   }
 
-  // 3. Audit essential definitions, formulas & key cross-section relationships (Detailed/Comprehensive)
+  // 3. Audit essential definitions, formulas, FULL processes, tables, and advantages/disadvantages (!isShort)
   if (!isShort) {
     for (const def of profile.definitions) {
       if (def.salience < 1.35 || def.term.length < 3) continue;
@@ -2637,15 +3440,78 @@ export function auditSummaryCompleteness(
       }
     }
     for (const proc of profile.processes) {
-      if (proc.steps.length < 3) continue;
-      const procMatched = (summary.processesAndMechanisms || []).some(
-        (p) =>
-          p.heading.toLowerCase() === proc.heading.toLowerCase() &&
-          p.steps.length >= Math.min(proc.steps.length, 3)
+      if (proc.steps.length < 2) continue;
+      const firstStepTokens = contentTokens(proc.steps[0]?.text || '');
+      const procLower = proc.heading.toLowerCase();
+      const procMatched = (summary.processesAndMechanisms || []).find((p) => {
+        const pLower = p.heading.toLowerCase();
+        if (pLower === procLower || pLower.includes(procLower) || procLower.includes(pLower)) return true;
+        if (p.steps.length > 0 && firstStepTokens.size >= 2) {
+          const sim = tokenSimilarity(firstStepTokens, contentTokens(p.steps[0]));
+          return sim.jaccard >= 0.45 || sim.containment >= 0.65;
+        }
+        return false;
+      });
+      if (!procMatched) {
+        if (!renderedTextCorpus.includes(procLower)) {
+          missingTopics.push(proc.heading);
+          notes.push(`Ordered process "${proc.heading}" (${proc.steps.length} steps) omitted from summary.`);
+        }
+      } else if (procMatched.steps.length < proc.steps.length) {
+        missingTopics.push(`${proc.heading} (${procMatched.steps.length}/${proc.steps.length} steps)`);
+        notes.push(
+          `Ordered process "${proc.heading}" was truncated to ${procMatched.steps.length}/${proc.steps.length} steps.`
+        );
+      }
+    }
+
+    for (const srcTable of profile.tables) {
+      if (srcTable.headers.length < 2 || srcTable.rows.length < 1) continue;
+      const colHeaders = srcTable.headers.slice(1).map((h) => h.trim().toLowerCase()).filter(Boolean);
+      const renderedMatch = (summary.comparisonTables || []).find((t) => {
+        const headerMatch = colHeaders.every((ch) =>
+          t.headers.some((th) => th.toLowerCase().includes(ch) || ch.includes(th.toLowerCase()))
+        );
+        const titleMatch = t.title.toLowerCase() === srcTable.title.toLowerCase();
+        return headerMatch || titleMatch;
+      });
+      if (!renderedMatch) {
+        missingTables.push(srcTable.title);
+        notes.push(`Source comparison table "${srcTable.title}" omitted from summary.`);
+      } else if (renderedMatch.rows.length < srcTable.rows.length) {
+        missingTables.push(`${srcTable.title} (${renderedMatch.rows.length}/${srcTable.rows.length} rows)`);
+        notes.push(
+          `Comparison table "${srcTable.title}" truncated (${renderedMatch.rows.length}/${srcTable.rows.length} rows).`
+        );
+      }
+    }
+
+    for (const advDis of profile.advantagesDisadvantages || []) {
+      const topicLower = advDis.topic.toLowerCase();
+      const polarityWord = advDis.kind === 'advantage' ? 'advantage' : 'disadvantage';
+      const polarityRx =
+        advDis.kind === 'advantage'
+          ? /\b(?:advantage|strength|benefit|pro)s?\b/i
+          : /\b(?:disadvantage|drawback|limitation|weakness|con)s?\b/i;
+      const charMatch = (summary.characteristicsAndExplanations || []).some(
+        (ch) =>
+          ch.topic.toLowerCase().includes(topicLower) &&
+          ch.points.some(
+            (pt) =>
+              new RegExp(`\\b${polarityWord}s?\\b`, 'i').test(pt) ||
+              tokenSimilarity(contentTokens(advDis.statement), contentTokens(pt)).containment >= 0.72
+          )
       );
-      if (!procMatched && !renderedTextCorpus.includes(proc.heading.toLowerCase())) {
-        missingTopics.push(proc.heading);
-        notes.push(`Ordered process "${proc.heading}" (${proc.steps.length} steps) omitted from summary.`);
+      const corpusMatch =
+        renderedTextCorpus.includes(topicLower) &&
+        polarityRx.test(renderedTextCorpus) &&
+        tokenSimilarity(contentTokens(advDis.statement), renderedCorpusTokens).containment >= 0.78;
+      if (!charMatch && !corpusMatch) {
+        const label = `${advDis.topic} (${polarityWord})`;
+        if (!missingAdvantagesDisadvantages.includes(label)) {
+          missingAdvantagesDisadvantages.push(label);
+          notes.push(`Omitted ${polarityWord} for "${advDis.topic}".`);
+        }
       }
     }
   }
@@ -2660,7 +3526,55 @@ export function auditSummaryCompleteness(
     }
   }
 
-  // 4. Audit direct polarity contradictions against source material
+  // 4. Audit broken sentences & duplicate examples
+  const proseToCheck = [
+    ...(summary.topicOverview ? summary.topicOverview.split(/(?<=[.!?])\s+/) : []),
+    ...(summary.mainConcepts || []).flatMap((c) => [
+      ...(c.sourcePoints || []),
+      ...(c.examples || []),
+      ...(c.subsections?.flatMap((s) => s.points || []) || []),
+    ]),
+    ...(summary.processesAndMechanisms || []).flatMap((p) => p.steps || []),
+    ...(summary.characteristicsAndExplanations || []).flatMap((ch) => ch.points || []),
+    ...(summary.relevantExamples || []).map((e) => e.example),
+    ...(summary.keyTakeaways || []),
+  ];
+  for (const seg of proseToCheck) {
+    if (isBrokenOrIncompleteSentence(seg)) {
+      brokenSentences.push(seg.slice(0, 100));
+      notes.push(`Incomplete/broken sentence detected: "${seg.slice(0, 80)}"`);
+    }
+  }
+
+  const seenExampleTokenSets: Set<string>[] = [];
+  const seenExampleFps = new Set<string>();
+  for (const mc of summary.mainConcepts || []) {
+    for (const pt of mc.sourcePoints || []) {
+      const fp = normalizedFingerprint(pt);
+      if (fp) seenExampleFps.add(fp);
+      seenExampleTokenSets.push(contentTokens(pt));
+    }
+    for (const ex of mc.examples || []) {
+      const fp = normalizedFingerprint(ex);
+      if (fp) seenExampleFps.add(fp);
+      seenExampleTokenSets.push(contentTokens(ex));
+    }
+  }
+  for (const ex of summary.relevantExamples || []) {
+    const fp = normalizedFingerprint(ex.example);
+    const toks = contentTokens(ex.example);
+    const overlaps =
+      seenExampleFps.has(fp) ||
+      seenExampleTokenSets.some(
+        (prev) => toks.size >= 4 && tokenSimilarity(toks, prev).containment >= 0.84
+      );
+    if (overlaps) {
+      duplicateExamples.push(ex.title || ex.example.slice(0, 60));
+      notes.push(`Duplicate example detected across sections: "${ex.title || ex.example.slice(0, 50)}"`);
+    }
+  }
+
+  // 5. Audit direct polarity contradictions against source material
   const contradictions = detectSentenceContradictions(renderedSectionsText, profile);
   for (const c of contradictions) {
     notes.push(c);
@@ -2673,6 +3587,10 @@ export function auditSummaryCompleteness(
       missingSubtopics.length === 0 &&
       missingDefinitions.length === 0 &&
       missingFormulas.length === 0 &&
+      missingTables.length === 0 &&
+      missingAdvantagesDisadvantages.length === 0 &&
+      brokenSentences.length === 0 &&
+      duplicateExamples.length === 0 &&
       inventedClassifications.length === 0 &&
       groupingErrors.length === 0 &&
       contradictions.length === 0,
@@ -2685,6 +3603,10 @@ export function auditSummaryCompleteness(
     missingDefinitions,
     missingFormulas,
     missingRelationships,
+    missingTables,
+    missingAdvantagesDisadvantages,
+    brokenSentences,
+    duplicateExamples,
     inventedClassifications,
     groupingErrors,
     contradictions,
@@ -2723,6 +3645,7 @@ export async function generateHybridSummary(
     summaryLevel,
     buildDeterministicSummary: generateExtractiveSummary,
     renderMarkdown: buildDocumentSummaryMarkdown,
+    repairSummary: (summary) => verifyAndRepairStructuredSummary(getProfile(), summary),
     auditCompleteness: (summary) => auditSummaryCompleteness(getProfile(), summary),
   });
 }

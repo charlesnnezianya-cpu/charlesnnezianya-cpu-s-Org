@@ -170,6 +170,16 @@ export interface ExtractedProgrammingConcept {
   salience: number;
 }
 
+export interface ExtractedAdvantageDisadvantage {
+  topic: string;
+  kind: 'advantage' | 'disadvantage';
+  statement: string;
+  sectionHeading: string | null;
+  pageNumber: number | null;
+  salience: number;
+  sourceText: string;
+}
+
 export interface DocumentKnowledgeSubtopic {
   heading: string;
   depth: number;
@@ -193,6 +203,7 @@ export interface DocumentKnowledgeSection {
   formulaCount: number;
   exampleCount: number;
   programmingConceptCount: number;
+  advantageDisadvantageCount?: number;
 }
 
 export interface DocumentKnowledgeRepresentation {
@@ -211,6 +222,7 @@ export interface DocumentKnowledgeRepresentation {
   causeEffects: ExtractedCauseEffect[];
   examples: ExtractedExample[];
   programmingConcepts: ExtractedProgrammingConcept[];
+  advantagesDisadvantages: ExtractedAdvantageDisadvantage[];
 }
 
 export interface DocumentSectionCluster {
@@ -276,6 +288,7 @@ export interface DocumentIntelligenceProfile {
   structureFunctions: ExtractedStructureFunction[];
   examples: ExtractedExample[];
   programmingConcepts: ExtractedProgrammingConcept[];
+  advantagesDisadvantages: ExtractedAdvantageDisadvantage[];
   knowledgeRepresentation: DocumentKnowledgeRepresentation;
   keyTerminology: string[];
   keyPhrases: string[];
@@ -2563,10 +2576,10 @@ function extractClassificationFromUnit(unit: AnalyzedUnit): ExtractedClassificat
 function isCharacteristicUnit(unit: AnalyzedUnit): boolean {
   const text = unit.formattedText;
   const heading = (unit.sectionHeading || unit.subheading || '').toLowerCase();
-  if (/\b(?:characteristics?|properties|features|attributes|traits|advantages|disadvantages|limitations)\b/i.test(heading)) {
+  if (/\b(?:characteristics?|properties|features|attributes|traits|advantages?|disadvantages?|limitations?|drawbacks?|strengths?|weaknesses?|pros?\s+and\s+cons?)\b/i.test(heading)) {
     return true;
   }
-  return /\b(?:characteristics?\s+(?:of|include)|characterized\s+by|key\s+features?\s+(?:of|include)|properties\s+(?:of|include)|typically\s+(?:exhibits?|displays?|possesses?|has|have)|distinctive\s+feature|essential\s+property|advantages?\s+(?:of|include)|limitations?\s+(?:of|include))\b/i.test(
+  return /\b(?:characteristics?\s+(?:of|include)|characterized\s+by|key\s+features?\s+(?:of|include)|properties\s+(?:of|include)|typically\s+(?:exhibits?|displays?|possesses?|has|have)|distinctive\s+feature|essential\s+property|(?:major|key|main|primary)?\s*advantages?\s+(?:of|include|is|are)|(?:major|key|main|primary)?\s*disadvantages?\s+(?:of|include|is|are)|drawbacks?\s+(?:of|include|is|are)|limitations?\s+(?:of|include|is|are)|strengths?\s+(?:of|include)|weaknesses?\s+(?:of|include)|benefits?\s+of)\b/i.test(
     text
   );
 }
@@ -2979,7 +2992,7 @@ function extractProgrammingConceptFromUnit(unit: AnalyzedUnit): ExtractedProgram
       text
     );
   const hasBinaryDataCue =
-    /\b(?:binary\s+(?:number|representation|system|digit|conversion)|base-?2|hexadecimal|octal|convert\s+\d+\s+to\s+binary)\b/i.test(
+    /\b(?:binary\s+(?:number|representation|system|digit|conversion|literal)|base-?2|hexadecimal|octal|convert\s+\d+\s+to\s+binary)\b/i.test(
       text
     ) || /\b[01]{4,}\b/.test(text);
   const hasPythonSyntaxCue =
@@ -2995,14 +3008,44 @@ function extractProgrammingConceptFromUnit(unit: AnalyzedUnit): ExtractedProgram
   else if (hasBinaryDataCue) kind = 'data_representation';
 
   const colonLead = text.match(/^([A-Za-z0-9\s/*%=!<>&|^()_+-]{2,46}?)\s*(?::|—|–)\s+(.{10,})$/);
-  const concept = colonLead
-    ? colonLead[1].trim()
-    : unit.subheading || unit.sectionHeading || 'Programming Construct';
+  let concept = colonLead ? colonLead[1].trim() : '';
+
+  if (!concept) {
+    if (/\bfloor\s+division\b/i.test(text) || text.includes('//')) {
+      concept = 'Floor Division Operator (//)';
+    } else if (/\bmodulo\b/i.test(text) && /\bexponentiation\b/i.test(text)) {
+      concept = 'Modulo (%) and Exponentiation (**) Operators';
+    } else if (/\bmodulo\b/i.test(text)) {
+      concept = 'Modulo Operator (%)';
+    } else if (/\bexponentiation\b/i.test(text) || text.includes('**')) {
+      concept = 'Exponentiation Operator (**)';
+    } else if (/\b(?:relational|comparison)\s+operators?\b/i.test(text) || /(?:==|!=|<=|>=)/.test(text)) {
+      concept = 'Relational Comparison Operators (==, !=, <=, >=)';
+    } else if (/\bwhile\s+loop\b/i.test(text) && /\bfor\s+loop\b/i.test(text)) {
+      concept = 'Loop Control Flow (while and for Loops)';
+    } else if (/\bwhile\s+loop\b/i.test(text)) {
+      concept = 'While Loop Control Flow';
+    } else if (/\bfor\s+loop\b/i.test(text)) {
+      concept = 'For Loop Iteration';
+    } else if (/\bflowchart\b/i.test(text)) {
+      concept = 'Flowchart Design Representation';
+    } else if (/\bpseudocode\b/i.test(text)) {
+      concept = 'Pseudocode Design Notation';
+    } else if (/\bdecision\s+table\b/i.test(text) || /\bdecision\s+tree\b/i.test(text)) {
+      concept = 'Decision Tables and Decision Trees';
+    } else if (hasBinaryDataCue) {
+      concept = 'Binary Number Representation';
+    } else {
+      concept = unit.subheading || unit.sectionHeading || 'Programming Construct';
+    }
+  }
 
   const exprMatch = text.match(
-    /(?:`([^`]{2,48})`|(\b[A-Za-z_0-9]+\s*(?:\/\/|\*\*|[%+\-*/=!<>&|]+)\s*[A-Za-z_0-9]+\b)|(\b(?:if|elif|else|for|while|print|input|def)\b[^.;]{2,48}))/i
+    /(?:`([^`]{2,48})`|(\b[A-Za-z_0-9]+\s*(?:\/\/|\*\*|[%+\-*/=!<>&|]+)\s*[A-Za-z_0-9]+\b)|(\b(?:if|elif|else|for|while|print|input|def)\b[^.;]{2,48})|(\b[01]{4,}\b(?:\s+converts\s+to\s+(?:decimal\s+)?\d+)?))/i
   );
-  const codeOrExpression = exprMatch ? (exprMatch[1] || exprMatch[2] || exprMatch[3] || '').trim() : null;
+  const codeOrExpression = exprMatch
+    ? (exprMatch[1] || exprMatch[2] || exprMatch[3] || exprMatch[4] || '').trim()
+    : null;
 
   return {
     concept: formatScientificText(concept),
@@ -3013,6 +3056,103 @@ function extractProgrammingConceptFromUnit(unit: AnalyzedUnit): ExtractedProgram
     pageNumber: unit.pageNumber,
     salience: unit.score,
   };
+}
+
+function cleanAdvantageTopicName(raw: string, fallback: string): string {
+  const cleaned = raw
+    .replace(/^(?:using|the|a|an|designing\s+with|writing)\s+/i, '')
+    .replace(/\s+(?:diagrams?|notations?|methods?|approaches?|techniques?)$/i, '')
+    .replace(/[:.,;!?]+$/g, '')
+    .trim();
+  if (!cleaned || cleaned.length < 3 || cleaned.length > 52) return fallback;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function extractAdvantagesDisadvantagesFromUnit(unit: AnalyzedUnit): ExtractedAdvantageDisadvantage[] {
+  const text = stripBoilerplatePrefix(resolveTextWithAntecedent(unit));
+  if (text.length < 22) return [];
+
+  const results: ExtractedAdvantageDisadvantage[] = [];
+  const headingContext = unit.subheading || unit.sectionHeading || 'Design Concept';
+  const advCueRx = /\b(?:advantages?|benefits?|strengths?|merits?|pros?)\b/i;
+  const disCueRx = /\b(?:disadvantages?|limitations?|drawbacks?|weaknesses?|cons?|shortcomings?)\b/i;
+
+  // Handle contrast clauses in a single sentence: "Advantages of X include ..., whereas/however disadvantages ..."
+  const splitParts = text.split(/\b(?:whereas|while|however,?|on the other hand,?|conversely,?)\b/i);
+  if (splitParts.length >= 2 && advCueRx.test(splitParts[0]) && disCueRx.test(splitParts.slice(1).join(' '))) {
+    const advPart = splitParts[0].replace(/[,;:\s]+$/, '').trim();
+    const disPart = splitParts.slice(1).join(' ').replace(/^[,;:\s]+/, '').trim();
+    const advTopicM = advPart.match(/\b(?:advantages?|benefits?|strengths?)\s+of\s+([A-Za-z0-9\s'-]{3,48}?)(?=\s+(?:include|are|is|:|that)|[,.;]|$)/i);
+    const topic = cleanAdvantageTopicName(advTopicM?.[1] || headingContext, headingContext);
+    if (advPart.length >= 18) {
+      results.push({
+        topic: formatScientificText(topic),
+        kind: 'advantage',
+        statement: attachPageCitation(advPart.endsWith('.') ? advPart : `${advPart}.`, unit.pageNumber),
+        sectionHeading: unit.sectionHeading,
+        pageNumber: unit.pageNumber,
+        salience: unit.score * 1.08,
+        sourceText: unit.formattedText,
+      });
+    }
+    if (disPart.length >= 18) {
+      const disTopicM = disPart.match(/\b(?:disadvantages?|limitations?|drawbacks?|weaknesses?)\s+of\s+([A-Za-z0-9\s'-]{3,48}?)(?=\s+(?:include|are|is|:|that)|[,.;]|$)/i);
+      const disTopic = disTopicM?.[1]
+        ? cleanAdvantageTopicName(disTopicM[1], topic)
+        : topic;
+      results.push({
+        topic: formatScientificText(disTopic),
+        kind: 'disadvantage',
+        statement: attachPageCitation(disPart.charAt(0).toUpperCase() + disPart.slice(1), unit.pageNumber),
+        sectionHeading: unit.sectionHeading,
+        pageNumber: unit.pageNumber,
+        salience: unit.score * 1.08,
+        sourceText: unit.formattedText,
+      });
+    }
+    if (results.length > 0) return results;
+  }
+
+  const subHeadingLower = (unit.subheading || '').toLowerCase();
+  const hasSubAdv = advCueRx.test(subHeadingLower) && !disCueRx.test(subHeadingLower);
+  const hasSubDis = disCueRx.test(subHeadingLower);
+
+  const isDis =
+    disCueRx.test(text) ||
+    (hasSubDis && !advCueRx.test(text));
+  const isAdv =
+    (advCueRx.test(text) && !/\bdisadvantages?\b/i.test(text)) ||
+    (hasSubAdv && !isDis);
+
+  if (!isAdv && !isDis) return [];
+
+  // Infer exact topic from statement ("Advantages of Flowcharts include..." / "A major disadvantage of pseudocode is...")
+  let topic = headingContext;
+  const ofTopicM = text.match(
+    /\b(?:advantages?|disadvantages?|limitations?|drawbacks?|benefits?|strengths?|weaknesses?)\s+of\s+(?:using\s+)?([A-Za-z0-9\s'-]{3,48}?)(?=\s+(?:include|are|is|lie|arise|stem|can|may|:|that)|[,.;]|$)/i
+  );
+  const subTopicM = headingContext.match(
+    /(?:advantages?|disadvantages?|limitations?|pros\s+and\s+cons)\s+of\s+([A-Za-z0-9\s'-]{3,48})$/i
+  );
+  if (ofTopicM?.[1]) {
+    topic = cleanAdvantageTopicName(ofTopicM[1], headingContext);
+  } else if (subTopicM?.[1]) {
+    topic = cleanAdvantageTopicName(subTopicM[1], headingContext);
+  } else if (unit.antecedentSubject) {
+    topic = cleanAdvantageTopicName(unit.antecedentSubject, headingContext);
+  }
+
+  results.push({
+    topic: formatScientificText(topic),
+    kind: isDis ? 'disadvantage' : 'advantage',
+    statement: attachPageCitation(text, unit.pageNumber),
+    sectionHeading: unit.sectionHeading,
+    pageNumber: unit.pageNumber,
+    salience: unit.score * 1.06,
+    sourceText: unit.formattedText,
+  });
+
+  return results;
 }
 
 function cleanStepText(text: string): string {
@@ -4155,8 +4295,38 @@ export function analyzeDocumentIntelligence(
       const bulletMatch = line.match(/^(?:[-*•▪◦]|\d+[.)]|Step\s+\d+[:.)]?)\s+(.+)$/i);
       if (bulletMatch) {
         flushParagraph(page.pageNumber);
-        const itemBody = bulletMatch[1].trim();
+        const stepLines = [bulletMatch[1].trim()];
         const isStep = /^(?:\d+[.)]|Step\s+\d+)/i.test(line);
+
+        // Preserve complete multi-line bullets and numbered steps rather than splitting wrapped lines mid-thought
+        while (i + 1 < lines.length) {
+          const nextRaw = lines[i + 1].trim();
+          if (!nextRaw) break;
+          if (/^(?:[-*•▪◦]|\d+[.)]|Step\s+\d+[:.)]?)\s+/i.test(nextRaw)) break;
+          if (/^\|.+\|/.test(nextRaw) || isCodeOrSyntaxLine(nextRaw)) break;
+          if (suppressedNumericListKeys.has(`${pageIdx}:${i + 1}`) === false) {
+            const nextH = detectHeadingInfo(nextRaw, lines[i + 2]);
+            if (
+              nextH &&
+              (nextH.kind === 'md' ||
+                nextH.kind === 'chapter' ||
+                nextH.kind === 'caps' ||
+                nextH.kind === 'numeric')
+            ) {
+              break;
+            }
+          }
+          const joinedSoFar = joinParagraphLines(stepLines);
+          const startsLowerOrParens = /^[a-z(,;)]/.test(nextRaw);
+          if (!endsWithCompleteSentence(joinedSoFar) || startsLowerOrParens) {
+            stepLines.push(nextRaw);
+            i++;
+          } else {
+            break;
+          }
+        }
+
+        const itemBody = joinParagraphLines(stepLines);
         if (itemBody.length >= 10 && !isMetaFillerSentence(itemBody) && !isCodeOrSyntaxLine(itemBody)) {
           const fp = normalizedFingerprint(itemBody);
           if (fp && !seenExactFp.has(fp)) {
@@ -4213,6 +4383,7 @@ export function analyzeDocumentIntelligence(
   flushParagraph(rawPages[rawPages.length - 1]?.pageNumber ?? null);
 
   // Fast sliding-window + token-indexed deduplication + repeating meta-template boilerplate filtering
+  // Preserves distinct sections, subheadings, opposite polarities (advantages vs disadvantages), and distinct operators
   const templateSkeletonCounts = new Map<string, number>();
   const unitTemplateSkeletons = units.map((u) => {
     const words = u.formattedText.toLowerCase().replace(/[^a-z\s]/g, ' ').trim().split(/\s+/);
@@ -4228,20 +4399,56 @@ export function analyzeDocumentIntelligence(
     return sig;
   });
 
+  const classifyUnitPolarity = (txt: string): 'adv' | 'dis' | 'neutral' => {
+    const hasDis = /\b(?:disadvantages?|limitations?|drawbacks?|weaknesses?)\b/i.test(txt);
+    const hasAdv = /\b(?:advantages?|benefits?|strengths?|merits?)\b/i.test(txt) && !/\bdisadvantages?\b/i.test(txt);
+    if (hasDis && !hasAdv) return 'dis';
+    if (hasAdv && !hasDis) return 'adv';
+    return 'neutral';
+  };
+
   const dedupedUnits: AnalyzedUnit[] = [];
-  const earlyPool: Array<{ fp: string; tokens: Set<string> }> = [];
+  const earlyPool: Array<{
+    fp: string;
+    tokens: Set<string>;
+    sectionHeading: string | null;
+    subheading: string | null;
+    polarity: 'adv' | 'dis' | 'neutral';
+  }> = [];
   for (let ui = 0; ui < units.length; ui++) {
     const unit = units[ui];
     const skel = unitTemplateSkeletons[ui];
     if (skel && (templateSkeletonCounts.get(skel) || 0) >= 3) {
       continue; // Skip templated boilerplate filler repeated across chapters
     }
-    const windowPool = earlyPool.length > 160 ? earlyPool.slice(-160) : earlyPool;
-    if (isRedundantAgainstPool(unit.formattedText, unit.tokens, windowPool, 0.82, 0.9, 2)) {
+    const unitPolarity = classifyUnitPolarity(unit.formattedText);
+    const sameContextPool = earlyPool
+      .filter((item) => {
+        if (unitPolarity !== 'neutral' && item.polarity !== 'neutral' && item.polarity !== unitPolarity) {
+          return false;
+        }
+        const sameSection = (item.sectionHeading || '') === (unit.sectionHeading || '');
+        const sameSub = (item.subheading || '') === (unit.subheading || '');
+        if (sameSection && sameSub) return true;
+        // Outside exact same section/subheading, only collapse literal verbatim clones
+        return item.fp === unit.fingerprint;
+      })
+      .slice(-120);
+
+    if (
+      sameContextPool.length > 0 &&
+      isRedundantAgainstPool(unit.formattedText, unit.tokens, sameContextPool, 0.88, 0.94, 2)
+    ) {
       continue;
     }
     dedupedUnits.push(unit);
-    earlyPool.push({ fp: unit.fingerprint, tokens: unit.tokens });
+    earlyPool.push({
+      fp: unit.fingerprint,
+      tokens: unit.tokens,
+      sectionHeading: unit.sectionHeading,
+      subheading: unit.subheading,
+      polarity: unitPolarity,
+    });
   }
 
   // Build deterministic NMF Latent Topic Model across units, attach topic vectors, and run hybrid TextRank
@@ -4383,6 +4590,18 @@ export function analyzeDocumentIntelligence(
     if (seenProgKeys.has(key)) continue;
     seenProgKeys.add(key);
     programmingConcepts.push(pc);
+  }
+
+  const advantagesDisadvantages: ExtractedAdvantageDisadvantage[] = [];
+  const seenAdvDisKeys = new Set<string>();
+  for (const unit of dedupedUnits) {
+    const items = extractAdvantagesDisadvantagesFromUnit(unit);
+    for (const item of items) {
+      const key = `${item.topic.toLowerCase()}::${item.kind}::${normalizedFingerprint(item.statement).slice(0, 56)}`;
+      if (seenAdvDisKeys.has(key)) continue;
+      seenAdvDisKeys.add(key);
+      advantagesDisadvantages.push(item);
+    }
   }
 
   // Group units into coherent document sections (using lexical-cohesion TextTiling segmentation for unheaded docs)
@@ -4574,6 +4793,7 @@ export function analyzeDocumentIntelligence(
       formulaCount: formulas.filter((f) => (f.sectionHeading || '').toLowerCase() === secLower).length,
       exampleCount: examples.filter((e) => (e.sectionHeading || '').toLowerCase() === secLower).length,
       programmingConceptCount: programmingConcepts.filter((pc) => (pc.sectionHeading || '').toLowerCase() === secLower).length,
+      advantageDisadvantageCount: advantagesDisadvantages.filter((ad) => (ad.sectionHeading || '').toLowerCase() === secLower).length,
     };
   });
 
@@ -4593,6 +4813,7 @@ export function analyzeDocumentIntelligence(
     causeEffects,
     examples,
     programmingConcepts,
+    advantagesDisadvantages,
   };
 
   const profile: DocumentIntelligenceProfile = {
@@ -4617,6 +4838,7 @@ export function analyzeDocumentIntelligence(
     structureFunctions,
     examples,
     programmingConcepts,
+    advantagesDisadvantages,
     knowledgeRepresentation,
     keyTerminology: Array.from(termCandidates).slice(0, 28),
     keyPhrases: extractedKeyPhrases,
