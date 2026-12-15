@@ -16,6 +16,7 @@ import {
   retrieveRelevantPassages,
   tokenSimilarity,
   type DocumentChunk,
+  type DocumentIntelligenceProfile,
   type IndexedDocumentRecord,
   type RetrievalResult,
 } from './documentEngine.ts';
@@ -498,8 +499,8 @@ export function runHybridPassageRetrieval(params: {
 
 export function validateSummaryEnhancementText(
   aiText: string,
-  basePoints: string[],
-  sourceTextLower: string
+  basePoints: string[] = [],
+  sourceTextLower = ''
 ): string {
   if (!aiText) return '';
   const cleaned = stripSummarySourceAndPageRefs(aiText)
@@ -507,6 +508,27 @@ export function validateSummaryEnhancementText(
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned || cleaned.length < 14) return '';
+
+  // Reject incomplete/dangling prose fragments, unclosed parens, or AI meta-scaffolding
+  if (
+    /[,;:\-–—]\s*$/.test(cleaned) ||
+    /\b(?:and|or|but|of|the|a|an|as|to|for|with|in|on|by|from|into|than|whereas|because|which|that|such|including|using|called|known|defined)\s*$/i.test(
+      cleaned
+    )
+  ) {
+    return '';
+  }
+  const openParens = (cleaned.match(/\(/g) || []).length;
+  const closeParens = (cleaned.match(/\)/g) || []).length;
+  if (openParens !== closeParens) return '';
+
+  if (
+    /\b(?:as an ai|ai clarification|here is (?:a|an|the) (?:summary|breakdown)|the uploaded (?:pdf|document|file)|page\s+\d+\s+of\s+\d+)\b/i.test(
+      cleaned
+    )
+  ) {
+    return '';
+  }
 
   const aiTokens = contentTokens(cleaned);
   if (aiTokens.size === 0) return '';
@@ -583,6 +605,12 @@ export async function executeHybridSummaryGeneration(params: {
   }
 
   try {
+    const profile = analyzeDocumentIntelligence(params.extractedText, {
+      title: (params.title || '').trim(),
+      subjectArea: params.subjectArea,
+    });
+    const kr = profile.knowledgeRepresentation;
+
     const levelInstruction =
       params.summaryLevel === 'short'
         ? 'Mode: SHORT — Write a crisp 2-sentence overview and 1 concise essay paragraph per core heading prioritizing essential concepts without secondary elaboration.'
@@ -596,12 +624,184 @@ export async function executeHybridSummaryGeneration(params: {
       ? '\n- Note: Some topics in this outline are brief. Where a heading only lists labels or short notes, add accurate, concise clarifying context while keeping every source heading and item intact.'
       : '';
 
+    const fullHeadingsPayload = baseSummary.mainConcepts.map((c) => {
+      const matchedKrSection = kr.sections.find(
+        (s) => s.heading.toLowerCase() === c.heading.toLowerCase()
+      );
+      return {
+        heading: c.heading,
+        points: c.sourcePoints,
+        ...(matchedKrSection && matchedKrSection.preservedText
+          ? { sourceSectionText: matchedKrSection.preservedText }
+          : {}),
+        ...(c.examples && c.examples.length > 0 ? { examples: c.examples } : {}),
+        subsections: (c.subsections || []).map((s) => ({
+          heading: s.heading,
+          points: s.points,
+          ...(s.nestedSubsections?.length
+            ? { nestedSubsections: s.nestedSubsections }
+            : {}),
+        })),
+      };
+    });
+
+    const fullStructuredPayload = {
+      title: baseSummary.title,
+      subject: baseSummary.subjectArea,
+      summaryLevel: baseSummary.summaryLevel,
+      overview: baseSummary.topicOverview,
+      headings: fullHeadingsPayload,
+      definitions: (kr.definitions.length > baseSummary.importantDefinitions.length
+        ? kr.definitions.map((d) => ({ term: d.term, def: d.rawDefinition }))
+        : baseSummary.importantDefinitions.map((d) => ({ term: d.term, def: d.definition }))),
+      difficultConcepts: baseSummary.difficultConceptExplanations.map((d) => ({
+        concept: d.concept,
+        sourceContext: d.sourceContext,
+      })),
+      classifications: (baseSummary.classificationsAndTypes || []).map((cl) => ({
+        topic: cl.topic,
+        overview: cl.overviewStatement,
+        types: cl.types.map((t) => ({ name: t.name, detail: t.explanation })),
+      })),
+      formulas: (baseSummary.formulasOrFrameworks || []).map((f) => ({
+        name: f.name,
+        expression: f.expressionOrStructure,
+        usage: f.usage,
+      })),
+      processes: (baseSummary.processesAndMechanisms || []).map((p) => ({
+        heading: p.heading,
+        steps: p.steps,
+      })),
+      tables: (baseSummary.comparisonTables || []).map((tbl) => ({
+        title: tbl.title,
+        headers: tbl.headers,
+        rows: tbl.rows,
+      })),
+      programmingConcepts: (kr.programmingConcepts || []).map((pc) => ({
+        concept: pc.concept,
+        kind: pc.kind,
+        explanation: pc.explanation,
+        ...(pc.codeOrExpression ? { code: pc.codeOrExpression } : {}),
+      })),
+      takeaways: baseSummary.keyTakeaways,
+    };
+
+    let serializedPayload = JSON.stringify(fullStructuredPayload);
+    const MAX_SINGLE_SYNTHESIS_CHARS = 14000;
+
+    // Bounded Hierarchical Stage A: When full representation exceeds single-pass capacity,
+    // comprehend coherent section batches first without dropping any chapter, then merge cleanly.
+    let preSynthesizedSectionNotes: Array<{ heading: string; keySynthesis: string }> | null = null;
+    if (serializedPayload.length > MAX_SINGLE_SYNTHESIS_CHARS && kr.sections.length > 4) {
+      const batches: typeof kr.sections[] = [];
+      let currentBatch: typeof kr.sections = [];
+      let currentChars = 0;
+      const maxBatchChars = 9500;
+      const targetBatchLimit = 3;
+
+      for (const sec of kr.sections) {
+        const secLen = sec.preservedText.length + sec.heading.length + 120;
+        if (
+          currentBatch.length > 0 &&
+          currentChars + secLen > maxBatchChars &&
+          batches.length < targetBatchLimit - 1
+        ) {
+          batches.push(currentBatch);
+          currentBatch = [];
+          currentChars = 0;
+        }
+        currentBatch.push(sec);
+        currentChars += secLen;
+      }
+      if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+      }
+
+      if (batches.length >= 2 && batches.length <= 3) {
+        const collectedSyntheses: Array<{ heading: string; keySynthesis: string }> = [];
+        for (const batch of batches) {
+          try {
+            const batchPayload = JSON.stringify({
+              title: baseSummary.title,
+              subject: baseSummary.subjectArea,
+              sections: batch.map((sec) => ({
+                heading: sec.heading,
+                subtopics: sec.subtopics.map((st) => ({
+                  heading: st.heading,
+                  text: st.preservedText,
+                })),
+                text: sec.preservedText.slice(0, Math.floor(8500 / Math.max(1, batch.length))),
+              })),
+            });
+            const batchRes = await executeHybridAiRotation({
+              systemInstruction: `You are extracting complete section-level academic understanding for ${baseSummary.subjectArea}. Summarize each section faithfully without omitting steps, definitions, examples, or operators. Return JSON: {"sectionSyntheses":[{"heading":"exact section heading","keySynthesis":"2-4 complete sentences preserving key concepts, ordered steps, operators/formulas, and examples."}]}`,
+              userPrompt: `Extract faithful section syntheses:\n${batchPayload}`,
+              jsonMode: true,
+              maxTokens: 1200,
+              temperature: 0.15,
+              timeoutMs: 8500,
+              totalBudgetMs: 12000,
+              geminiTimeoutMs: 11000,
+            });
+            const batchParsed = parseAiJsonResponse<{
+              sectionSyntheses?: Array<{ heading?: string; keySynthesis?: string }>;
+            }>(batchRes.text, 'hybrid_section_batch_comprehension');
+            if (Array.isArray(batchParsed.sectionSyntheses)) {
+              for (const item of batchParsed.sectionSyntheses) {
+                if (typeof item?.heading === 'string' && typeof item?.keySynthesis === 'string' && item.keySynthesis.trim().length >= 20) {
+                  collectedSyntheses.push({
+                    heading: item.heading.trim(),
+                    keySynthesis: item.keySynthesis.trim(),
+                  });
+                }
+              }
+            }
+          } catch {
+            // Fail-soft: preserve deterministic section representation when a batch call is unavailable
+          }
+        }
+        if (collectedSyntheses.length > 0) {
+          preSynthesizedSectionNotes = collectedSyntheses;
+        }
+      }
+
+      // Build complete un-truncated compact payload preserving every heading, artifact, & section synthesis
+      const compactHeadings = baseSummary.mainConcepts.map((c) => {
+        const synthMatch = preSynthesizedSectionNotes?.find(
+          (sn) => sn.heading.toLowerCase() === c.heading.toLowerCase()
+        );
+        const krSec = kr.sections.find((s) => s.heading.toLowerCase() === c.heading.toLowerCase());
+        return {
+          heading: c.heading,
+          points: c.sourcePoints,
+          ...(synthMatch ? { sectionComprehension: synthMatch.keySynthesis } : {}),
+          ...(!synthMatch && krSec?.preservedText
+            ? {
+                sourceSectionExcerpt: krSec.preservedText.slice(
+                  0,
+                  Math.max(240, Math.floor(6500 / Math.max(1, baseSummary.mainConcepts.length)))
+                ),
+              }
+            : {}),
+          subsections: (c.subsections || []).map((s) => ({
+            heading: s.heading,
+            points: s.points,
+          })),
+        };
+      });
+
+      serializedPayload = JSON.stringify({
+        ...fullStructuredPayload,
+        headings: compactHeadings,
+      });
+    }
+
     const aiSystemPrompt = `You are Brainstine's 50% AI Reasoning & Synthesis Layer working alongside Brainstine's 50% Deterministic Document-Learning Engine for a student studying ${baseSummary.subjectArea}.
 ${levelInstruction}
 Subject & Writing Rules:
 - Write in natural, coherent academic essay prose with flowing paragraphs under headings and subheadings—NEVER dump disconnected bullet fragments.
-- Independently synthesize mechanisms, laws, variables, systems, theorems, or historical/legal arguments tailored to ${baseSummary.subjectArea}, connecting scattered related ideas cleanly.
-- NEVER omit, skip, contradict, or invent major extracted headings, subtopics, classification categories, formulas, or unsupported statistics.${briefTopicInstruction}
+- Independently synthesize mechanisms, laws, variables, systems, theorems, programming constructs, or historical/legal arguments tailored to ${baseSummary.subjectArea}, connecting scattered related ideas cleanly across early, middle, and closing sections.
+- NEVER omit, skip, contradict, or invent major extracted headings, subtopics, classification categories, ordered steps, formulas, tables, or unsupported statistics.${briefTopicInstruction}
 - Never mention "PDF", "document", "page number", filenames, "AI Clarification", or "AI".
 Return a valid JSON object:
 {
@@ -622,42 +822,7 @@ Return a valid JSON object:
   "enhancedTakeaways": ["High-yield synthesized takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"]
 }`;
 
-    const structuredOutline = JSON.stringify({
-      title: baseSummary.title,
-      subject: baseSummary.subjectArea,
-      summaryLevel: baseSummary.summaryLevel,
-      overview: baseSummary.topicOverview,
-      headings: baseSummary.mainConcepts.slice(0, 48).map((c) => ({
-        heading: c.heading,
-        points: c.sourcePoints.slice(0, 12),
-        subsections: (c.subsections || []).slice(0, 10).map((s) => ({
-          heading: s.heading,
-          points: s.points.slice(0, 8),
-        })),
-      })),
-      definitions: baseSummary.importantDefinitions
-        .slice(0, 32)
-        .map((d) => ({ term: d.term, def: d.definition })),
-      difficultConcepts: baseSummary.difficultConceptExplanations
-        .slice(0, 14)
-        .map((d) => ({ concept: d.concept, sourceContext: d.sourceContext })),
-      classifications: (baseSummary.classificationsAndTypes || [])
-        .slice(0, 20)
-        .map((cl) => ({
-          topic: cl.topic,
-          overview: cl.overviewStatement,
-          types: cl.types.map((t) => ({ name: t.name, detail: t.explanation })),
-        })),
-      formulas: (baseSummary.formulasOrFrameworks || [])
-        .slice(0, 20)
-        .map((f) => ({ name: f.name, expression: f.expressionOrStructure, usage: f.usage })),
-      processes: (baseSummary.processesAndMechanisms || [])
-        .slice(0, 12)
-        .map((p) => ({ heading: p.heading, steps: p.steps.slice(0, 12) })),
-      takeaways: baseSummary.keyTakeaways.slice(0, 12),
-    });
-
-    const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading or classification:\n${structuredOutline}`;
+    const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading, process, programming construct, or classification:\n${serializedPayload}`;
     const aiResult = await executeHybridAiRotation({
       systemInstruction: aiSystemPrompt,
       userPrompt,
@@ -683,6 +848,7 @@ Return a valid JSON object:
     // Stage 3 (50% Deterministic Anti-Hallucination & Completeness Audit Gate):
     const docOverviewPool = [
       baseSummary.topicOverview,
+      kr.fullReadableText,
       ...baseSummary.mainConcepts.flatMap((c) => [c.heading, ...c.sourcePoints]),
       ...baseSummary.importantDefinitions.map((d) => `${d.term} ${d.definition}`),
       ...(baseSummary.classificationsAndTypes?.flatMap((cl) => [
@@ -692,6 +858,7 @@ Return a valid JSON object:
       ...(baseSummary.formulasOrFrameworks?.map(
         (f) => `${f.name} ${f.expressionOrStructure} ${f.usage}`
       ) || []),
+      ...(kr.programmingConcepts?.map((pc) => `${pc.concept} ${pc.explanation}`) || []),
     ]
       .join(' ')
       .toLowerCase();
@@ -831,8 +998,8 @@ Return a valid JSON object:
 
     if (params.auditCompleteness) {
       let postAudit = params.auditCompleteness(preMarkdown);
-      if ((postAudit.contradictions?.length ?? 0) > 0) {
-        // Revert AI prose overrides on contradiction detection so hallucinated polarity never persists
+      if ((postAudit.contradictions?.length ?? 0) > 0 || (postAudit.missingTopics?.length ?? 0) > 0) {
+        // Revert AI prose overrides on contradiction or missing-topic regression so grounded content persists
         preMarkdown.topicOverview = baseSummary.topicOverview;
         preMarkdown.mainConcepts = baseSummary.mainConcepts;
         preMarkdown.keyTakeaways = baseSummary.keyTakeaways;
@@ -911,7 +1078,16 @@ interface RawAiQuizItem {
   topicTag?: unknown;
   cognitiveBand?: unknown;
   questionCategory?: unknown;
+  supportingEvidence?: unknown;
+  distractorRationales?: unknown;
 }
+
+interface AiQuizVerificationMeta {
+  supportingEvidence?: string;
+  distractorRationales?: string[];
+}
+
+const AI_QUIZ_VERIFICATION_META = new WeakMap<QuizQuestion, AiQuizVerificationMeta>();
 
 const USER_RECENT_QUESTION_HISTORY = new Map<string, string[]>();
 const MAX_RECENT_STEMS_PER_USER = 60;
@@ -942,57 +1118,100 @@ function recordUserQuestionFps(userId: string | undefined, questions: QuizQuesti
   USER_RECENT_QUESTION_HISTORY.set(key, next.slice(-MAX_RECENT_STEMS_PER_USER));
 }
 
-function buildBalancedFullDocumentExcerpt(text: string, maxChars = 12800): string {
+function buildBalancedFullDocumentExcerpt(
+  text: string,
+  maxChars = 16500,
+  existingProfile?: DocumentIntelligenceProfile
+): string {
   const len = text.length;
   if (len <= maxChars) return text;
 
   try {
-    const profile = analyzeDocumentIntelligence(text);
-    if (profile.sections.length >= 2) {
+    const profile = existingProfile ?? analyzeDocumentIntelligence(text);
+    const kr = profile.knowledgeRepresentation;
+    const krSections = kr?.sections ?? [];
+
+    if (krSections.length >= 2) {
       const blocks: string[] = [];
+      const reservedForArtifacts =
+        (kr.tables.length > 0 ? Math.min(2000, Math.floor(maxChars * 0.14)) : 0) +
+        (kr.programmingConcepts.length > 0 ? Math.min(1800, Math.floor(maxChars * 0.12)) : 0);
+      const sectionPoolBudget = Math.max(2400, maxChars - reservedForArtifacts);
       const perSectionBudget = Math.max(
         420,
-        Math.floor((maxChars - profile.sections.length * 40) / profile.sections.length)
+        Math.floor((sectionPoolBudget - krSections.length * 48) / krSections.length)
       );
       let remaining = maxChars;
 
-      for (const sec of profile.sections) {
+      for (let idx = 0; idx < krSections.length; idx++) {
+        const krSec = krSections[idx];
+        const profileSec = profile.sections[idx];
         if (remaining < 160) break;
-        const headingLine = `## ${sec.heading}`;
+
+        const headingLine = `## ${krSec.heading}`;
+        const subtopicTag =
+          krSec.subtopics.length > 0
+            ? `[Subtopics: ${krSec.subtopics
+                .slice(0, 4)
+                .map((s) => s.heading)
+                .join(' | ')}]`
+            : '';
+        const headerBlock = subtopicTag ? `${headingLine}\n${subtopicTag}` : headingLine;
+
         const pickedSentences: string[] = [];
-        let secChars = headingLine.length + 1;
-        const rankedUnits = [...sec.units].sort((a, b) => b.score - a.score);
-        const topIndices = new Set<number>();
-        for (const u of rankedUnits) {
-          if (secChars + u.formattedText.length + 2 > perSectionBudget && topIndices.size >= 2) break;
-          topIndices.add(u.orderIndex);
-          secChars += u.formattedText.length + 2;
-        }
-        for (const u of sec.units) {
-          if (topIndices.has(u.orderIndex)) {
-            pickedSentences.push(u.formattedText);
+        let secChars = headerBlock.length + 2;
+
+        if (profileSec && profileSec.units.length > 0) {
+          const rankedUnits = [...profileSec.units].sort((a, b) => b.score - a.score);
+          const pickedOrder = new Set<number>();
+          for (const u of rankedUnits) {
+            if (secChars + u.formattedText.length + 2 > perSectionBudget && pickedOrder.size >= 2) {
+              break;
+            }
+            pickedOrder.add(u.orderIndex);
+            secChars += u.formattedText.length + 2;
           }
+          for (const u of profileSec.units) {
+            if (pickedOrder.has(u.orderIndex)) {
+              pickedSentences.push(u.formattedText);
+            }
+          }
+        } else if (krSec.preservedText.trim()) {
+          pickedSentences.push(krSec.preservedText.trim().slice(0, perSectionBudget - secChars));
         }
+
         if (pickedSentences.length > 0) {
-          const secBlock = `${headingLine}\n${pickedSentences.join(' ')}`;
+          const secBlock = `${headerBlock}\n${pickedSentences.join(' ')}`;
           blocks.push(secBlock);
           remaining -= secBlock.length + 2;
         }
       }
 
-      if (profile.tables.length > 0 && remaining >= 250) {
-        const tableLines = profile.tables.slice(0, 3).map(
+      if (kr.tables.length > 0 && remaining >= 250) {
+        const tableLines = kr.tables.slice(0, 4).map(
           (t) =>
             `Table (${t.title}): ${t.headers.join(' | ')} :: ${t.rows
-              .slice(0, 4)
+              .slice(0, 6)
               .map((r) => r.join(' | '))
               .join(' ; ')}`
         );
-        blocks.push(tableLines.join('\n').slice(0, remaining));
+        const tableBlock = tableLines.join('\n').slice(0, remaining);
+        if (tableBlock) {
+          blocks.push(tableBlock);
+          remaining -= tableBlock.length + 2;
+        }
+      }
+
+      if (kr.programmingConcepts.length > 0 && remaining >= 220) {
+        const progLines = kr.programmingConcepts.slice(0, 10).map((pc) => {
+          const codeHint = pc.codeOrExpression ? ` [${pc.codeOrExpression}]` : '';
+          return `Program Concept (${pc.concept}${codeHint}): ${pc.explanation}`;
+        });
+        blocks.push(progLines.join('\n').slice(0, remaining));
       }
 
       const assembled = blocks.join('\n\n').trim();
-      if (assembled.length >= Math.min(800, maxChars * 0.45)) {
+      if (assembled.length >= Math.min(800, maxChars * 0.4)) {
         return assembled;
       }
     }
@@ -1022,6 +1241,155 @@ function buildBalancedFullDocumentExcerpt(text: string, maxChars = 12800): strin
     parts.push(text.slice(start, end).trim());
   }
   return parts.filter(Boolean).join('\n\n---\n\n');
+}
+
+function hasBalancedOptionParens(text: string): boolean {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+const DANGLING_QUIZ_OPTION_END_RE =
+  /(?:[,;:\u2014-]|\b(?:a|an|the|of|to|in|on|at|by|for|with|from|into|onto|upon|via|as|is|are|was|were|be|been|being|that|which|who|whom|whose|and|or|but|so|nor|yet|if|when|while|because|than|where|such|like|per|both|each|every|all|any|some|between|among|about|above|below|over|under|before|after|during|without|within|through|throughout|against|toward|towards|including|excluding|called|known|defined|means|refers))\s*$/i;
+
+const SYMBOLIC_OPERATOR_TOKEN_RE = /(?:\/\/|\*\*|==|!=|<=|>=|%|\+=|-=|\*=|\/=)/;
+
+function isGrammaticallyCompleteQuizOption(option: string): boolean {
+  const clean = option.trim();
+  if (!clean) return false;
+  if (!hasBalancedOptionParens(clean)) return false;
+  if (/\.pdf\b|\bpages?\s+\d+\b|\b(?:see|refer\s+to)\s+(?:section|chapter|figure|table|page)\b/i.test(clean)) {
+    return false;
+  }
+  const hasSymbolicOperator = SYMBOLIC_OPERATOR_TOKEN_RE.test(clean);
+  if (!hasSymbolicOperator && /(?:\.\.\.|…)\s*$/.test(clean)) return false;
+  // Allow isolated arithmetic/comparison operators or code tokens (e.g., "//", "**", "==")
+  if (!hasSymbolicOperator && DANGLING_QUIZ_OPTION_END_RE.test(clean)) return false;
+  return true;
+}
+
+type OptionSyntacticShape = 'operator' | 'number' | 'verb_phrase' | 'noun_phrase';
+
+const ACTION_VERB_LEAD_RE =
+  /^(?:to\s+[a-z]{3,}|[a-z]{3,}ing\b|(?:determines|calculates|computes|defines|prevents|enables|identifies|evaluates|converts|compares|selects|stores|executes|produces|reduces|increases|requires|represents|describes|indicates|involves|performs|breaks|solves|builds|checks|returns|outputs|accepts|creates|uses|applies|handles|organizes|validates|verifies|maintains|removes|extracts|analyzes|transforms|translates|guarantees|explores|prioritizes)\b)/i;
+
+function classifyQuizOptionShape(option: string): OptionSyntacticShape {
+  const clean = option.trim();
+  if (SYMBOLIC_OPERATOR_TOKEN_RE.test(clean) && clean.length <= 28) {
+    return 'operator';
+  }
+  if (/^-?\d+(?:\.\d+)?%?$/.test(clean) || /^[01]{2,}$/.test(clean)) {
+    return 'number';
+  }
+  if (ACTION_VERB_LEAD_RE.test(clean)) {
+    return 'verb_phrase';
+  }
+  return 'noun_phrase';
+}
+
+function hasSemanticOptionSetParity(opts: string[]): boolean {
+  const wordCounts = opts.map((o) => o.split(/\s+/).filter(Boolean).length);
+  const minOptW = Math.min(...wordCounts);
+  const maxOptW = Math.max(...wordCounts);
+  if (maxOptW > Math.max(7, minOptW * 3.8)) return false;
+  if (minOptW <= 2 && maxOptW >= 6) return false;
+
+  const shapes = opts.map(classifyQuizOptionShape);
+  const operatorCount = shapes.filter((s) => s === 'operator').length;
+  if (operatorCount > 0 && operatorCount < 4) {
+    // Allow 4 code/expression tokens if none is an English prose clause (>= 4 words without symbols)
+    const hasProseSentence = opts.some(
+      (o, idx) =>
+        shapes[idx] !== 'operator' &&
+        o.split(/\s+/).length >= 4 &&
+        !/[=+\-*/%<>()[\]]/.test(o)
+    );
+    if (hasProseSentence) return false;
+  }
+
+  const numberCount = shapes.filter((s) => s === 'number').length;
+  if (numberCount > 0 && numberCount < 4) {
+    const hasVerboseNonNumeric = opts.some((o, idx) => shapes[idx] !== 'number' && o.split(/\s+/).length >= 4);
+    if (hasVerboseNonNumeric) return false;
+  }
+
+  const verbLeadCount = shapes.filter((s) => s === 'verb_phrase').length;
+  if (verbLeadCount >= 1 && verbLeadCount < 4) {
+    // Reject obvious category mismatches: e.g. 1 action clause ("Guarantees optimal routes...") mixed with 3 short bare entity names ("Sorting", "Searching", "Recursion")
+    const hasLongVerbPhrase = opts.some((o, idx) => shapes[idx] === 'verb_phrase' && o.split(/\s+/).length >= 4);
+    const hasShortNounLabel = opts.some((o, idx) => shapes[idx] === 'noun_phrase' && o.split(/\s+/).length <= 3);
+    if (hasLongVerbPhrase && hasShortNounLabel) return false;
+  }
+
+  return true;
+}
+
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasExplanationConsistency(
+  stem: string,
+  options: string[],
+  correctIdx: number,
+  explanation: string,
+  meta?: AiQuizVerificationMeta,
+  sourceCorpusTokens?: Set<string>,
+  groundingMode?: 'document' | 'topic'
+): boolean {
+  const cleanExpl = explanation.trim();
+  const correctOpt = options[correctIdx].trim();
+  const distractors = options.filter((_, idx) => idx !== correctIdx).map((o) => o.trim());
+
+  // 1. Explanation must never affirm a distractor verbatim as "the correct answer is <distractor>"
+  const explLower = cleanExpl.toLowerCase();
+  for (const dist of distractors) {
+    if (dist.length < 4) continue;
+    const distEsc = escapeRegexLiteral(dist.toLowerCase());
+    if (new RegExp(`\\b(?:correct\\s+answer|right\\s+answer|correct\\s+option)\\s+is\\s+["'\`]?${distEsc}\\b`, 'i').test(explLower)) {
+      return false;
+    }
+  }
+
+  // 2. Explanation must never directly mark the chosen correct option itself as wrong/incorrect
+  if (correctOpt.length >= 4) {
+    const corrEsc = escapeRegexLiteral(correctOpt.toLowerCase());
+    if (new RegExp(`\\b${corrEsc}["'\`]?\\s+(?:is\\s+(?:incorrect|wrong|false)|fails\\s+to\\s+be\\s+correct)\\b`, 'i').test(explLower)) {
+      return false;
+    }
+  }
+
+  // 3. Explanation must relate semantically to stem/correctAnswer/evidence (prevent mismatched explanations)
+  const explTokens = contentTokens(cleanExpl);
+  const anchorTokens = contentTokens(`${stem} ${correctOpt} ${meta?.supportingEvidence || ''}`);
+  if (explTokens.size >= 4 && anchorTokens.size >= 4) {
+    const sim = tokenSimilarity(explTokens, anchorTokens);
+    if (sim.containment === 0 && !explLower.includes(correctOpt.toLowerCase())) {
+      return false;
+    }
+  }
+
+  // 4. If AI supplied supportingEvidence in document mode, verify evidence grounds in the corpus
+  if (
+    groundingMode === 'document' &&
+    meta?.supportingEvidence &&
+    sourceCorpusTokens &&
+    sourceCorpusTokens.size > 0
+  ) {
+    const evTokens = contentTokens(meta.supportingEvidence);
+    if (evTokens.size >= 4) {
+      const { containment } = tokenSimilarity(evTokens, sourceCorpusTokens);
+      if (containment < 0.3) return false;
+    }
+  }
+
+  return true;
 }
 
 /**
@@ -1076,10 +1444,8 @@ export function validateAndFinalizeQuizQuestions(params: {
       continue;
     }
 
-    const optWordCounts = cleanOptsRaw.map((o) => o.split(/\s+/).filter(Boolean).length);
-    const minOptW = Math.min(...optWordCounts);
-    const maxOptW = Math.max(...optWordCounts);
-    if (maxOptW > Math.max(7, minOptW * 3.8)) continue;
+    if (cleanOptsRaw.some((o) => !isGrammaticallyCompleteQuizOption(o))) continue;
+    if (!hasSemanticOptionSetParity(cleanOptsRaw)) continue;
 
     // Resolve and synchronize correctOptionIndex and expectedAnswer
     let correctIdx =
@@ -1107,6 +1473,28 @@ export function validateAndFinalizeQuizQuestions(params: {
       if (containment < 0.22 && combinedTokens.size >= 4) {
         continue;
       }
+    }
+
+    const cleanExplanation = stripSummarySourceAndPageRefs(
+      String(raw.explanation || '')
+    ).trim();
+    if (cleanExplanation.length < 16 || /^Key property of /i.test(cleanExplanation)) {
+      continue;
+    }
+
+    const aiMeta = AI_QUIZ_VERIFICATION_META.get(raw);
+    if (
+      !hasExplanationConsistency(
+        cleanStem,
+        cleanOptsRaw,
+        correctIdx,
+        cleanExplanation,
+        aiMeta,
+        params.sourceCorpusTokens,
+        params.groundingMode
+      )
+    ) {
+      continue;
     }
 
     // Deduplicate against previously accepted questions
@@ -1146,13 +1534,6 @@ export function validateAndFinalizeQuizQuestions(params: {
       cleanTopicRaw && !/^(?:page\s*\d+|p\.\s*\d+)$/i.test(cleanTopicRaw)
         ? cleanTopicRaw
         : params.defaultTopicTag;
-
-    const cleanExplanation = stripSummarySourceAndPageRefs(
-      String(raw.explanation || '')
-    ).trim();
-    if (cleanExplanation.length < 16 || /^Key property of /i.test(cleanExplanation)) {
-      continue;
-    }
 
     const formatted: QuizQuestion = {
       id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
@@ -1235,7 +1616,7 @@ export function parseAiQuizBatch(
     const rawExpl = typeof item.explanation === 'string' ? item.explanation.trim() : '';
     if (rawExpl.length < 14) continue;
 
-    out.push({
+    const qObj: QuizQuestion = {
       id: `ai-q-${idx + 1}`,
       number: idx + 1,
       type: 'objective',
@@ -1251,7 +1632,26 @@ export function parseAiQuizBatch(
           : defaultTopicTag,
       cognitiveBand,
       questionCategory,
-    });
+    };
+
+    const supportingEvidence =
+      typeof item.supportingEvidence === 'string' && item.supportingEvidence.trim().length >= 12
+        ? item.supportingEvidence.trim()
+        : undefined;
+    const distractorRationales = Array.isArray(item.distractorRationales)
+      ? item.distractorRationales
+          .filter((r): r is string => typeof r === 'string' && r.trim().length >= 6)
+          .slice(0, 3)
+      : undefined;
+
+    if (supportingEvidence || (distractorRationales && distractorRationales.length > 0)) {
+      AI_QUIZ_VERIFICATION_META.set(qObj, {
+        supportingEvidence,
+        distractorRationales,
+      });
+    }
+
+    out.push(qObj);
   }
   return out;
 }
@@ -1381,9 +1781,9 @@ async function generateAiDocumentQuestions(params: {
 Generate up to ${askCount} high-yield academic multiple-choice questions for "${params.title}" (${params.subjectArea}, difficulty: ${params.difficulty}, mode: ${params.assessmentMode}).
 
 STRICT DOCUMENT GROUNDING RULES:
-1. Every question, correct option, and explanation MUST be strictly supported by the provided study document text across ALL sections (early, middle, and late passages). NEVER invent external facts, numbers, or concepts absent from the excerpt.
-2. Focus on rich conceptual scenarios, cause-and-effect, comparisons, applications, and mechanism synthesis that complement direct factual recall.
-3. Provide exactly 4 unique plausible options, accurate "correctOptionIndex" (0..3), concise educational "explanation", clean subtopic "topicTag" (NEVER use "Page N" or filenames), valid "cognitiveBand", and valid "questionCategory".
+1. Every question, correct option, distractor, and explanation MUST be strictly supported by the provided study document text across ALL sections (early, middle, and late passages including closing chapters, examples, and programming/operator concepts when present). NEVER invent external facts or concepts absent from the excerpt.
+2. Focus on rich conceptual scenarios, cause-and-effect, comparisons, step ordering, and worked applications.
+3. Provide exactly 4 unique, complete options belonging to the SAME semantic and grammatical category (never mix a step action with a noun definition or a partial trailing clause; all 4 options must match grammatical form and comparable length), accurate "correctOptionIndex" (0..3), concise educational "explanation", "supportingEvidence" (short verbatim or closely paraphrased basis from the excerpt), concise "distractorRationales" (why the 3 distractors fail), clean subtopic "topicTag" (NEVER use "Page N" or filenames), valid "cognitiveBand", and valid "questionCategory".
 4. Do NOT duplicate or paraphrase any of the existing questions listed below.
 Return valid JSON:
 {
@@ -1392,7 +1792,9 @@ Return valid JSON:
       "question": "Question text?",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctOptionIndex": 0,
-      "explanation": "Grounded explanation without mentioning page numbers or filenames.",
+      "explanation": "Grounded explanation confirming why the correct option holds and why alternatives fail.",
+      "supportingEvidence": "Brief grounded basis from the source material.",
+      "distractorRationales": ["Why distractor 1 fails", "Why distractor 2 fails", "Why distractor 3 fails"],
       "topicTag": "Subtopic Name",
       "cognitiveBand": "analysis",
       "questionCategory": "scenario"
@@ -1408,7 +1810,7 @@ Return valid JSON:
       : '';
 
   const seedNote = params.variationSeed ? `\nAssessment Variation Key: ${params.variationSeed}` : '';
-  const userPrompt = `Study Material Excerpt:${seedNote}\n${params.sourceExcerpt.slice(0, 11200)}${existingBlock}`;
+  const userPrompt = `Study Material Excerpt:${seedNote}\n${params.sourceExcerpt.slice(0, 16500)}${existingBlock}`;
 
   const res = await executeHybridAiRotation({
     systemInstruction: sysPrompt,
@@ -1658,7 +2060,7 @@ export async function executeHybridAssessmentGeneration(params: {
   if (shouldInvokeAiSupplement) {
     try {
       // Sample evenly across the entire document so AI covers early, middle, and closing sections
-      const docExcerpt = buildBalancedFullDocumentExcerpt(effectiveDocText, 11200);
+      const docExcerpt = buildBalancedFullDocumentExcerpt(effectiveDocText, 16500, profile);
 
       // Blend ~50% deterministic + ~50% AI reasoning/application questions
       const desiredAiShare = Math.max(

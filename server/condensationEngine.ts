@@ -1309,12 +1309,17 @@ export function reconstructKnowledgeHierarchy(
       parentTokens.size > 0 && headingTokens.size > 0
         ? tokenSimilarity(parentTokens, headingTokens).containment
         : 0;
+    const isSiblingContrastOrIndependent = /\b(?:vs\.?|versus|and|non-|heuris|algorithm|table|tree|pseudocode|flowchart|python)\b/i.test(
+      heading
+    );
     const isSubheadingCandidate = Boolean(
       currentParent &&
         (isNumberedSub ||
-          (currentParent.units.length <= 2 &&
-            parentHeadingContainment >= 0.5 &&
-            headingTokens.size >= parentTokens.size))
+          (currentParent.units.length <= 1 &&
+            !isSiblingContrastOrIndependent &&
+            parentTokens.size >= 2 &&
+            parentHeadingContainment === 1 &&
+            headingTokens.size > parentTokens.size))
     );
 
     if (isSubheadingCandidate && currentParent) {

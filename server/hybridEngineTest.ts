@@ -21,6 +21,7 @@ import {
   validateHybridConversationalReply,
   validateSummaryEnhancementText,
 } from './hybridIntelligenceEngine.ts';
+import { COS_102_PROBLEM_SOLVING_DOC } from './cos102TestFixture.ts';
 import type { GeneratedQuizPayload, StructuredSummary } from '../src/types/brainstine.ts';
 import { buildSummaryPdfBytes } from '../src/lib/pdfExport.ts';
 
@@ -1495,6 +1496,166 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
       if (savedK10 === undefined) delete process.env.GROQ_API_KEY_1;
       else process.env.GROQ_API_KEY_1 = savedK10;
     }
+  }
+
+  // 11. COS 102 Hybrid Multi-Batch Summary Guard, Incomplete-Output Rejection & Adversarial Quiz Validation
+  {
+    const cosLower = COS_102_PROBLEM_SOLVING_DOC.toLowerCase();
+    assert.equal(
+      validateSummaryEnhancementText(
+        'Problem solving divides complex tasks into manageable subproblems such as',
+        ['Problem solving divides complex tasks into manageable subproblems.'],
+        cosLower
+      ),
+      '',
+      'validateSummaryEnhancementText must reject incomplete prose ending in dangling "such as"'
+    );
+    assert.equal(
+      validateSummaryEnhancementText(
+        'Heuristics prioritize speed (without mathematical optimality',
+        ['A heuristic trades guaranteed exactness for speed.'],
+        cosLower
+      ),
+      '',
+      'validateSummaryEnhancementText must reject unbalanced parentheses'
+    );
+
+    const cosValidAiBatch = JSON.stringify({
+      questions: [
+        {
+          // Should BE REJECTED: dangling option fragment
+          question: 'What is the purpose of pseudocode during algorithm design?',
+          options: [
+            'Human-readable English-like control notation independent of strict compiler syntax',
+            'Refers to an intermediate syntax tree that',
+            'Hardware instruction decoder buffer for assembly',
+            'Graphical flowchart oval terminal marker',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'Pseudocode expresses algorithmic control structures independently of compiler syntax.',
+        },
+        {
+          // Should BE REJECTED: mixing symbolic operator token with full English prose sentence
+          question: 'Which Python operator computes floor division toward negative infinity?',
+          options: [
+            '//',
+            'Raises the left operand to the power of the right operand in expressions',
+            'Tests equality between two distinct operands in conditional checks',
+            'Stores overlapping subproblem results inside dynamic memory tables',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'In Python, // computes floor division returning an integer quotient.',
+        },
+        {
+          // Should BE REJECTED: verb action clause mixed with short bare noun labels
+          question: 'Which property characterizes a heuristic search strategy?',
+          options: [
+            'Trades guaranteed global mathematical optimality for rapid approximate solutions',
+            'Flowchart',
+            'Pseudocode',
+            'Compiler',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'A heuristic trades guaranteed exactness for rapid approximate solutions.',
+        },
+        {
+          // Should BE REJECTED: explanation explicitly contradicts correctOptionIndex
+          question: 'Which problem-solving strategy breaks a task into independent recursive subproblems?',
+          options: [
+            'Divide and conquer',
+            'Greedy selection',
+            'Dynamic programming',
+            'Trial and error',
+          ],
+          correctOptionIndex: 0,
+          explanation: 'The correct answer is Greedy selection because it splits subproblems recursively.',
+        },
+        {
+          // Should BE ACCEPTED: clean, balanced 4 options, grounded COS 102 Python operator MCQ
+          question: 'What numeric output does evaluating the Python floor division expression 10 // 3 produce?',
+          options: ['3', '1', '16', '30'],
+          correctOptionIndex: 0,
+          explanation: 'Evaluating 10 // 3 returns the integer quotient 3 by truncating any fractional remainder.',
+          supportingEvidence: 'In Python arithmetic, the floor division operator // divides two operands and for example 10 // 3 evaluates to 3.',
+          topicTag: 'Python Operators',
+          cognitiveBand: 'application',
+          questionCategory: 'application',
+        },
+      ],
+    });
+
+    const parsedAdv = validateAndFinalizeQuizQuestions({
+      questions: (await import('./hybridIntelligenceEngine.ts')).parseAiQuizBatch(
+        cosValidAiBatch,
+        'COS 102',
+        'application'
+      ),
+      targetCount: 5,
+      difficulty: 'mixed',
+      groundingMode: 'document',
+      sourceCorpusTokens: new Set(
+        COS_102_PROBLEM_SOLVING_DOC.toLowerCase().match(/[a-z0-9]{2,}/g) || []
+      ),
+      defaultTopicTag: 'COS 102',
+      shuffle: false,
+    });
+    assert.equal(parsedAdv.length, 1, `Expected only the 1 valid AI question to survive adversarial filters, got ${parsedAdv.length}`);
+    assert.equal(parsedAdv[0]?.expectedAnswer, '3');
+
+    // Mock hybrid summary pass on COS 102: contradictory AI overview must revert cleanly & late Python section must remain intact
+    const origFetch11 = globalThis.fetch;
+    const savedK11 = process.env.GROQ_API_KEY_1;
+    process.env.GROQ_API_KEY_1 = 'gsk_test_cos102_key1_12345';
+    resetGroqRotationState();
+    clearGenerationCache();
+
+    globalThis.fetch = (async () => {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  enhancedOverview:
+                    'Unlike an algorithm, an unsolvable problem is defined as a finite procedure that guarantees exact solutions for every input.',
+                  conceptEnhancements: [],
+                  difficultClarifications: [],
+                  enhancedTakeaways: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const hybridCosSummary = await generateHybridSummary(
+        'COS 102 Problem Solving',
+        'General Studies',
+        COS_102_PROBLEM_SOLVING_DOC,
+        'detailed'
+      );
+      assert.equal(hybridCosSummary.subjectArea, 'Computer Science');
+      assert.ok(
+        hybridCosSummary.mainConcepts.some((c) => /Python/i.test(c.heading)) ||
+          hybridCosSummary.markdown.includes('//'),
+        'Hybrid COS 102 summary must preserve late Python section'
+      );
+      assert.ok(
+        !hybridCosSummary.topicOverview.includes('unsolvable problem is defined as a finite procedure that guarantees exact'),
+        'Contradictory AI overview override must be rejected or reverted by completeness verification'
+      );
+    } finally {
+      globalThis.fetch = origFetch11;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedK11 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedK11;
+    }
+
+    console.log('Test 11 [COS 102 Hybrid Guard, Incomplete Prose Rejection & Adversarial Quiz Verification]: PASS');
   }
 
   console.log('\nALL HYBRID ENGINE TESTS PASSED!');

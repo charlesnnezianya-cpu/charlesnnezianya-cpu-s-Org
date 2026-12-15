@@ -20,6 +20,7 @@ import {
   UniversalVisualPlanner,
   StructuredEducationalRenderer,
 } from './universalVisualEngine.ts';
+import { COS_102_PROBLEM_SOLVING_DOC } from './cos102TestFixture.ts';
 
 function runDocumentEngineTests() {
   console.log('[DocumentEngine Test Suite] Starting validation tests...');
@@ -293,6 +294,48 @@ Mass                Constant invariant scalar    Relativistic energy-momentum`;
   const moboSvg = StructuredEducationalRenderer.renderSvg(moboSpec);
   assert.ok(moboSvg.includes('CPU SOCKET') || moboSvg.includes('VRM HEATSINK'), 'Motherboard prompt must render motherboard SVG');
   console.log('Test 16 [Universal Visual Relevance & Anti-Hardware Slop]: PASS');
+
+  // 17. COS 102 Multi-Section Problem Solving, Numbered Steps Non-Fragmentation, Binary Preservation & Python Concepts
+  {
+    const cosProfile = analyzeDocumentIntelligence(COS_102_PROBLEM_SOLVING_DOC, {
+      title: 'COS 102: Problem Solving in Computing',
+    });
+    const kr = cosProfile.knowledgeRepresentation;
+    assert.ok(kr, 'KnowledgeRepresentation must be populated');
+    assert.equal(cosProfile.subjectArea, 'Computer Science');
+
+    // Full readable text must preserve late Python operators and binary literals
+    assert.ok(kr.fullReadableText.includes('10 // 3'), 'Must preserve Python floor division example');
+    assert.ok(kr.fullReadableText.includes('1110') && kr.fullReadableText.includes('1111'), 'Must preserve binary literals 1110 and 1111');
+
+    // Sequential 1..7 numbered process steps must NOT fragment into 7 root sections
+    const krHeadings = kr.sections.map((s) => s.heading);
+    assert.ok(
+      !krHeadings.some((h) => /^Identify the problem/i.test(h) || /^Evaluate and review/i.test(h)),
+      `Numbered 1..7 problem-solving steps must not split into top-level sections: ${krHeadings.join(', ')}`
+    );
+    assert.ok(
+      kr.sections.some((s) => /Python Operators/i.test(s.heading)),
+      'Closing Python section must be retained in knowledgeRepresentation.sections'
+    );
+
+    // 7-step process must retain all 7 ordered steps
+    const sevenStepProc = cosProfile.processes.find((p) => /Seven-Step/i.test(p.heading) || p.steps.length >= 7);
+    assert.ok(sevenStepProc && sevenStepProc.steps.length >= 7, `Expected 7-step process intact, got ${sevenStepProc?.steps.length ?? 0}`);
+
+    // 2-entity comparison table (Criterion | Algorithms | Heuristics) must be extracted
+    assert.ok(
+      cosProfile.tables.some((t) => /Algorithms/i.test(t.headers.join(' ')) && /Heuristics/i.test(t.headers.join(' ')) && t.rows.length >= 4),
+      'Must extract 2-entity Algorithms vs Heuristics comparison table'
+    );
+
+    // Programming concepts (Python //, **, %, ==, binary) must be extracted
+    assert.ok(
+      cosProfile.programmingConcepts.some((pc) => /\/\/|\*\*|%|floor division/i.test(`${pc.codeOrExpression || ''} ${pc.explanation}`)),
+      'Must extract Python operator concepts cleanly'
+    );
+    console.log('Test 17 [COS 102 Full Comprehension, Step Integrity, Binary Literals & Python Extraction]: PASS');
+  }
 
   console.log('[DocumentEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
   return true;

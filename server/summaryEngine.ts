@@ -820,29 +820,53 @@ export function generateExtractiveSummary(
               ),
           takeaways: isVeryLargeDoc ? 6 : isLargeDoc ? 4 : 3,
         }
-      : {
-          // Detailed (default)
-          overview: 2,
-          concepts: totalSections,
-          pointsPerConcept: isLargeDoc ? 3 : 2,
-          defs: Math.max(4, Math.min(10, profile.definitions.length)),
-          clsGroups: profile.classifications.length,
-          charsPerType: 2,
-          exPerType: 1,
-          charTopics: Math.min(3, totalSections),
-          charPoints: 1,
-          procGroups: Math.min(2, profile.processes.length),
-          procSteps: 6,
-          formulas: profile.formulas.length,
-          facts: isLargeDoc ? 2 : 1,
-          examples: Math.min(2, profile.examples.length),
-          distinctions: Math.min(2, profile.distinctions.length),
-          terms: Math.max(6, Math.min(12, profile.keyTerminology.length)),
-          difficult: Math.min(1, profile.difficultConcepts.length),
-          tables: profile.tables.length > 0 ? Math.min(4, profile.tables.length) : 0,
-          revision: Math.min(1, profile.sectionRelationships.length + hierarchy.causalChains.length),
-          takeaways: 2,
-        };
+      : isLargeDoc || profile.quality.alphaWordCount >= 750
+        ? {
+            // Detailed on substantial multi-section documents — scale proportionally so late topics & multi-step processes survive
+            overview: 2,
+            concepts: totalSections,
+            pointsPerConcept: isVeryLargeDoc ? 4 : 3,
+            defs: Math.max(4, Math.min(18, profile.definitions.length)),
+            clsGroups: profile.classifications.length,
+            charsPerType: 2,
+            exPerType: 2,
+            charTopics: Math.min(Math.max(5, Math.ceil(totalSections * 0.7)), totalSections),
+            charPoints: 2,
+            procGroups: Math.min(Math.max(4, totalSections), profile.processes.length),
+            procSteps: 16,
+            formulas: profile.formulas.length,
+            facts: 3,
+            examples: Math.min(Math.max(5, Math.ceil(totalSections * 0.6)), profile.examples.length),
+            distinctions: Math.min(6, profile.distinctions.length),
+            terms: Math.max(6, Math.min(16, profile.keyTerminology.length)),
+            difficult: Math.min(2, profile.difficultConcepts.length),
+            tables: profile.tables.length > 0 ? Math.min(Math.max(4, profile.tables.length), profile.tables.length + 2) : 0,
+            revision: Math.min(4, profile.sectionRelationships.length + hierarchy.causalChains.length),
+            takeaways: Math.min(4, Math.max(2, Math.ceil(totalSections / 3))),
+          }
+        : {
+            // Detailed on compact documents — condense cleanly without bloating
+            overview: 2,
+            concepts: totalSections,
+            pointsPerConcept: 2,
+            defs: Math.max(4, Math.min(8, profile.definitions.length)),
+            clsGroups: profile.classifications.length,
+            charsPerType: 2,
+            exPerType: 1,
+            charTopics: Math.min(3, totalSections),
+            charPoints: 2,
+            procGroups: Math.min(3, profile.processes.length),
+            procSteps: 12,
+            formulas: profile.formulas.length,
+            facts: 2,
+            examples: Math.min(3, profile.examples.length),
+            distinctions: Math.min(4, profile.distinctions.length),
+            terms: Math.max(5, Math.min(12, profile.keyTerminology.length)),
+            difficult: Math.min(1, profile.difficultConcepts.length),
+            tables: profile.tables.length > 0 ? Math.min(Math.max(2, profile.tables.length), profile.tables.length + 1) : 0,
+            revision: Math.min(2, profile.sectionRelationships.length + hierarchy.causalChains.length),
+            takeaways: 2,
+          };
 
   const usedPool: Array<{ fp: string; tokens: Set<string> }> = [];
   const markUsed = (text: string, tokens?: Set<string>) => {
@@ -1105,6 +1129,21 @@ export function generateExtractiveSummary(
         markUsed(ex.example, exTokens);
       }
     });
+
+    if (attached.length < 2 && (profile.programmingConcepts?.length ?? 0) > 0) {
+      for (const pc of profile.programmingConcepts) {
+        if (attached.length >= 2) break;
+        const sameSection =
+          pc.sectionHeading &&
+          pc.sectionHeading.toLowerCase() === heading.toLowerCase();
+        if (!sameSection || !pc.codeOrExpression) continue;
+        const pcTokens = contentTokens(pc.explanation);
+        if (!isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.72, 0.86, 2)) {
+          attached.push(condenseAndSanitize(pc.explanation, { preserveFormula: true }));
+          markUsed(pc.explanation, pcTokens);
+        }
+      }
+    }
     return attached;
   };
 
@@ -1409,6 +1448,20 @@ export function generateExtractiveSummary(
     });
     markUsed(ex.example, exTokens);
   });
+  if (summaryLevel !== 'short' && (profile.programmingConcepts?.length ?? 0) > 0) {
+    const progCap = summaryLevel === 'comprehensive' ? limits.examples + 4 : Math.max(limits.examples, 4);
+    for (const pc of profile.programmingConcepts) {
+      if (relevantExamples.length >= progCap) break;
+      const pcTokens = contentTokens(pc.explanation);
+      if (isRedundantAgainstPool(pc.explanation, pcTokens, usedPool, 0.68, 0.84, 2)) continue;
+      relevantExamples.push({
+        title: sanitizeLabel(pc.concept),
+        example: condenseAndSanitize(pc.explanation, { preserveFormula: true }),
+        origin: 'source',
+      });
+      markUsed(pc.explanation, pcTokens);
+    }
+  }
 
   // Key terminology (prose-only tokens + RAKE academic phrases)
   const keyTerminology = Array.from(
@@ -1888,6 +1941,39 @@ export function generateExtractiveSummary(
       });
       renderedExprs.add(exprClean.toLowerCase());
       validationNotes.push(`Recovered omitted formula/principle: ${f.name}`);
+    }
+
+    // Also recover omitted programming operators/constructs in Pass 2 so late CS/Python concepts aren't starved
+    if ((profile.programmingConcepts?.length ?? 0) > 0) {
+      const renderedTextSoFar = [
+        ...mainConcepts.flatMap((c) => c.sourcePoints),
+        ...relevantExamples.map((e) => e.example),
+        ...importantDefinitions.map((d) => `${d.term} ${d.definition}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      for (const pc of profile.programmingConcepts) {
+        const exprToken = (pc.codeOrExpression || pc.concept).toLowerCase();
+        if (exprToken.length >= 2 && renderedTextSoFar.includes(exprToken)) continue;
+        const targetConcept = mainConcepts.find(
+          (mc) => pc.sectionHeading && mc.heading.toLowerCase() === pc.sectionHeading.toLowerCase()
+        );
+        const line = condenseAndSanitize(pc.explanation, { preserveFormula: true });
+        if (!line) continue;
+        if (targetConcept && targetConcept.sourcePoints.length < 8) {
+          targetConcept.sourcePoints.push(line);
+          markUsed(pc.explanation);
+          validationNotes.push(`Preserved programming concept: ${pc.concept}`);
+        } else if (relevantExamples.length < 10) {
+          relevantExamples.push({
+            title: sanitizeLabel(pc.concept),
+            example: line,
+            origin: 'source',
+          });
+          markUsed(pc.explanation);
+          validationNotes.push(`Preserved programming construct: ${pc.concept}`);
+        }
+      }
     }
   }
 
@@ -2548,6 +2634,18 @@ export function auditSummaryCompleteness(
       if (!renderedTextCorpus.includes(exprLower) && !renderedTextCorpus.includes(nameLower)) {
         missingFormulas.push(`${f.name} (${f.expressionOrStructure})`);
         notes.push(`Essential formula "${f.name}" omitted from summary.`);
+      }
+    }
+    for (const proc of profile.processes) {
+      if (proc.steps.length < 3) continue;
+      const procMatched = (summary.processesAndMechanisms || []).some(
+        (p) =>
+          p.heading.toLowerCase() === proc.heading.toLowerCase() &&
+          p.steps.length >= Math.min(proc.steps.length, 3)
+      );
+      if (!procMatched && !renderedTextCorpus.includes(proc.heading.toLowerCase())) {
+        missingTopics.push(proc.heading);
+        notes.push(`Ordered process "${proc.heading}" (${proc.steps.length} steps) omitted from summary.`);
       }
     }
   }

@@ -566,12 +566,12 @@ const MONTH_INDEX_MAP: Record<string, number> = {
   december: 0.12, dec: 0.12,
 };
 
-interface ExtractedDateMarker {
+export interface ExtractedDateMarker {
   dateLabel: string;
   sortKey: number;
 }
 
-function extractChronologicalMarker(sentence: string): ExtractedDateMarker | null {
+export function extractChronologicalMarker(sentence: string): ExtractedDateMarker | null {
   const clean = sentence.trim();
   if (!clean) return null;
 
@@ -616,13 +616,21 @@ function extractChronologicalMarker(sentence: string): ExtractedDateMarker | nul
     };
   }
 
+  const hasBinaryContext =
+    /\b(?:binary|base-?2|bits?|bytes?|nibble|two'?s\s+complement|octal|hexadecimal|base-?10|truth\s+table|convert(?:ing|ed)?\s+(?:between\s+)?binary)\b/i.test(
+      clean
+    );
+
   // 4. Year range (e.g. "1914–1918", "1789-1799")
   const rangeMatch = clean.match(/\b(1\d{3}|20\d{2})\s*[-–]\s*(1\d{3}|20\d{2})\b/);
   if (rangeMatch) {
-    return {
-      dateLabel: `${rangeMatch[1]}–${rangeMatch[2]}`,
-      sortKey: Number(rangeMatch[1]),
-    };
+    const bothBinary = /^[01]{4}$/.test(rangeMatch[1]) && /^[01]{4}$/.test(rangeMatch[2]);
+    if (!bothBinary && !hasBinaryContext) {
+      return {
+        dateLabel: `${rangeMatch[1]}–${rangeMatch[2]}`,
+        sortKey: Number(rangeMatch[1]),
+      };
+    }
   }
 
   // 5. Decades (e.g. "1920s", "1960s")
@@ -634,18 +642,27 @@ function extractChronologicalMarker(sentence: string): ExtractedDateMarker | nul
     };
   }
 
-  // 6. Historical calendar year (1100–2040), ensuring not preceded by $, %, comma or followed by quantity nouns
+  // 6. Historical calendar year (1100–2040), ensuring not binary bitstrings, $, %, comma, or quantity nouns
   const yearRegex = /(?:^|[\s(])(?:in|by|from|since|until|during|circa|c\.|on|around|after|before)?\s*(1[1-9]\d{2}|20[0-4]\d)(?=$|[\s.,;:)!?])/gi;
   let ym: RegExpExecArray | null;
   while ((ym = yearRegex.exec(clean)) !== null) {
     const idx = ym.index;
-    const prefixWindow = clean.slice(Math.max(0, idx - 8), idx + 4);
-    const afterWindow = clean.slice(idx + ym[0].length, idx + ym[0].length + 18);
+    const prefixWindow = clean.slice(Math.max(0, idx - 12), idx + 6);
+    const afterWindow = clean.slice(idx + ym[0].length, idx + ym[0].length + 22);
+    const matchedDigits = ym[1];
     if (/[$€£%]/.test(prefixWindow)) continue;
-    if (/^\s*(delegates|people|troops|soldiers|dollars|usd|km|kg|mg|kcal|atp|words|pages|items|units|years|months|days)\b/i.test(afterWindow)) {
+    if (/^[01]{4}$/.test(matchedDigits)) {
+      const hasExplicitHistoricalCue = /\b(?:year|century|dynasty|war|treaty|empire|reign|revolution)\b/i.test(
+        `${prefixWindow} ${afterWindow}`
+      );
+      if (hasBinaryContext || !hasExplicitHistoricalCue) continue;
+    } else if (hasBinaryContext) {
       continue;
     }
-    const yr = Number(ym[1]);
+    if (/^\s*(delegates|people|troops|soldiers|dollars|usd|km|kg|mg|kcal|atp|words|pages|items|units|years|months|days|bits|bytes)\b/i.test(afterWindow)) {
+      continue;
+    }
+    const yr = Number(matchedDigits);
     return {
       dateLabel: String(yr),
       sortKey: yr,

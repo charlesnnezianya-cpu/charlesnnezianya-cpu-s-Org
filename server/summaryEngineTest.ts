@@ -7,12 +7,13 @@ import { buildExtractedDocumentSections, analyzeDocumentIntelligence } from './d
 import { reconstructKnowledgeHierarchy, stitchCausalChains } from './condensationEngine.ts';
 import { extractTextFromImageLocal } from './localOcrService.ts';
 import { formatScientificText } from '../src/lib/scientificFormatter.ts';
-import { isVisualAidRelevantToSummary } from '../src/lib/visualLearningEngine.ts';
+import { extractChronologicalMarker, isVisualAidRelevantToSummary } from '../src/lib/visualLearningEngine.ts';
 import {
   classifyHonestResolutionTier,
   inspectImageBufferMetadata,
   getVisualGenerationStatus,
 } from './imageGenerationEngine.ts';
+import { COS_102_PROBLEM_SOLVING_DOC } from './cos102TestFixture.ts';
 
 async function runSummaryEngineTests() {
   console.log('[SummaryEngine Test Suite] Starting comprehensive document-only tests...');
@@ -1242,6 +1243,75 @@ Basal Metabolic Rate: BMR = k * M^0.75, where M represents organism body mass an
     }
 
     console.log('Test 29 [Academic Essay Prose, Adversarial Audit & Honest Image Verification]: PASS');
+  }
+
+  // 30. COS 102 Multi-Section Detailed Summary, Late Python Coverage, 7-Step Integrity & Binary Anti-Timeline Guard
+  {
+    assert.equal(
+      extractChronologicalMarker('For example, the 4-bit binary number 1110 converts to decimal 14 and 1111 converts to decimal 15.'),
+      null,
+      '4-bit binary numbers 1110 and 1111 in base-2 context must NEVER be misclassified as historical timeline years'
+    );
+    assert.equal(
+      extractChronologicalMarker('In 1789 the French Revolution began across Paris.')?.sortKey,
+      1789,
+      'Real historical years must still be detected by extractChronologicalMarker'
+    );
+
+    const cosSummary = generateExtractiveSummary(
+      'COS_102_Problem_Solving.pdf',
+      'General Studies',
+      COS_102_PROBLEM_SOLVING_DOC,
+      'detailed'
+    );
+    assert.equal(cosSummary.subjectArea, 'Computer Science');
+
+    // Early, middle, and late Python sections must all survive in Detailed summary
+    const headingsLower = cosSummary.mainConcepts.map((c) => c.heading.toLowerCase());
+    assert.ok(
+      headingsLower.some((h) => h.includes('foundation') || h.includes('problem solving')),
+      `Detailed summary must include early Problem Solving foundations (${headingsLower.join(', ')})`
+    );
+    assert.ok(
+      headingsLower.some((h) => h.includes('algorithm') || h.includes('heuristic')),
+      `Detailed summary must include Algorithms & Heuristics (${headingsLower.join(', ')})`
+    );
+    assert.ok(
+      headingsLower.some((h) => h.includes('python') || h.includes('operator')),
+      `Detailed summary must include late Python Operators section (${headingsLower.join(', ')})`
+    );
+
+    // 7-step process must retain all 7 steps cleanly
+    const sevenStepGroup = cosSummary.processesAndMechanisms?.find((p) => p.steps.length >= 7);
+    assert.ok(
+      sevenStepGroup && sevenStepGroup.steps.length >= 7,
+      `Detailed summary must preserve all 7 problem-solving steps, got ${sevenStepGroup?.steps.length ?? 0}`
+    );
+
+    // Comparison table & Python operator surface check
+    assert.ok(
+      (cosSummary.comparisonTables?.length ?? 0) >= 1 &&
+        cosSummary.comparisonTables?.some((t) => /Algorithms/i.test(t.headers.join(' ')) && /Heuristics/i.test(t.headers.join(' '))),
+      'Detailed summary must retain Algorithms vs Heuristics comparison table'
+    );
+    assert.ok(
+      cosSummary.markdown.includes('//') || cosSummary.markdown.includes('floor division'),
+      'Detailed summary markdown must preserve late Python operator content'
+    );
+
+    // Zero timeline diagrams generated from binary literals 1110 / 1111
+    assert.ok(
+      !cosSummary.visualDiagrams?.some((d) => d.type === 'timeline') &&
+        !cosSummary.visualAids?.some((a) => a.diagramSpec?.type === 'timeline'),
+      'COS 102 binary numbers 1110/1111 must NEVER trigger a chronological timeline diagram'
+    );
+
+    assert.equal(
+      cosSummary.validationReport?.missingTopics.length ?? 0,
+      0,
+      `COS 102 detailed summary must have zero missing major topics (missing: ${cosSummary.validationReport?.missingTopics.join(', ')})`
+    );
+    console.log('Test 30 [COS 102 Full Coverage, 7-Step Process, Table & Binary Anti-Timeline Guard]: PASS');
   }
 
   console.log('[SummaryEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');

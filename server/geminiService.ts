@@ -516,6 +516,8 @@ export async function runWithGeminiModel<T>(
   const modelId = getGeminiModel();
   const result = await withRetry((signal) => operation(modelId, signal), {
     maxRetries: options.maxRetries ?? 2,
+    baseDelayMs: options.baseDelayMs,
+    maxTotalElapsedMs: options.maxTotalElapsedMs,
     timeoutMs: options.timeoutMs,
     externalSignal: options.externalSignal,
   });

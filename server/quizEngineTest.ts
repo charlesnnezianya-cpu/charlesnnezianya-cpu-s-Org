@@ -7,6 +7,7 @@ import {
   shuffleQuestionOptions,
 } from './quizEngine.ts';
 import { parseAiQuizBatch } from './hybridIntelligenceEngine.ts';
+import { COS_102_PROBLEM_SOLVING_DOC } from './cos102TestFixture.ts';
 
 function runQuizEngineTests() {
   console.log('[QuizEngine Test Suite] Starting intelligent deterministic quiz & exam verification...');
@@ -326,6 +327,49 @@ Chloroplast captures solar light energy to produce glucose molecules via photosy
   );
   assert.equal(parsedBatch[0]?.expectedAnswer, 'Mitochondrial inner membrane');
   console.log('Test 10 [Zero Boilerplate, Shuffle Alignment & Strict AI Answer Verification]: PASS');
+
+  // 11. COS 102 Late-Section Coverage (Python Operators + Binary + 2-Entity Table) & Option Parity
+  {
+    const cosQuestions = generateGroundedQuizQuestions(COS_102_PROBLEM_SOLVING_DOC, 20, 'mixed', {
+      title: 'COS 102 Problem Solving',
+      assessmentMode: 'exam',
+    });
+    assert.ok(cosQuestions.length >= 12, `Expected >= 12 COS 102 questions, got ${cosQuestions.length}`);
+
+    const tagsAndText = cosQuestions.map((q) => `${q.topicTag} ${q.question} ${q.expectedAnswer}`).join('\n');
+    assert.ok(
+      /Python|floor division|modulo|exponentiation|relational comparison/i.test(tagsAndText),
+      'COS 102 exam must cover late-document Python operators section instead of dropping closing pages'
+    );
+    assert.ok(
+      cosQuestions.some(
+        (q) => q.questionCategory === 'comparison' && /Algorithms|Heuristics/i.test(`${q.question} ${q.expectedAnswer}`)
+      ),
+      'COS 102 exam must include 2-entity Algorithms vs Heuristics comparison questions'
+    );
+
+    const danglingEndRe = /\b(?:a|an|the|of|to|in|on|at|by|for|with|from|into|between|such|both|each|every|all)\s*$/i;
+    for (const q of cosQuestions) {
+      assert.equal(q.options?.length, 4, `Question must have 4 options: ${q.question}`);
+      assert.equal(new Set(q.options?.map((o) => o.toLowerCase())).size, 4, `Duplicate options in: ${q.question}`);
+      assert.equal(
+        q.options?.[q.correctOptionIndex ?? -1],
+        q.expectedAnswer,
+        `Answer index sync failed for: ${q.question}`
+      );
+      for (const opt of q.options || []) {
+        assert.ok(
+          !danglingEndRe.test(opt) || /(?:\/\/|\*\*|==|!=|<=|>=|%)/.test(opt),
+          `Option must not end with dangling word/fragment: "${opt}" in "${q.question}"`
+        );
+        assert.ok(
+          !/^primary process$|^secondary mechanism$/i.test(opt),
+          `Placeholder distractor leaked: "${opt}"`
+        );
+      }
+    }
+    console.log(`Test 11 [COS 102 Full-Document Coverage, 2-Entity Table, Python Operators & Option Parity]: PASS (${cosQuestions.length} questions)`);
+  }
 
   console.log('[QuizEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }

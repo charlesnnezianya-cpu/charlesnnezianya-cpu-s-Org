@@ -160,6 +160,59 @@ export interface ExtractedExample {
   salience: number;
 }
 
+export interface ExtractedProgrammingConcept {
+  concept: string;
+  kind: 'operator' | 'control_flow' | 'pseudocode' | 'syntax_example' | 'data_representation';
+  explanation: string;
+  codeOrExpression: string | null;
+  sectionHeading: string | null;
+  pageNumber: number | null;
+  salience: number;
+}
+
+export interface DocumentKnowledgeSubtopic {
+  heading: string;
+  depth: number;
+  pageNumbers: number[];
+  preservedText: string;
+  unitCount: number;
+  nestedSubtopics?: DocumentKnowledgeSubtopic[];
+}
+
+export interface DocumentKnowledgeSection {
+  index: number;
+  heading: string;
+  pageNumbers: number[];
+  preservedText: string;
+  salience: number;
+  subtopics: DocumentKnowledgeSubtopic[];
+  definitionCount: number;
+  classificationCount: number;
+  processCount: number;
+  tableCount: number;
+  formulaCount: number;
+  exampleCount: number;
+  programmingConceptCount: number;
+}
+
+export interface DocumentKnowledgeRepresentation {
+  title: string;
+  subjectArea: string;
+  centralThesis: string;
+  fullReadableText: string;
+  pageSegments: Array<{ pageNumber: number | null; text: string }>;
+  sections: DocumentKnowledgeSection[];
+  definitions: ExtractedDefinition[];
+  classifications: ExtractedClassification[];
+  processes: ExtractedProcess[];
+  tables: ExtractedSourceTable[];
+  formulas: ExtractedFormula[];
+  distinctions: ExtractedDistinction[];
+  causeEffects: ExtractedCauseEffect[];
+  examples: ExtractedExample[];
+  programmingConcepts: ExtractedProgrammingConcept[];
+}
+
 export interface DocumentSectionCluster {
   heading: string;
   pageNumbers: number[];
@@ -222,6 +275,8 @@ export interface DocumentIntelligenceProfile {
   characteristics: ExtractedCharacteristic[];
   structureFunctions: ExtractedStructureFunction[];
   examples: ExtractedExample[];
+  programmingConcepts: ExtractedProgrammingConcept[];
+  knowledgeRepresentation: DocumentKnowledgeRepresentation;
   keyTerminology: string[];
   keyPhrases: string[];
   tables: ExtractedSourceTable[];
@@ -1385,6 +1440,13 @@ export function isMetaFillerSentence(text: string): boolean {
 export function isCodeOrSyntaxLine(line: string): boolean {
   const t = line.trim();
   if (!t) return false;
+
+  // Always preserve academic prose explaining programming operators, Python syntax, or pseudocode logic
+  const hasProgrammingExplanationCue =
+    /\b(?:is|are|refers|means|because|whereas|returns?|evaluates?|yields?|computes?|calculates?|checks?|compares?|raises?|divides?|performs?|represents?|stores?|assigns?|used\s+(?:to|for)|operator|operators|expression|expressions|python|pseudocode|remainder|quotient|exponentiation|floor\s+division|logical|relational|boolean|comparison|modulo|example|for\s+instance)\b/i.test(
+      t
+    );
+
   if (
     /^(?:import\s+[A-Za-z0-9_.*]+|from\s+[A-Za-z0-9_.]+\s+import\s+|def\s+[A-Za-z0-9_]+\s*\(|async\s+def\s+|class\s+[A-Za-z0-9_]+\s*[(:]|#include\s*<|using\s+namespace\s+|public\s+(?:static|class)\s+|pip\s+install\s+|npm\s+install\s+|console\.log\(|System\.out\.print|printf\s*\(|return\s+[A-Za-z0-9_[\]{}().,+\-*/\s]+;?$)/i.test(
       t
@@ -1393,12 +1455,20 @@ export function isCodeOrSyntaxLine(line: string): boolean {
     return true;
   }
   if (/^[{}[\];]+$/.test(t)) return true;
-  if (/^(?:if|elif|else|for|while|try|except|finally|with|switch|case)\b[^.?!]{0,80}:\s*$/i.test(t) && /[=()[\]_]/.test(t)) {
+  if (
+    /^(?:if|elif|else|for|while|try|except|finally|with|switch|case)\b[^.?!]{0,80}:\s*$/i.test(t) &&
+    /[=()[\]_]/.test(t) &&
+    !hasProgrammingExplanationCue
+  ) {
     return true;
   }
-  // High code-syntax density (e.g. dot chains + snake_case + parens/brackets, no natural prose)
-  const syntaxTokens = (t.match(/[A-Za-z_]+\.[A-Za-z_]+\(|_[a-z]+_|::|==|!=|<=|>=|\*\*/g) || []).length;
-  if (syntaxTokens >= 2 && t.split(/\s+/).length <= 14 && !/\b(?:is|are|refers|means|because|whereas)\b/i.test(t)) {
+  // High code-syntax density without readable explanation prose (e.g. raw dot-method chains & boilerplate syntax dumps)
+  const rawMethodCalls = (t.match(/[A-Za-z_]+\.[A-Za-z_]+\(|_[a-z]+_|::/g) || []).length;
+  const opTokens = (t.match(/==|!=|<=|>=|\*\*|\/\//g) || []).length;
+  if (rawMethodCalls >= 2 && t.split(/\s+/).length <= 14 && !hasProgrammingExplanationCue) {
+    return true;
+  }
+  if (opTokens >= 3 && t.split(/\s+/).length <= 10 && !hasProgrammingExplanationCue) {
     return true;
   }
   return false;
@@ -1599,7 +1669,8 @@ export function detectHeadingInfo(
     trimmed.length <= 64 &&
     !/[.!?,;=→⇌]$/.test(trimmed) &&
     !/^[-*•|]/.test(trimmed) &&
-    !/^(?:Table|Figure|Fig\.?|Page|Slide|Step)\s+\d+\b/i.test(trimmed)
+    !/^[01]{2,}$/.test(trimmed) &&
+    !/^(?:Table|Figure|Fig\.?|Page|Slide|Step|Example|Ex\.?|Note|Output|Input)\s*(?:\d+|:)?\b/i.test(trimmed)
   ) {
     const words = trimmed.split(/\s+/);
     if (words.length >= 1 && words.length <= 8) {
@@ -1688,6 +1759,8 @@ function normalizeChromePattern(line: string): string {
 function isStandalonePageNumberOrTocLine(line: string): boolean {
   const t = line.trim();
   if (!t) return false;
+  // Never strip standalone multi-bit binary values (e.g. 1010, 1110, 1111) as page footers
+  if (/^[01]{3,}$/.test(t)) return false;
   // Standalone Arabic / Roman page footer numbers: "12", "- 12 -", "Page 4 of 12", "iv"
   if (
     /^(?:[-–—|•]?\s*\d{1,4}\s*[-–—|•]?|pages?\s+\d+(?:\s*(?:of|\/)\s*\d+)?|slide\s+\d+(?:\s*(?:of|\/)\s*\d+)?|[ivxlcdm]{1,6})$/i.test(
@@ -2023,6 +2096,10 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
   const rawResolved = resolveTextWithAntecedent(unit);
   const text = rawResolved.replace(/\*\*([^*]{2,64})\*\*/g, '$1').trim();
   if (text.length < 22 || text.length > 620) return null;
+  // Never extract table-flattened comparison prose ("Scope features Algorithms: ...; Heuristics: ...") as a dictionary definition
+  if (/\sfeatures\s+[A-Z][^:]{1,40}:\s+[^;]{4,};\s*[A-Z][^:]{1,40}:/i.test(text)) {
+    return null;
+  }
 
   const colonMatch = text.match(/^([A-Za-z0-9ΔαβγλμθωΩ₀-₉⁰-⁹\s'()-]{2,52}):\s+(.{18,})$/);
   if (colonMatch) {
@@ -2033,6 +2110,7 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
       !/^(?:note|example|formula|equation|reaction|step\s*\d+|page\s*\d+|figure\s*\d+|table\s*\d+|section\s*\d+|chapter\s*\d+|case\s*\d+|warning|caution|tip|hint|important|remember|summary|recap)$/i.test(
         rawTerm
       ) &&
+      !/\bfeatures\s+[A-Z]/i.test(rawTerm) &&
       !/^\s*[A-Za-z0-9]+\s*=/.test(rawDef) &&
       !/\s(?:->|→|=)\s/.test(rawDef)
     ) {
@@ -2131,7 +2209,11 @@ function extractDefinitionFromUnit(unit: AnalyzedUnit): ExtractedDefinition | nu
     if (
       rawTerm.length >= 2 &&
       rawTerm.length <= 52 &&
-      !/^(?:it|this|that|these|those|they|there|here|which|what|such|some|many)$/i.test(rawTerm) &&
+      !/^(?:it|this|that|these|those|they|there|here|which|what|such|some|many|there\s+(?:is|are)|below\s+(?:is|are)|following\s+(?:is|are))$/i.test(
+        rawTerm
+      ) &&
+      !/\b(?:there\s+(?:is|are)|several\s+core|many\s+(?:types|kinds))\b/i.test(rawTerm) &&
+      !/\bfeatures\s+[A-Z]/i.test(rawTerm) &&
       rest.length >= 12
     ) {
       let cleanDef = '';
@@ -2267,11 +2349,12 @@ function extractDistinctionFromUnit(unit: AnalyzedUnit): ExtractedDistinction | 
 function isProcessOrMechanismUnit(unit: AnalyzedUnit): boolean {
   const text = unit.formattedText;
   const heading = (unit.sectionHeading || '').toLowerCase();
+  const subheading = (unit.subheading || '').toLowerCase();
 
   if (
     unit.isStep ||
-    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|(?:protein|rna|mrna|ribosom\w+|genetic)\s+translation|workflow|procedure|protocol|signaling|feedback\s+loop|election)\b/i.test(
-      heading
+    /\b(process|mechanism|pathway|cycle|stages?|phases?|steps?|cascade|synthesis|glycolysis|phosphorylation|dna\s+replication|transcription|(?:protein|rna|mrna|ribosom\w+|genetic)\s+translation|workflow|procedure|protocol|signaling|feedback\s+loop|election|methodology|lifecycle|development\s+cycle|problem[- ]solving\s+process)\b/i.test(
+      `${heading} ${subheading}`
     )
   ) {
     return true;
@@ -2298,7 +2381,16 @@ function extractCauseEffectFromUnit(unit: AnalyzedUnit): ExtractedCauseEffect | 
     const cause = forwardMatch[1].trim();
     const verb = forwardMatch[2].trim().toLowerCase();
     const effect = `${verb} ${forwardMatch[3].trim()}`.replace(/\s+/g, ' ');
-    if (!/^(?:it|this|that|they|which)$/i.test(cause)) {
+    const isMultiSentenceSplit = /[.?!]\s+[A-Z]/.test(cause);
+    const isImperativeStepLead =
+      /^(?:identify|define|explore|select|implement|test|evaluate|list|compare|calculate|verify|check|consider|note)\s+(?:the|a|an|all|each)\b/i.test(
+        cause
+      );
+    if (
+      !isMultiSentenceSplit &&
+      !isImperativeStepLead &&
+      !/^(?:it|this|that|they|which)$/i.test(cause)
+    ) {
       return {
         cause,
         effect,
@@ -2851,12 +2943,12 @@ function extractExampleFromUnit(unit: AnalyzedUnit): ExtractedExample | null {
   if (text.length < 25) return null;
 
   const hasExampleCue =
-    /\b(for example|for instance|e\.g\.|such as|applied in|application of|used in|real-world example|demonstrated by|exemplified by|to illustrate|an illustration of|in practice,?|clinically,?|a classic case)\b/i.test(
+    /\b(for example|for instance|e\.g\.|such as|applied in|application of|used in|real-world example|demonstrated by|exemplified by|to illustrate|an illustration of|in practice,?|clinically,?|a classic case|evaluates?\s+to|yields?\s+\d)\b/i.test(
       text
-    ) || /^Consider\s+[A-Za-z0-9]/i.test(text);
+    ) || /^(?:Consider|Example\s*:?)\s+[A-Za-z0-9]/i.test(text);
   if (!hasExampleCue) return null;
 
-  let title = unit.sectionHeading || 'Application & Example';
+  let title = unit.subheading || unit.sectionHeading || 'Application & Example';
   const subjectMatch = text.match(
     /^([A-Z][A-Za-z0-9\s'-]{2,36}?)\s+(?:such as|are used in|is used in|is applied in|demonstrates|illustrates)/i
   );
@@ -2868,6 +2960,55 @@ function extractExampleFromUnit(unit: AnalyzedUnit): ExtractedExample | null {
     title: formatScientificText(title),
     example: attachPageCitation(stripBoilerplatePrefix(text), unit.pageNumber),
     origin: 'source',
+    sectionHeading: unit.sectionHeading,
+    pageNumber: unit.pageNumber,
+    salience: unit.score,
+  };
+}
+
+function extractProgrammingConceptFromUnit(unit: AnalyzedUnit): ExtractedProgrammingConcept | null {
+  const text = stripBoilerplatePrefix(resolveTextWithAntecedent(unit));
+  if (text.length < 18) return null;
+
+  const hasOperatorCue =
+    /(?:\/\/|\*\*|==|!=|<=|>=|%\s*(?:operator|modulo|returns|remainder)|\b(?:floor\s+division|modulo|exponentiation|comparison\s+operator|arithmetic\s+operator|logical\s+operator|relational\s+operator|assignment\s+operator|boolean\s+operator)\b)/i.test(
+      text
+    );
+  const hasPseudocodeOrControlCue =
+    /\b(?:pseudocode|flowchart|decision\s+table|decision\s+tree|if[- ]else|elif|while\s+loop|for\s+loop|conditional\s+branching|iteration|looping\s+construct)\b/i.test(
+      text
+    );
+  const hasBinaryDataCue =
+    /\b(?:binary\s+(?:number|representation|system|digit|conversion)|base-?2|hexadecimal|octal|convert\s+\d+\s+to\s+binary)\b/i.test(
+      text
+    ) || /\b[01]{4,}\b/.test(text);
+  const hasPythonSyntaxCue =
+    /\b(?:python|print\s*\(|input\s*\(|len\s*\(|range\s*\(|int\s*\(|float\s*\(|str\s*\()\b/i.test(text);
+
+  if (!hasOperatorCue && !hasPseudocodeOrControlCue && !hasBinaryDataCue && !hasPythonSyntaxCue) {
+    return null;
+  }
+
+  let kind: ExtractedProgrammingConcept['kind'] = 'syntax_example';
+  if (hasOperatorCue) kind = 'operator';
+  else if (hasPseudocodeOrControlCue) kind = /\bpseudocode\b/i.test(text) ? 'pseudocode' : 'control_flow';
+  else if (hasBinaryDataCue) kind = 'data_representation';
+
+  const colonLead = text.match(/^([A-Za-z0-9\s/*%=!<>&|^()_+-]{2,46}?)\s*(?::|—|–)\s+(.{10,})$/);
+  const concept = colonLead
+    ? colonLead[1].trim()
+    : unit.subheading || unit.sectionHeading || 'Programming Construct';
+
+  const exprMatch = text.match(
+    /(?:`([^`]{2,48})`|(\b[A-Za-z_0-9]+\s*(?:\/\/|\*\*|[%+\-*/=!<>&|]+)\s*[A-Za-z_0-9]+\b)|(\b(?:if|elif|else|for|while|print|input|def)\b[^.;]{2,48}))/i
+  );
+  const codeOrExpression = exprMatch ? (exprMatch[1] || exprMatch[2] || exprMatch[3] || '').trim() : null;
+
+  return {
+    concept: formatScientificText(concept),
+    kind,
+    explanation: attachPageCitation(text, unit.pageNumber),
+    codeOrExpression: codeOrExpression || null,
     sectionHeading: unit.sectionHeading,
     pageNumber: unit.pageNumber,
     salience: unit.score,
@@ -3660,6 +3801,82 @@ export function analyzeDocumentIntelligence(
   let strongExplicitMainHeadingCount = 0;
   let hasMdHeadings = false;
 
+  // Identify contiguous numbered step/list sequences ("1. ...", "2. ...", "3. ...") even when steps
+  // include 1–4 brief explanatory prose lines underneath, while keeping true structural chapter outlines ("1. ...\n1.1 ...")
+  interface NumberedEntry {
+    idx: number;
+    num: number;
+    key: string;
+    title: string;
+  }
+  const topNumberedEntries: NumberedEntry[] = [];
+  for (let idx = 0; idx < prePassLines.length; idx++) {
+    const cur = prePassLines[idx];
+    if (!cur.line) continue;
+    const nxt = prePassLines
+      .slice(idx + 1, idx + 4)
+      .find((entry) => entry.line.length > 0)?.line;
+    const hInfo = detectHeadingInfo(cur.line, nxt);
+    if (hInfo && hInfo.kind === 'numeric' && hInfo.depth === 1) {
+      const m = cur.line.match(/^(\d+)[.)]\s+(.+)$/);
+      if (m) {
+        topNumberedEntries.push({
+          idx,
+          num: parseInt(m[1], 10),
+          key: `${cur.pageIdx}:${cur.lineIdx}`,
+          title: m[2].trim(),
+        });
+      }
+    }
+  }
+
+  let runStart = 0;
+  while (runStart < topNumberedEntries.length) {
+    let runEnd = runStart;
+    while (runEnd + 1 < topNumberedEntries.length) {
+      const a = topNumberedEntries[runEnd];
+      const b = topNumberedEntries[runEnd + 1];
+      if (b.num !== a.num + 1) break;
+      let proseBetween = 0;
+      let hasSubHeadingBetween = false;
+      for (let k = a.idx + 1; k < b.idx; k++) {
+        const probe = prePassLines[k].line;
+        if (!probe) continue;
+        if (/^\d+\.\d+/.test(probe) || /^#{2,4}\s+/.test(probe)) {
+          hasSubHeadingBetween = true;
+          break;
+        }
+        proseBetween++;
+      }
+      if (hasSubHeadingBetween || proseBetween > 4) break;
+      runEnd++;
+    }
+
+    const runLen = runEnd - runStart + 1;
+    if (runLen >= 2) {
+      const slice = topNumberedEntries.slice(runStart, runEnd + 1);
+      let maxProseBetween = 0;
+      for (let r = 0; r < slice.length - 1; r++) {
+        let count = 0;
+        for (let k = slice[r].idx + 1; k < slice[r + 1].idx; k++) {
+          if (prePassLines[k].line) count++;
+        }
+        maxProseBetween = Math.max(maxProseBetween, count);
+      }
+      const hasActionOrListCue = slice.some((item) =>
+        /^(?:understand|identify|define|formulate|devise|carry|test|implement|verify|analyze|evaluate|design|break|divide|use|choose|start|check|debug|document|maintain|explore|gather|select|monitor|review|plan|execute|reflect)\b/i.test(
+          item.title
+        )
+      );
+      if (maxProseBetween === 0 || runLen >= 3 || (hasActionOrListCue && maxProseBetween <= 2)) {
+        for (const item of slice) {
+          suppressedNumericListKeys.add(item.key);
+        }
+      }
+    }
+    runStart = runEnd + 1;
+  }
+
   for (let idx = 0; idx < prePassLines.length; idx++) {
     const cur = prePassLines[idx];
     if (!cur.line) continue;
@@ -3675,23 +3892,7 @@ export function analyzeDocumentIntelligence(
     } else if (hInfo.kind === 'chapter' || hInfo.kind === 'caps') {
       strongExplicitMainHeadingCount++;
     } else if (hInfo.kind === 'numeric' && hInfo.depth === 1) {
-      // Check if next non-empty heading/numbered item immediately follows with zero prose paragraphs between them
-      let proseLinesBetween = 0;
-      let nextNumIdx = -1;
-      for (let k = idx + 1; k < Math.min(prePassLines.length, idx + 8); k++) {
-        const probe = prePassLines[k].line;
-        if (!probe) continue;
-        if (/^\d+[.)]\s+/.test(probe)) {
-          nextNumIdx = k;
-          break;
-        }
-        proseLinesBetween++;
-      }
-      if (nextNumIdx !== -1 && proseLinesBetween === 0) {
-        suppressedNumericListKeys.add(`${cur.pageIdx}:${cur.lineIdx}`);
-        const nxtEntry = prePassLines[nextNumIdx];
-        suppressedNumericListKeys.add(`${nxtEntry.pageIdx}:${nxtEntry.lineIdx}`);
-      } else {
+      if (!suppressedNumericListKeys.has(`${cur.pageIdx}:${cur.lineIdx}`)) {
         strongExplicitMainHeadingCount++;
       }
     }
@@ -4036,7 +4237,7 @@ export function analyzeDocumentIntelligence(
       continue; // Skip templated boilerplate filler repeated across chapters
     }
     const windowPool = earlyPool.length > 160 ? earlyPool.slice(-160) : earlyPool;
-    if (isRedundantAgainstPool(unit.formattedText, unit.tokens, windowPool, 0.74, 0.88)) {
+    if (isRedundantAgainstPool(unit.formattedText, unit.tokens, windowPool, 0.82, 0.9, 2)) {
       continue;
     }
     dedupedUnits.push(unit);
@@ -4084,9 +4285,20 @@ export function analyzeDocumentIntelligence(
   const processUnits = dedupedUnits.filter((u) => isProcessOrMechanismUnit(u));
   const processes: ExtractedProcess[] = [];
   if (processUnits.length >= 2) {
+    const subheadingStepCounts = new Map<string, number>();
+    for (const u of processUnits) {
+      if (u.subheading && u.isStep) {
+        const subKey = `${u.sectionHeading || ''}::${u.subheading}`;
+        subheadingStepCounts.set(subKey, (subheadingStepCounts.get(subKey) || 0) + 1);
+      }
+    }
     const groupedByHeading = new Map<string, AnalyzedUnit[]>();
     for (const u of processUnits) {
-      const h = u.sectionHeading || `${title.replace(/\s+Study Guide$/i, '')} Pathway`;
+      const subKey = u.subheading ? `${u.sectionHeading || ''}::${u.subheading}` : '';
+      const useSubHeading = Boolean(u.subheading && (subheadingStepCounts.get(subKey) || 0) >= 2);
+      const h = useSubHeading
+        ? u.subheading!
+        : u.sectionHeading || `${title.replace(/\s+Study Guide$/i, '')} Pathway`;
       const list = groupedByHeading.get(h) || [];
       list.push(u);
       groupedByHeading.set(h, list);
@@ -4160,6 +4372,17 @@ export function analyzeDocumentIntelligence(
   for (const unit of dedupedUnits) {
     const ex = extractExampleFromUnit(unit);
     if (ex) examples.push(ex);
+  }
+
+  const programmingConcepts: ExtractedProgrammingConcept[] = [];
+  const seenProgKeys = new Set<string>();
+  for (const unit of dedupedUnits) {
+    const pc = extractProgrammingConceptFromUnit(unit);
+    if (!pc) continue;
+    const key = `${pc.concept.toLowerCase()}::${pc.explanation.slice(0, 48).toLowerCase()}`;
+    if (seenProgKeys.has(key)) continue;
+    seenProgKeys.add(key);
+    programmingConcepts.push(pc);
   }
 
   // Group units into coherent document sections (using lexical-cohesion TextTiling segmentation for unheaded docs)
@@ -4289,6 +4512,89 @@ export function analyzeDocumentIntelligence(
       garbledTokens > Math.max(8, wordCount * 0.12));
   const clarityScore = Math.max(0, Math.min(1, Number((alphaRatio * 1.15).toFixed(2))));
 
+  const fullReadableText = rawPages
+    .map((p) => (p.pageNumber !== null ? `[Page ${p.pageNumber}]\n${p.text}` : p.text))
+    .filter((block) => block.trim().length > 0)
+    .join('\n\n')
+    .trim() || normalized;
+
+  const krSections: DocumentKnowledgeSection[] = sections.map((sec, idx) => {
+    const subMap = new Map<string, { depth: number; units: AnalyzedUnit[]; nested: Map<string, AnalyzedUnit[]> }>();
+    for (const u of sec.units) {
+      if (!u.subheading) continue;
+      let subEntry = subMap.get(u.subheading);
+      if (!subEntry) {
+        subEntry = { depth: 2, units: [], nested: new Map() };
+        subMap.set(u.subheading, subEntry);
+      }
+      subEntry.units.push(u);
+      if (u.subSubheading) {
+        const nestList = subEntry.nested.get(u.subSubheading) || [];
+        nestList.push(u);
+        subEntry.nested.set(u.subSubheading, nestList);
+      }
+    }
+
+    const subtopics: DocumentKnowledgeSubtopic[] = Array.from(subMap.entries()).map(([subHeading, entry]) => {
+      const nestedSubtopics: DocumentKnowledgeSubtopic[] = Array.from(entry.nested.entries()).map(
+        ([nestHeading, nestUnits]) => ({
+          heading: nestHeading,
+          depth: 3,
+          pageNumbers: Array.from(
+            new Set(nestUnits.map((u) => u.pageNumber).filter((p): p is number => p !== null))
+          ).sort((a, b) => a - b),
+          preservedText: nestUnits.map((u) => u.formattedText).join(' '),
+          unitCount: nestUnits.length,
+        })
+      );
+      return {
+        heading: subHeading,
+        depth: entry.depth,
+        pageNumbers: Array.from(
+          new Set(entry.units.map((u) => u.pageNumber).filter((p): p is number => p !== null))
+        ).sort((a, b) => a - b),
+        preservedText: entry.units.map((u) => u.formattedText).join(' '),
+        unitCount: entry.units.length,
+        ...(nestedSubtopics.length > 0 ? { nestedSubtopics } : {}),
+      };
+    });
+
+    const secLower = sec.heading.toLowerCase();
+    return {
+      index: idx,
+      heading: sec.heading,
+      pageNumbers: sec.pageNumbers,
+      preservedText: sec.units.map((u) => (u.isBullet ? `- ${u.formattedText}` : u.formattedText)).join('\n'),
+      salience: sec.salience,
+      subtopics,
+      definitionCount: definitions.filter((d) => (d.sectionHeading || '').toLowerCase() === secLower).length,
+      classificationCount: classifications.filter((c) => (c.sectionHeading || '').toLowerCase() === secLower).length,
+      processCount: processes.filter((p) => (p.sectionHeading || '').toLowerCase() === secLower).length,
+      tableCount: extractedTables.filter((t) => (t.sectionHeading || '').toLowerCase() === secLower).length,
+      formulaCount: formulas.filter((f) => (f.sectionHeading || '').toLowerCase() === secLower).length,
+      exampleCount: examples.filter((e) => (e.sectionHeading || '').toLowerCase() === secLower).length,
+      programmingConceptCount: programmingConcepts.filter((pc) => (pc.sectionHeading || '').toLowerCase() === secLower).length,
+    };
+  });
+
+  const knowledgeRepresentation: DocumentKnowledgeRepresentation = {
+    title,
+    subjectArea: resolvedSubject,
+    centralThesis,
+    fullReadableText,
+    pageSegments: rawPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+    sections: krSections,
+    definitions,
+    classifications,
+    processes,
+    tables: extractedTables,
+    formulas,
+    distinctions,
+    causeEffects,
+    examples,
+    programmingConcepts,
+  };
+
   const profile: DocumentIntelligenceProfile = {
     contentHash,
     title,
@@ -4310,6 +4616,8 @@ export function analyzeDocumentIntelligence(
     characteristics,
     structureFunctions,
     examples,
+    programmingConcepts,
+    knowledgeRepresentation,
     keyTerminology: Array.from(termCandidates).slice(0, 28),
     keyPhrases: extractedKeyPhrases,
     tables: extractedTables,

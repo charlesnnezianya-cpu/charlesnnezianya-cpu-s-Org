@@ -102,17 +102,23 @@ export function isGrammaticallyCompleteOption(opt: string): boolean {
   if (!trimmed || trimmed.length < 2) return false;
 
   const danglingEndings =
-    /\b(?:a|an|the|and|or|but|nor|so|yet|because|which|that|while|whereas|although|since|of|to|in|for|on|with|as|by|at|from|into|through|between|under|against|without|upon|toward|towards|is|are|was|were|be|been|being|have|has|had|do|does|did|will|would|shall|should|can|could|may|might|must|two|three|several|different|new|special|various|certain|other|such|their|its|our|your|my|trying|using|combining|having|creating|making)\s*$/i;
+    /\b(?:a|an|the|and|or|but|nor|so|yet|because|which|that|while|whereas|although|since|of|to|in|for|on|with|as|by|at|from|into|through|between|under|against|without|upon|toward|towards|is|are|was|were|be|been|being|have|has|had|do|does|did|will|would|shall|should|can|could|may|might|must|two|three|several|different|new|special|various|certain|other|such|their|its|our|your|my|each|every|both|all|some|many|few|including|trying|using|combining|having|creating|making)\s*$/i;
 
   if (danglingEndings.test(trimmed)) {
     return false;
   }
 
-  if (/[,;:\-—–]$/.test(trimmed)) {
+  if (/[,;:\-—–(]$/.test(trimmed)) {
     return false;
   }
 
-  if (!/[aeiouyAEIOUY0-9]/.test(trimmed)) {
+  const openParens = (trimmed.match(/\(/g) || []).length;
+  const closeParens = (trimmed.match(/\)/g) || []).length;
+  if (openParens !== closeParens) {
+    return false;
+  }
+
+  if (!/[aeiouyAEIOUY0-9%/*=<>!]/.test(trimmed)) {
     return false;
   }
 
@@ -140,18 +146,25 @@ function cleanAcademicProse(text: string, maxLen = 280): string {
   sanitized = sanitized.replace(/[.]+$/, '').trim();
 
   const effectiveMax = Math.max(maxLen, 240);
-  if (sanitized.length <= effectiveMax) return sanitized;
+  if (sanitized.length <= effectiveMax) {
+    return isGrammaticallyCompleteOption(sanitized) ? sanitized : '';
+  }
 
   const sentences = sanitized.match(/[^.!?]+[.!?]+/g);
   if (sentences && sentences.length > 0) {
     const firstSent = sentences[0].trim().replace(/[.]+$/, '');
-    if (firstSent.length >= 20 && firstSent.length <= effectiveMax) {
+    if (firstSent.length >= 20 && firstSent.length <= effectiveMax && isGrammaticallyCompleteOption(firstSent)) {
       return firstSent;
     }
   }
 
   const clauseMatch = sanitized.match(/^([^;:—–]+)[;:—–]/);
-  if (clauseMatch && clauseMatch[1].trim().length >= 25 && clauseMatch[1].trim().length <= effectiveMax) {
+  if (
+    clauseMatch &&
+    clauseMatch[1].trim().length >= 25 &&
+    clauseMatch[1].trim().length <= effectiveMax &&
+    isGrammaticallyCompleteOption(clauseMatch[1].trim())
+  ) {
     return clauseMatch[1].trim();
   }
 
@@ -171,7 +184,7 @@ function cleanAcademicProse(text: string, maxLen = 280): string {
     }
   }
 
-  return sliced.trim().replace(/[,;:]+$/, '');
+  return '';
 }
 
 function cleanTopicLabel(rawTopic: string | null | undefined, fallbackSubject: string): string {
@@ -256,9 +269,23 @@ function singularizeVerbPhrase(role: string): string {
 }
 
 function isCleanQuizOptionSurface(cleanOpt: string): boolean {
-  const words = cleanOpt.trim().split(/\s+/).filter(Boolean);
+  const trimmed = cleanOpt.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean);
   if (words.length === 0) return false;
-  if (/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(cleanOpt.trim())) return false;
+  if (/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(trimmed)) return false;
+  // Reject dangling discourse starters / relative fragment headers masquerading as concepts
+  if (/^(?:And|Or|But|Nor|Which|That|Where|When|Because|However|Moreover|Furthermore|Therefore|Thus|For example|E\.g\.|I\.e\.)\b/i.test(trimmed)) {
+    return false;
+  }
+  // Reject isolated generic verbs/adjectives that never stand alone as academic answer choices
+  if (
+    words.length === 1 &&
+    /^(?:efficient|simple|fast|complex|basic|general|common|various|several|requires|allows|provides|occurs|used|following|using|based|given|known|called|solving|finding|current|initial|desired|main|types|forms|steps|ways)$/i.test(
+      words[0]
+    )
+  ) {
+    return false;
+  }
   // Reject awkward adjective-terminated fragments extracted by statistical phrase splitters
   if (
     words.length >= 2 &&
@@ -319,13 +346,25 @@ function isOptionCompatible(
     return false;
   }
 
-  // Grammatical parity: avoid mixing verb phrases with bare noun-article definitions
-  const ansStartsWithVerb =
-    /^(?:synthesizes|produces|catalyzes|converts|breaks|pumps|regulates|transports|absorbs|causes|leads|increases|decreases|enables|inhibits|activates|maintains)\b/i.test(
-      ansLower
-    );
+  // Semantic & Grammatical parity:
+  // 1) Verb-led action/function clauses must pair with verb-led or parallel clauses, not bare noun definitions
+  const verbLeadRx =
+    /^(?:synthesizes?|produces?|catalyzes?|converts?|breaks?|pumps?|regulates?|transports?|absorbs?|causes?|leads?|increases?|decreases?|enables?|inhibits?|activates?|maintains?|evaluates?|returns?|checks?|compares?|raises?|divides?|performs?|follows?|requires?|stores?|executes?|solves?|represents?)\b/i;
+  const ansStartsWithVerb = verbLeadRx.test(ansLower);
+  const optStartsWithVerb = verbLeadRx.test(optLower);
   const optStartsWithNounDef = /^(?:the|a|an)\s+[a-z]+\s+(?:that|which|of)\b/i.test(optLower);
   if (ansWords >= 5 && ansStartsWithVerb && optStartsWithNounDef) return false;
+  if (ansWords <= 3 && !ansStartsWithVerb && /^(?:it|they|this|that)\s+|\b(?:is|are|was|were)\b/.test(optLower)) {
+    return false;
+  }
+  if (ansStartsWithVerb && optWords <= 2 && !optStartsWithVerb) return false;
+
+  // 2) Operator/code symbols keep to operator/code family (never mix raw code with long prose clauses)
+  const isOperatorSymbol = (s: string) =>
+    /^(?:\/\/|\*\*|%|==|!=|<=|>=|and|or|not|[+\-*/<>])$/i.test(s.trim());
+  if (isOperatorSymbol(cleanOpt) !== isOperatorSymbol(correctAnswer)) {
+    return false;
+  }
 
   for (const prev of existingOptions) {
     const prevLower = normalizeOptionSurface(prev).toLowerCase();
@@ -1280,8 +1319,17 @@ function buildCandidatesFromProfile(
   const candidates: QuizCandidate[] = [];
   const subjectPeers = getSubjectPeerTerms(profile.subjectArea);
 
+  const GENERIC_NON_ENTITY_WORDS = new Set([
+    'using', 'based', 'given', 'known', 'called', 'allows', 'makes', 'takes', 'gives',
+    'follows', 'means', 'refers', 'between', 'through', 'within', 'several', 'various',
+    'first', 'second', 'third', 'other', 'another', 'example', 'process', 'steps', 'types',
+    'forms', 'solving', 'finding', 'current', 'initial', 'desired', 'main', 'lack', 'clear',
+    'single', 'common', 'general', 'shown', 'require', 'include', 'provides', 'often',
+    'typically', 'primarily', 'mainly', 'usually', 'always', 'never', 'simple', 'complex',
+    'efficient', 'effective', 'basic', 'specific', 'certain', 'important', 'following',
+  ]);
   const frequentDocNouns = Array.from(profile.globalTermFreq.entries())
-    .filter(([w]) => w.length >= 5 && /^[a-z][a-z-]+$/.test(w))
+    .filter(([w]) => w.length >= 5 && /^[a-z][a-z-]+$/.test(w) && !GENERIC_NON_ENTITY_WORDS.has(w))
     .sort((a, b) => b[1] - a[1])
     .slice(0, 50)
     .map(([w]) => ucFirst(w));
@@ -1291,14 +1339,14 @@ function buildCandidatesFromProfile(
       ...profile.definitions.map((d) => d.term),
       ...profile.structureFunctions.map((sf) => sf.entity),
       ...profile.classifications.flatMap((c) => c.members),
-      ...profile.keyTerminology,
+      ...profile.keyTerminology.filter((kt) => !GENERIC_NON_ENTITY_WORDS.has(kt.toLowerCase())),
       ...profile.keyPhrases,
       ...frequentDocNouns,
     ])
   ).filter((t) => t.length >= 3 && t.length <= 52);
 
   const unitPredicateFallbacks: string[] = [];
-  for (const u of profile.units.slice(0, 60)) {
+  for (const u of profile.units.slice(0, 80)) {
     const cleanU = cleanAcademicProse(stripBoilerplatePrefix(u.formattedText), 160);
     const m = cleanU.match(PRINCIPLE_VERB_REGEX);
     if (m && !/\bto$/i.test(m[1].trim())) {
@@ -1314,16 +1362,31 @@ function buildCandidatesFromProfile(
     }
   }
 
-  const allDescriptions = Array.from(
+  const allDefinitionClauses = Array.from(
     new Set([
       ...profile.definitions.map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 260))),
+      ...profile.classifications.flatMap((c) =>
+        c.types.map((t) => ucFirst(cleanAcademicProse(t.explanation, 260)))
+      ),
+    ])
+  ).filter((d) => d.length >= 16);
+
+  const allFunctionClauses = Array.from(
+    new Set([
       ...profile.structureFunctions.map((sf) =>
         ucFirst(cleanAcademicProse(sf.roleOrFunction, 260))
       ),
-      ...profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.effect, 260))),
       ...profile.characteristics.map((ch) => ucFirst(cleanAcademicProse(ch.statement, 260))),
       ...unitPredicateFallbacks,
     ])
+  ).filter((d) => d.length >= 16);
+
+  const allCausalClauses = Array.from(
+    new Set(profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.effect, 260))))
+  ).filter((d) => d.length >= 14);
+
+  const allDescriptions = Array.from(
+    new Set([...allDefinitionClauses, ...allFunctionClauses, ...allCausalClauses])
   ).filter((d) => d.length >= 16);
 
   const allCauses = Array.from(
@@ -1332,7 +1395,7 @@ function buildCandidatesFromProfile(
 
   const allStepActions = profile.processes.flatMap((p) =>
     p.steps.map((s) => ucFirst(cleanAcademicProse(s.rawText, 260)))
-  );
+  ).filter((s) => s.length >= 12);
 
   // =========================================================================
   // 1. DEFINITION & CONCEPT IDENTIFICATION (Knowledge & Comprehension)
@@ -1400,7 +1463,7 @@ function buildCandidatesFromProfile(
     if (defOption.length >= 18) {
       const descDistractors = pickDistractorsFromPools(
         defOption,
-        [localDescriptions, allDescriptions, allStepActions],
+        [localDescriptions, allDefinitionClauses, allDescriptions],
         3,
         def.term,
         def.sourceText,
@@ -1445,8 +1508,8 @@ function buildCandidatesFromProfile(
         profile.structureFunctions.map((other) =>
           ucFirst(cleanAcademicProse(other.roleOrFunction, 145))
         ),
+        allFunctionClauses,
         allDescriptions,
-        allStepActions,
       ],
       3,
       sf.entity
@@ -1504,7 +1567,14 @@ function buildCandidatesFromProfile(
         ),
         120
       );
-      if (impairedTarget.length >= 10) {
+      const isNonBioAbstractEntity =
+        /\b(?:Computer Science|Programming|Software Engineering|Mathematics|Statistics|History|Economics)\b/i.test(
+          profile.subjectArea
+        ) ||
+        /^(?:Python|Java|C\+\+|JavaScript|HTML|CSS|SQL|Pseudocode|Algorithms?|Heuristics?|Divide and conquer|Dynamic programming|Greedy selection|Digital computers|Flowcharts?)\b/i.test(
+          sf.entity
+        );
+      if (impairedTarget.length >= 10 && !isNonBioAbstractEntity) {
         const scenarioAnswer = `Impaired ability to ${toInfinitivePhrase(cleanRole)}`;
         const scenarioDistractors = roleDistractors.map(
           (r) => `Impaired ability to ${toInfinitivePhrase(r)}`
@@ -1883,7 +1953,7 @@ function buildCandidatesFromProfile(
       const reversedFalseOption = `${dist.subjectB} exhibits every defining property of ${dist.subjectA} under identical conditions`;
       const compDistractors = pickDistractorsFromPools(
         cleanComp,
-        [[reversedFalseOption], allDescriptions, allStepActions],
+        [[reversedFalseOption], allDefinitionClauses, allFunctionClauses],
         3
       );
       if (compDistractors.length === 3) {
@@ -1919,8 +1989,9 @@ function buildCandidatesFromProfile(
       cleanEffect,
       [
         profile.causeEffects.map((other) => ucFirst(cleanAcademicProse(other.effect, 145))),
-        allDescriptions,
-        allStepActions,
+        allCausalClauses,
+        allFunctionClauses,
+        allDefinitionClauses,
       ],
       3,
       cleanCause
@@ -1946,7 +2017,7 @@ function buildCandidatesFromProfile(
     const ucCause = ucFirst(cleanCause);
     const ecDistractors = pickDistractorsFromPools(
       ucCause,
-      [allCauses, allEntityNames, allDescriptions],
+      [allCauses, allFunctionClauses, allDefinitionClauses],
       3,
       cleanEffect
     );
@@ -1979,8 +2050,9 @@ function buildCandidatesFromProfile(
       stageC,
       [
         profile.causeEffects.map((other) => ucFirst(cleanAcademicProse(other.effect, 130))),
-        allDescriptions,
-        allStepActions,
+        allCausalClauses,
+        allFunctionClauses,
+        allDefinitionClauses,
       ],
       3,
       stageA
@@ -2005,7 +2077,7 @@ function buildCandidatesFromProfile(
 
     const midDistractors = pickDistractorsFromPools(
       stageB,
-      [allDescriptions, allStepActions, allCauses],
+      [allCausalClauses, allFunctionClauses, allCauses, allDefinitionClauses],
       3,
       stageA
     );
@@ -2040,17 +2112,28 @@ function buildCandidatesFromProfile(
         .filter((c) => c.category.toLowerCase() === cls.category.toLowerCase())
         .flatMap((c) => c.members.map((m) => m.toLowerCase()))
     );
+    const otherClassificationMembers = profile.classifications
+      .filter((c) => c.category.toLowerCase() !== cls.category.toLowerCase())
+      .flatMap((c) => c.members)
+      .filter((m) => !allCategoryMembers.has(m.toLowerCase()));
+    const namedDocTerms = [
+      ...otherClassificationMembers,
+      ...profile.definitions.map((d) => d.term),
+      ...profile.structureFunctions.map((sf) => sf.entity),
+    ].filter((e) => !allCategoryMembers.has(e.toLowerCase()));
     const nonMembers = allEntityNames.filter((e) => !allCategoryMembers.has(e.toLowerCase()));
     const peerNonMembers = subjectPeers.filter((e) => !allCategoryMembers.has(e.toLowerCase()));
 
     // Cover multiple members across the classification rather than only the first
-    for (const member of cls.members.slice(0, 3)) {
+    for (const member of cls.members.slice(0, 4)) {
       const clsDistractors = pickDistractorsFromPools(
         member,
-        [nonMembers, peerNonMembers],
+        [namedDocTerms, nonMembers, peerNonMembers],
         3,
         cls.category,
-        cls.statement
+        cls.statement,
+        false,
+        `${topicTag} ${cls.category}`
       );
       if (clsDistractors.length === 3) {
         candidates.push({
@@ -2198,8 +2281,22 @@ function buildCandidatesFromProfile(
         .map((r) => ucFirst(normalizeOptionSurface(r[col] || '')))
         .filter((v) => v && v !== '—' && v !== '-');
       const uniqueColValues = Array.from(new Set(colValues));
-      if (uniqueColValues.length >= 4) {
-        for (let rIdx = 0; rIdx < Math.min(tbl.rows.length, 3); rIdx++) {
+      const allTableCellValues = Array.from(
+        new Set(
+          tbl.rows.flatMap((r) =>
+            r
+              .slice(1)
+              .map((c) => ucFirst(normalizeOptionSurface(c || '')))
+              .filter((v) => v && v !== '—' && v !== '-')
+          )
+        )
+      );
+      const isCriterionTableCol = /^(?:criterion|criteria|feature|property|dimension|aspect|metric|attribute|factor)$/i.test(
+        tbl.headers[0] || ''
+      );
+      if (uniqueColValues.length >= 4 || allTableCellValues.length >= 4) {
+        const distractorPool = uniqueColValues.length >= 4 ? [uniqueColValues] : [uniqueColValues, allTableCellValues];
+        for (let rIdx = 0; rIdx < Math.min(tbl.rows.length, 4); rIdx++) {
           const row = tbl.rows[rIdx];
           const rowSubject = cleanAcademicProse(row[0] || '', 65);
           const cellAnswer = ucFirst(normalizeOptionSurface(row[col] || ''));
@@ -2207,27 +2304,30 @@ function buildCandidatesFromProfile(
 
           const cellDistractors = pickDistractorsFromPools(
             cellAnswer,
-            [uniqueColValues],
+            distractorPool,
             3,
             rowSubject,
             '',
             true
           );
           if (cellDistractors.length === 3) {
+            const stem = isCriterionTableCol
+              ? `In the ${tbl.title} comparison, which characteristic describes ${colHeader} in terms of ${rowSubject}?`
+              : `In the ${tbl.title} table, what is the ${colHeader} corresponding to ${rowSubject}?`;
             candidates.push({
               idKey: `tbl-cell:${tbl.title.toLowerCase()}:${rowSubject.toLowerCase()}:${col}`,
-              questionCategory: 'analytical',
+              questionCategory: isCriterionTableCol ? 'comparison' : 'analytical',
               cognitiveBand: 'comprehension',
               optionKind: 'table_cell',
               topicTag,
               pageNumber: tbl.pageNumber,
-              question: `In the ${tbl.title} table, what is the ${colHeader} corresponding to ${rowSubject}?`,
+              question: stem,
               correctAnswer: cellAnswer,
               distractors: cellDistractors,
-              evidenceText: `In ${tbl.title}, ${rowSubject} has ${colHeader}: ${cellAnswer}.`,
-              whyExplanation: `${tbl.title} lists ${cellAnswer} as the ${colHeader} for ${rowSubject}; the other options correspond to different rows in the table.`,
+              evidenceText: `In ${tbl.title}, ${rowSubject} for ${colHeader} is: ${cellAnswer}.`,
+              whyExplanation: `${tbl.title} specifies "${cellAnswer}" for ${rowSubject} under ${colHeader}; the other options belong to contrasting criteria or entries.`,
               factTokens: contentTokens(`${tbl.title} ${rowSubject} ${colHeader} ${cellAnswer}`),
-              salience: 1.24,
+              salience: isCriterionTableCol ? 1.44 : 1.28,
               stemLeakGuard: cellAnswer.length >= 5 ? cellAnswer : undefined,
               tableVerification: {
                 tableTitle: tbl.title,
@@ -2244,7 +2344,7 @@ function buildCandidatesFromProfile(
   }
 
   // =========================================================================
-  // 9. CHARACTERISTICS, EXAMPLES & CROSS-SECTION BRIDGES
+  // 9. CHARACTERISTICS, EXAMPLES, PROGRAMMING CONCEPTS & CROSS-SECTION BRIDGES
   // =========================================================================
   for (const ch of profile.characteristics) {
     const cleanCh = ucFirst(cleanAcademicProse(ch.statement, 145));
@@ -2253,7 +2353,7 @@ function buildCandidatesFromProfile(
 
     const chDistractors = pickDistractorsFromPools(
       cleanCh,
-      [allDescriptions, allStepActions],
+      [allFunctionClauses, allDefinitionClauses],
       3,
       ch.topic,
       ch.statement,
@@ -2287,7 +2387,7 @@ function buildCandidatesFromProfile(
     const topicTag = cleanTopicLabel(ex.sectionHeading, profile.subjectArea);
     const exDistractors = pickDistractorsFromPools(
       cleanEx,
-      [allExampleItems, allDescriptions],
+      [allExampleItems, allDefinitionClauses, allFunctionClauses],
       3,
       ex.title
     );
@@ -2306,6 +2406,48 @@ function buildCandidatesFromProfile(
         whyExplanation: `${cleanEx} illustrates ${ex.title} in practice.`,
         factTokens: contentTokens(ex.example),
         salience: ex.salience * 1.12,
+      });
+    }
+  }
+
+  // 9B. Programming Concepts, Operators, Pseudocode & Data Representation MCQs
+  const progExplanationsPool = profile.programmingConcepts.map((pc) =>
+    ucFirst(cleanAcademicProse(pc.explanation, 155))
+  ).filter((p) => p.length >= 16);
+  for (const pc of profile.programmingConcepts) {
+    const cleanPcExpl = ucFirst(cleanAcademicProse(pc.explanation, 155));
+    if (cleanPcExpl.length < 18) continue;
+    const topicTag = cleanTopicLabel(pc.sectionHeading, profile.subjectArea);
+    const pcDistractors = pickDistractorsFromPools(
+      cleanPcExpl,
+      [
+        progExplanationsPool,
+        allDefinitionClauses,
+        allFunctionClauses,
+      ],
+      3,
+      pc.concept,
+      pc.explanation,
+      false,
+      `${topicTag} ${pc.concept} ${pc.codeOrExpression || ''}`
+    );
+    if (pcDistractors.length === 3) {
+      candidates.push({
+        idKey: `prog:${normalizedFingerprint(`${pc.concept}:${cleanPcExpl}`).slice(0, 36)}`,
+        questionCategory: pc.kind === 'operator' || pc.kind === 'syntax_example' ? 'application' : 'conceptual',
+        cognitiveBand: pc.kind === 'syntax_example' ? 'application' : 'comprehension',
+        optionKind: 'definition_clause',
+        topicTag,
+        pageNumber: pc.pageNumber,
+        question: pc.codeOrExpression
+          ? `In ${topicTag}, which statement accurately describes ${pc.concept} (${pc.codeOrExpression})?`
+          : `In ${topicTag}, which statement accurately explains ${pc.concept}?`,
+        correctAnswer: cleanPcExpl,
+        distractors: pcDistractors,
+        evidenceText: pc.explanation,
+        whyExplanation: `${pc.concept} behaves as described: ${lcFirstPreserveAcronyms(cleanPcExpl)}.`,
+        factTokens: contentTokens(pc.explanation),
+        salience: pc.salience * 1.2,
       });
     }
   }
@@ -2343,14 +2485,34 @@ function buildCandidatesFromProfile(
   }
 
   // =========================================================================
-  // 10. QUANTITATIVE & CONCEPT SYNTHESIS FALLBACKS (RANKED BY TEXTRANK SALIENCE)
+  // 10. QUANTITATIVE & CONCEPT SYNTHESIS FALLBACKS (STRATIFIED ACROSS ALL SECTIONS)
   // =========================================================================
   const allDocQuantities = Array.from(
     new Set(profile.units.flatMap((u) => u.quantitiesUnits))
   );
 
-  const rankedUnits = [...profile.units].sort((a, b) => b.score - a.score);
-  for (const unit of rankedUnits.slice(0, 120)) {
+  let rankedUnits: typeof profile.units = [];
+  if (profile.sections.length >= 2) {
+    const perSecCap = Math.max(4, Math.ceil(160 / profile.sections.length));
+    const secQueues = profile.sections.map((sec) =>
+      [...sec.units].sort((a, b) => b.score - a.score).slice(0, perSecCap)
+    );
+    let qIdx = 0;
+    while (rankedUnits.length < 160) {
+      let pushed = false;
+      for (const q of secQueues) {
+        if (qIdx < q.length) {
+          rankedUnits.push(q[qIdx]);
+          pushed = true;
+        }
+      }
+      if (!pushed) break;
+      qIdx++;
+    }
+  } else {
+    rankedUnits = [...profile.units].sort((a, b) => b.score - a.score).slice(0, 160);
+  }
+  for (const unit of rankedUnits) {
     const cleanSent = cleanAcademicProse(stripBoilerplatePrefix(unit.formattedText), 175);
     if (cleanSent.length < 28) continue;
     const topicTag = cleanTopicLabel(unit.sectionHeading, profile.subjectArea);
