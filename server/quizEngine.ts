@@ -97,30 +97,92 @@ function deterministicHashInt(input: string): number {
   return parseInt(hex, 16);
 }
 
-function cleanAcademicProse(text: string, maxLen = 185): string {
-  const sanitized = stripSummarySourceAndPageRefs(text || '')
+export function isGrammaticallyCompleteOption(opt: string): boolean {
+  const trimmed = opt.trim().replace(/[.]+$/, '');
+  if (!trimmed || trimmed.length < 2) return false;
+
+  const danglingEndings =
+    /\b(?:a|an|the|and|or|but|nor|so|yet|because|which|that|while|whereas|although|since|of|to|in|for|on|with|as|by|at|from|into|through|between|under|against|without|upon|toward|towards|is|are|was|were|be|been|being|have|has|had|do|does|did|will|would|shall|should|can|could|may|might|must|two|three|several|different|new|special|various|certain|other|such|their|its|our|your|my|trying|using|combining|having|creating|making)\s*$/i;
+
+  if (danglingEndings.test(trimmed)) {
+    return false;
+  }
+
+  if (/[,;:\-—–]$/.test(trimmed)) {
+    return false;
+  }
+
+  if (!/[aeiouyAEIOUY0-9]/.test(trimmed)) {
+    return false;
+  }
+
+  return true;
+}
+
+function cleanAcademicProse(text: string, maxLen = 280): string {
+  let sanitized = stripSummarySourceAndPageRefs(text || '')
     .replace(/(?:[-=]{2,})\s*(?:Pages?|Slide)\s+\d+\s*(?:[-=]{2,})/gi, ' ')
     .replace(/\[Page\s+\d+\]/gi, ' ')
     .replace(/\(Pages?\s+\d+(?:\s*[-–]\s*\d+)?\)/gi, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[.]+$/, '');
-  if (sanitized.length <= maxLen) return sanitized;
-  const sliced = sanitized.slice(0, maxLen);
-  const lastBoundary = Math.max(
-    sliced.lastIndexOf(';'),
-    sliced.lastIndexOf(','),
-    sliced.lastIndexOf(' ')
-  );
-  if (lastBoundary >= Math.floor(maxLen * 0.56)) {
-    return sliced.slice(0, lastBoundary).trim().replace(/[,;:]+$/, '');
+    .trim();
+
+  const exampleMatch = sanitized.match(/^(.*?[.!?])\s*(?:Example|e\.g\.|For example)\b/i);
+  if (exampleMatch && exampleMatch[1].trim().length >= 20) {
+    sanitized = exampleMatch[1].trim();
+  } else {
+    const colonExampleMatch = sanitized.match(/^(.*?)(?:\.\s*|\s+)Example\s*:\s*.*$/i);
+    if (colonExampleMatch && colonExampleMatch[1].trim().length >= 20) {
+      sanitized = colonExampleMatch[1].trim();
+    }
   }
-  return sliced.trim();
+
+  sanitized = sanitized.replace(/[.]+$/, '').trim();
+
+  const effectiveMax = Math.max(maxLen, 240);
+  if (sanitized.length <= effectiveMax) return sanitized;
+
+  const sentences = sanitized.match(/[^.!?]+[.!?]+/g);
+  if (sentences && sentences.length > 0) {
+    const firstSent = sentences[0].trim().replace(/[.]+$/, '');
+    if (firstSent.length >= 20 && firstSent.length <= effectiveMax) {
+      return firstSent;
+    }
+  }
+
+  const clauseMatch = sanitized.match(/^([^;:—–]+)[;:—–]/);
+  if (clauseMatch && clauseMatch[1].trim().length >= 25 && clauseMatch[1].trim().length <= effectiveMax) {
+    return clauseMatch[1].trim();
+  }
+
+  const sliced = sanitized.slice(0, effectiveMax);
+  const lastSpace = sliced.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(effectiveMax * 0.55)) {
+    const candidate = sliced.slice(0, lastSpace).trim().replace(/[,;:]+$/, '');
+    if (isGrammaticallyCompleteOption(candidate)) {
+      return candidate;
+    }
+    const prevSpace = candidate.lastIndexOf(' ');
+    if (prevSpace >= Math.floor(effectiveMax * 0.45)) {
+      const prevCandidate = candidate.slice(0, prevSpace).trim().replace(/[,;:]+$/, '');
+      if (isGrammaticallyCompleteOption(prevCandidate)) {
+        return prevCandidate;
+      }
+    }
+  }
+
+  return sliced.trim().replace(/[,;:]+$/, '');
 }
 
 function cleanTopicLabel(rawTopic: string | null | undefined, fallbackSubject: string): string {
   const base = stripSummarySourceAndPageRefs(rawTopic || '').trim();
-  if (!base || /^(?:page\s*\d+|p\.\s*\d+|study material|core content|document summary)$/i.test(base)) {
+  if (
+    !base ||
+    /^(?:page\s*\d+|p\.\s*\d+|study material|core content|document summary)$/i.test(base) ||
+    /^(?:#|\/\/|\/\*|--)?\s*(?:display|print|compute|calculate|input|read|write|assign|return|declare|initialize|increment|decrement|store|prompt|set)\s+(?:the\s+)?(?:result|output|value|sum|variable|data|input|number|message|screen|console|string|total|values|numbers)\b/i.test(
+      base
+    )
+  ) {
     return fallbackSubject || 'Core Concepts';
   }
   return stripSourceFilenameFromTitle(base) || fallbackSubject || 'Core Concepts';
@@ -146,7 +208,7 @@ function ucFirst(text: string): string {
 }
 
 function normalizeOptionSurface(opt: string): string {
-  return cleanAcademicProse(opt, 175)
+  return cleanAcademicProse(opt, 280)
     .replace(/^[-*•]\s+/, '')
     .replace(/[,;:\s]+$/, '')
     .trim();
@@ -227,8 +289,9 @@ function isOptionCompatible(
   skipEvidenceContainmentCheck = false
 ): boolean {
   const cleanOpt = normalizeOptionSurface(candidateOption);
-  if (cleanOpt.length < 1 || cleanOpt.length > 175) return false;
+  if (cleanOpt.length < 1 || cleanOpt.length > 280) return false;
   if (!isCleanQuizOptionSurface(cleanOpt)) return false;
+  if (!isGrammaticallyCompleteOption(cleanOpt)) return false;
 
   const optLower = cleanOpt.toLowerCase();
   const ansLower = normalizeOptionSurface(correctAnswer).toLowerCase();
@@ -988,8 +1051,9 @@ function independentlyVerifyCandidate(
   }
 
   const normalizedCorrect = ucFirst(normalizeOptionSurface(cand.correctAnswer));
-  if (normalizedCorrect.length < 1 || normalizedCorrect.length > 175) return null;
+  if (normalizedCorrect.length < 1 || normalizedCorrect.length > 280) return null;
   if (!isCleanQuizOptionSurface(normalizedCorrect)) return null;
+  if (!isGrammaticallyCompleteOption(normalizedCorrect)) return null;
 
   // Stem leak guard: prevent verbatim giving away the exact answer inside question stem
   if (cand.stemLeakGuard && cand.stemLeakGuard.length >= 5) {
@@ -1003,6 +1067,8 @@ function independentlyVerifyCandidate(
   for (const d of cand.distractors) {
     const normD = ucFirst(normalizeOptionSurface(d));
     if (!normD) continue;
+    if (normD.length > 280) continue;
+    if (!isGrammaticallyCompleteOption(normD)) continue;
     if (normD.toLowerCase() === normalizedCorrect.toLowerCase()) continue;
     if (cleanDistractors.some((x) => x.toLowerCase() === normD.toLowerCase())) continue;
     cleanDistractors.push(normD);
@@ -1250,29 +1316,29 @@ function buildCandidatesFromProfile(
 
   const allDescriptions = Array.from(
     new Set([
-      ...profile.definitions.map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 145))),
+      ...profile.definitions.map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 260))),
       ...profile.structureFunctions.map((sf) =>
-        ucFirst(cleanAcademicProse(sf.roleOrFunction, 145))
+        ucFirst(cleanAcademicProse(sf.roleOrFunction, 260))
       ),
-      ...profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.effect, 145))),
-      ...profile.characteristics.map((ch) => ucFirst(cleanAcademicProse(ch.statement, 145))),
+      ...profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.effect, 260))),
+      ...profile.characteristics.map((ch) => ucFirst(cleanAcademicProse(ch.statement, 260))),
       ...unitPredicateFallbacks,
     ])
   ).filter((d) => d.length >= 16);
 
   const allCauses = Array.from(
-    new Set(profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.cause, 145))))
+    new Set(profile.causeEffects.map((ce) => ucFirst(cleanAcademicProse(ce.cause, 260))))
   ).filter((c) => c.length >= 10);
 
   const allStepActions = profile.processes.flatMap((p) =>
-    p.steps.map((s) => ucFirst(cleanAcademicProse(s.rawText, 145)))
+    p.steps.map((s) => ucFirst(cleanAcademicProse(s.rawText, 260)))
   );
 
   // =========================================================================
   // 1. DEFINITION & CONCEPT IDENTIFICATION (Knowledge & Comprehension)
   // =========================================================================
   profile.definitions.forEach((def, idx) => {
-    const cleanDef = cleanAcademicProse(def.rawDefinition, 155);
+    const cleanDef = cleanAcademicProse(def.rawDefinition, 260);
     if (cleanDef.length < 18) return;
     const topicTag = cleanTopicLabel(def.sectionHeading, profile.subjectArea);
 
@@ -1316,13 +1382,30 @@ function buildCandidatesFromProfile(
       });
     }
 
-    const defOption = ucFirst(cleanAcademicProse(def.rawDefinition, 145));
+    const sameTopicDefs = profile.definitions
+      .filter(
+        (d) =>
+          d.term.toLowerCase() !== def.term.toLowerCase() &&
+          cleanTopicLabel(d.sectionHeading, profile.subjectArea) === topicTag
+      )
+      .map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 260)));
+    const sameTopicChars = profile.characteristics
+      .filter((c) => cleanTopicLabel(c.sectionHeading, profile.subjectArea) === topicTag)
+      .map((c) => ucFirst(cleanAcademicProse(c.statement, 260)));
+    const localDescriptions = Array.from(
+      new Set([...sameTopicDefs, ...sameTopicChars])
+    ).filter((d) => d.length >= 16);
+
+    const defOption = ucFirst(cleanAcademicProse(def.rawDefinition, 260));
     if (defOption.length >= 18) {
       const descDistractors = pickDistractorsFromPools(
         defOption,
-        [allDescriptions, allStepActions],
+        [localDescriptions, allDescriptions, allStepActions],
         3,
-        def.term
+        def.term,
+        def.sourceText,
+        false,
+        `${topicTag} ${def.term}`
       );
       if (descDistractors.length === 3) {
         const conceptStems = [
@@ -2574,7 +2657,7 @@ function buildRichAcademicExplanation(
     }
   }
   const combined = contrast ? `${coreWhy}. ${contrast}` : `${coreWhy}.`;
-  return stripSummarySourceAndPageRefs(`${combined} (${cand.topicTag})`);
+  return stripSummarySourceAndPageRefs(combined);
 }
 
 /**

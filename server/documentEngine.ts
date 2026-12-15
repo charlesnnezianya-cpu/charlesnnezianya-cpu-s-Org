@@ -1427,6 +1427,13 @@ export function detectHeadingInfo(
   const trimmed = line.trim();
   if (!trimmed || trimmed.length > 95) return null;
   if (isCodeOrSyntaxLine(trimmed)) return null;
+  if (
+    /^(?:#|\/\/|\/\*|--)?\s*(?:display|print|compute|calculate|input|read|write|assign|return|declare|initialize|increment|decrement|store|prompt|set)\s+(?:the\s+)?(?:result|output|value|sum|variable|data|input|number|message|screen|console|string|total|values|numbers)\b/i.test(
+      trimmed
+    )
+  ) {
+    return null;
+  }
 
   const mdMatch = trimmed.match(/^(#{1,4})\s+(.+?)\s*#*$/);
   if (mdMatch) {

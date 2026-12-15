@@ -1629,6 +1629,42 @@ export async function listActiveAssessmentSessions(params: {
   return localActive;
 }
 
+export async function discardAssessmentSession(params: {
+  userId: string;
+  accessToken: string | null;
+  sessionId: string;
+  sessionToken?: string | null;
+}): Promise<{ ok: true; discarded: true }> {
+  assessmentSessions.delete(params.sessionId);
+  sessionLockQueues.delete(params.sessionId);
+
+  const cfg = getSupabaseAssessmentConfig();
+  if (cfg && params.accessToken) {
+    try {
+      await supabaseRestFetch(
+        `assessment_sessions?id=eq.${encodeURIComponent(params.sessionId)}&user_id=eq.${encodeURIComponent(params.userId)}`,
+        params.accessToken,
+        { method: 'DELETE' }
+      );
+    } catch {
+      try {
+        await supabaseRestFetch(
+          `assessment_sessions?id=eq.${encodeURIComponent(params.sessionId)}&user_id=eq.${encodeURIComponent(params.userId)}`,
+          params.accessToken,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'discarded', last_saved_at: new Date().toISOString() }),
+          }
+        );
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  return { ok: true, discarded: true };
+}
+
 export async function saveAssessmentProgress(params: {
   userId: string;
   accessToken: string | null;

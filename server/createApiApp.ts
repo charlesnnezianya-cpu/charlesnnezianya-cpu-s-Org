@@ -92,6 +92,7 @@ import {
   AssessmentHttpError,
   checkPracticeQuestionAnswer,
   createServerAssessmentSession,
+  discardAssessmentSession,
   getAssessmentSealKey,
   getSupabaseAssessmentConfig,
   listActiveAssessmentSessions,
@@ -2927,6 +2928,30 @@ export function createApiApp() {
 
   app.patch('/api/quizzes/sessions/:sessionId/progress', handleSaveSessionProgress);
   app.post('/api/quizzes/sessions/:sessionId/progress', handleSaveSessionProgress);
+
+  const handleDiscardSession = async (req: Request, res: Response) => {
+    try {
+      const caller = await resolveQuizCaller(req);
+      const sessionId = String(req.params.sessionId || req.body?.sessionId || '').trim();
+      if (!sessionId) {
+        return res.status(400).json({ error: 'An assessment sessionId is required.' });
+      }
+      const sessionToken = typeof req.body?.sessionToken === 'string' ? req.body.sessionToken : null;
+      const result = await discardAssessmentSession({
+        userId: caller.userId,
+        accessToken: caller.accessToken,
+        sessionId,
+        sessionToken,
+      });
+      return res.json(result);
+    } catch (err: unknown) {
+      return sendAssessmentError(res, 'quizzes.generate', err);
+    }
+  };
+
+  app.post('/api/quizzes/sessions/:sessionId/discard', handleDiscardSession);
+  app.delete('/api/quizzes/sessions/:sessionId', handleDiscardSession);
+  app.post('/api/quizzes/sessions/discard', handleDiscardSession);
 
   app.post('/api/quizzes/answer', async (req: Request, res: Response) => {
     try {

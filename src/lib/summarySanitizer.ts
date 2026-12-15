@@ -46,21 +46,29 @@ export function stripSourceFilenameFromTitle(rawTitle: string): string {
 function cleanSingleLineSourceAndPageRefs(line: string): string {
   if (!line) return '';
 
+  let normalized = line.replace(/^o\s+/g, '- ');
+  normalized = normalized.replace(/\b([A-Za-z]{2,})\.([A-Z][a-z])/g, (match, prefix, rest) => {
+    const lower = prefix.toLowerCase();
+    const abbrs = new Set(['eg', 'ie', 'dr', 'mr', 'mrs', 'ms', 'prof', 'st', 'vol', 'fig', 'eq', 'ref', 'sec', 'vs', 'etc']);
+    if (abbrs.has(lower)) return match;
+    return `${prefix}. ${rest}`;
+  });
+
   // Remove whole metadata lines such as "Source: lecture.pdf" or "References: Page 1-4"
   if (
     /^\s*(?:>{0,2}\s*)?(?:\*\*)?(?:sources?|references?|document\s+source|source\s+document|uploaded\s+file|file\s+location|storage\s+path|pdf\s+source)(?:\*\*)?\s*:/i.test(
-      line
+      normalized
     )
   ) {
     return '';
   }
 
   // Remove standalone PDF page boundary markers like "[Page 2]" or "--- Page 3 ---"
-  if (/^\s*(?:[-=]{2,}\s*)?[\[(]?\s*pages?\s+\d+\s*[\])]?(?:\s*[-=]{2,})?\s*$/i.test(line)) {
+  if (/^\s*(?:[-=]{2,}\s*)?[\[(]?\s*pages?\s+\d+\s*[\])]?(?:\s*[-=]{2,})?\s*$/i.test(normalized)) {
     return '';
   }
 
-  let out = line
+  let out = normalized
     // Remove inline PDF page boundary markers like "--- Page 1 ---" or "=== Page 2 ==="
     .replace(/(?:[-=]{2,})\s*(?:Pages?|Slide|Sheet)\s+\d+(?:\s*[-–,]\s*\d+)*\s*(?:[-=]{2,})\s*/gi, ' ')
     // Remove inline metadata labels like "Source: Biology_101.pdf."

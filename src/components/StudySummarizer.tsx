@@ -888,7 +888,7 @@ export function StudySummarizer({
               Document Summarizer
             </h2>
             <p className="mt-1 text-sm text-slate-200 sm:text-slate-600 dark:text-slate-400">
-              Turn your study materials into clear, well-organized summaries.
+              Structured study notes and summaries from your study materials.
             </p>
           </div>
 
@@ -1391,7 +1391,7 @@ export function StudySummarizer({
                 htmlFor="extracted-text-preview"
                 className="mb-1.5 block text-xs font-medium text-slate-700 select-none dark:text-slate-300"
               >
-                Extracted Text (optional manual edit before summarizing)
+                Extracted Text
               </label>
               <textarea
                 id="extracted-text-preview"

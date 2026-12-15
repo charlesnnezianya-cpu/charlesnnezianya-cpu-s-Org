@@ -123,7 +123,9 @@ export function DashboardLayout({
   // Active exam/quiz navigation protection
   const [activeExamInProgress, setActiveExamInProgress] = useState(false);
   const [activeExamIsTimed, setActiveExamIsTimed] = useState(false);
+  const [activeAssessmentMode, setActiveAssessmentMode] = useState<QuizAssessmentMode | null>(null);
   const [pendingNavSection, setPendingNavSection] = useState<DashboardSection | null>(null);
+  const discardActiveAttemptRef = useRef<(() => Promise<void> | void) | null>(null);
   const loadGenerationRef = useRef(0);
 
   // First-login biometric enrollment invitation
@@ -340,20 +342,32 @@ export function DashboardLayout({
   const handleActiveAttemptChange = useCallback(
     (
       active: boolean,
-      meta?: { assessmentMode: QuizAssessmentMode | null; isTimed: boolean }
+      meta?: {
+        assessmentMode: QuizAssessmentMode | null;
+        isTimed: boolean;
+        discardAttempt?: () => Promise<void> | void;
+      }
     ) => {
       setActiveExamInProgress(active);
       setActiveExamIsTimed(Boolean(active && meta?.isTimed));
+      setActiveAssessmentMode(active ? meta?.assessmentMode ?? null : null);
+      discardActiveAttemptRef.current = active ? (meta?.discardAttempt ?? null) : null;
     },
     []
   );
 
-  const confirmLeaveActiveExam = () => {
+  const confirmLeaveActiveExam = async () => {
     if (!pendingNavSection) return;
     const target = pendingNavSection;
+    const discardFn = discardActiveAttemptRef.current;
+    discardActiveAttemptRef.current = null;
     setPendingNavSection(null);
     setActiveExamInProgress(false);
     setActiveExamIsTimed(false);
+    setActiveAssessmentMode(null);
+    if (discardFn) {
+      await discardFn();
+    }
     markVisitedSection(target);
     setActiveSection(target);
   };
@@ -597,7 +611,7 @@ export function DashboardLayout({
         {/* Top Bar & Primary 4-Tool Workspace Navigation */}
         <div className="sticky top-0 z-25 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#080F1E]/95">
           <header className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-6 lg:px-8">
-            <div className="flex items-center lg:hidden">
+            <div className="flex items-center gap-3 lg:hidden">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
@@ -606,6 +620,7 @@ export function DashboardLayout({
               >
                 <Menu className="h-5 w-5" />
               </button>
+              <BrandLogo size="sm" tone="light" />
             </div>
 
             <div className="hidden lg:flex min-w-0 items-center gap-3">
@@ -624,10 +639,6 @@ export function DashboardLayout({
                   {sectionTitleMap[activeSection]}
                 </span>
               </div>
-            </div>
-
-            <div className="flex items-center justify-center lg:hidden">
-              <BrandLogo size="sm" tone="light" />
             </div>
 
             <div className="hidden lg:flex items-center gap-2 shrink-0">
@@ -933,12 +944,10 @@ export function DashboardLayout({
                   id="leave-exam-title"
                   className="font-display text-lg font-bold text-slate-900 dark:text-white"
                 >
-                  {activeExamIsTimed ? 'Timed Exam in Progress' : 'Practice Quiz in Progress'}
+                  {activeAssessmentMode === 'exam' || activeExamIsTimed ? 'Exam in progress' : 'Quiz in progress'}
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  {activeExamIsTimed
-                    ? 'You currently have a timed examination in progress. Leaving now will discard your unsubmitted responses and stop the exam timer.'
-                    : 'You currently have an untimed practice quiz in progress. Leaving now will discard your current unsubmitted progress.'}
+                  Your current answers haven&apos;t been submitted. Leaving now will discard this attempt.
                 </p>
               </div>
             </div>
@@ -948,14 +957,14 @@ export function DashboardLayout({
                 onClick={() => setPendingNavSection(null)}
                 className="min-h-11 rounded-xl bg-[#0F1E3D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#192F5D] dark:bg-[#1D4ED8] dark:hover:bg-blue-500"
               >
-                {activeExamIsTimed ? 'Stay on Exam' : 'Stay on Quiz'}
+                Stay here
               </button>
               <button
                 type="button"
-                onClick={confirmLeaveActiveExam}
+                onClick={() => { void confirmLeaveActiveExam(); }}
                 className="min-h-11 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
               >
-                Leave &amp; Discard
+                {activeAssessmentMode === 'exam' || activeExamIsTimed ? 'Leave exam' : 'Leave quiz'}
               </button>
             </div>
           </div>
