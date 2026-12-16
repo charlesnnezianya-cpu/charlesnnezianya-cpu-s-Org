@@ -48,6 +48,7 @@ import type {
   HybridArchitectureMeta,
   QuizCognitiveBand,
   QuizDifficulty,
+  QuizFormat,
   QuizQuestion,
   QuizQuestionCategory,
   QuizSourceMode,
@@ -1290,10 +1291,15 @@ const QUESTION_CATEGORY_SET = new Set<QuizQuestionCategory>([
 ]);
 
 interface RawAiQuizItem {
+  type?: unknown;
   question?: unknown;
   options?: unknown;
   correctOptionIndex?: unknown;
   correctAnswer?: unknown;
+  expectedAnswer?: unknown;
+  modelAnswer?: unknown;
+  markingCriteria?: unknown;
+  maxMarks?: unknown;
   explanation?: unknown;
   topicTag?: unknown;
   cognitiveBand?: unknown;
@@ -1480,10 +1486,23 @@ const DANGLING_QUIZ_OPTION_END_RE =
 
 const SYMBOLIC_OPERATOR_TOKEN_RE = /(?:\/\/|\*\*|==|!=|<=|>=|%|\+=|-=|\*=|\/=)/;
 
+const GENERIC_ISOLATED_OPTION_WORDS_RE =
+  /^(?:available|multiple|divided|total|primary|secondary|oxidative|dynamic|natural|average|features|elements|sequence|combined|reduced|increased|decreased|higher|lower|different|major|minor|similar|distinct|additional|essential|associated|producing|oxidizing|converting|dividing|multiplying|analyzing|describing|explaining|greater|smaller|larger|direct|indirect|active|passive|present|absent|normal|abnormal|positive|negative|formed|produced|released|generated|converted|broken|maintained|controlled|regulated|important|necessary|specific|particular|related|efficient|simple|fast|complex|basic|general|common|various|several|requires|allows|provides|occurs|used|following|using|based|given|known|called|solving|finding|current|initial|desired|main|types|forms|steps|ways)$/i;
+
 function isGrammaticallyCompleteQuizOption(option: string): boolean {
   const clean = option.trim();
   if (!clean) return false;
   if (!hasBalancedOptionParens(clean)) return false;
+  const openBrackets = (clean.match(/\[/g) || []).length;
+  const closeBrackets = (clean.match(/\]/g) || []).length;
+  if (openBrackets !== closeBrackets) return false;
+  if (/without a separate detailed explanation|named in the (?:source )?(?:document|material)/i.test(clean)) {
+    return false;
+  }
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 1 && GENERIC_ISOLATED_OPTION_WORDS_RE.test(words[0])) {
+    return false;
+  }
   if (/\.pdf\b|\bpages?\s+\d+\b|\b(?:see|refer\s+to)\s+(?:section|chapter|figure|table|page)\b/i.test(clean)) {
     return false;
   }
@@ -1561,36 +1580,69 @@ function hasExplanationConsistency(
   explanation: string,
   meta?: AiQuizVerificationMeta,
   sourceCorpusTokens?: Set<string>,
-  groundingMode?: 'document' | 'topic'
+  groundingMode?: 'document' | 'topic',
+  explicitExpectedAnswer?: string
 ): boolean {
   const cleanExpl = explanation.trim();
-  const correctOpt = options[correctIdx].trim();
-  const distractors = options.filter((_, idx) => idx !== correctIdx).map((o) => o.trim());
-
-  // 1. Explanation must never affirm a distractor verbatim as "the correct answer is <distractor>"
   const explLower = cleanExpl.toLowerCase();
-  for (const dist of distractors) {
-    if (dist.length < 4) continue;
-    const distEsc = escapeRegexLiteral(dist.toLowerCase());
-    if (new RegExp(`\\b(?:correct\\s+answer|right\\s+answer|correct\\s+option)\\s+is\\s+["'\`]?${distEsc}\\b`, 'i').test(explLower)) {
-      return false;
+
+  // 0. Reject boilerplate / truncated / placeholder / meta-commentary explanations
+  if (
+    /without a separate detailed explanation|named in the (?:source )?(?:document|material)|^key property of |^alternatives such as |^both .+ rely on |^this question (?:tests|evaluates|assesses|requires|examines|asks)\b|\b(?:illustrates|explains|exemplifies)\s+\d+\.?$/i.test(
+      cleanExpl
+    )
+  ) {
+    return false;
+  }
+
+  const isTheory = options.length === 0;
+  const correctOpt = isTheory
+    ? (explicitExpectedAnswer || '').trim()
+    : (options[correctIdx] || '').trim();
+  const distractors = isTheory
+    ? []
+    : options.filter((_, idx) => idx !== correctIdx).map((o) => o.trim());
+
+  if (!isTheory) {
+    // 1. Explanation must never affirm a distractor verbatim as "the correct answer is <distractor>"
+    for (const dist of distractors) {
+      if (dist.length < 4) continue;
+      const distEsc = escapeRegexLiteral(dist.toLowerCase());
+      if (new RegExp(`\\b(?:correct\\s+answer|right\\s+answer|correct\\s+option)\\s+is\\s+["'\`]?${distEsc}\\b`, 'i').test(explLower)) {
+        return false;
+      }
+    }
+
+    // 2. Explanation must never directly mark the chosen correct option itself as wrong/incorrect
+    if (correctOpt.length >= 4) {
+      const corrEsc = escapeRegexLiteral(correctOpt.toLowerCase());
+      if (new RegExp(`\\b${corrEsc}["'\`]?\\s+(?:is\\s+(?:incorrect|wrong|false)|fails\\s+to\\s+be\\s+correct)\\b`, 'i').test(explLower)) {
+        return false;
+      }
     }
   }
 
-  // 2. Explanation must never directly mark the chosen correct option itself as wrong/incorrect
-  if (correctOpt.length >= 4) {
-    const corrEsc = escapeRegexLiteral(correctOpt.toLowerCase());
-    if (new RegExp(`\\b${corrEsc}["'\`]?\\s+(?:is\\s+(?:incorrect|wrong|false)|fails\\s+to\\s+be\\s+correct)\\b`, 'i').test(explLower)) {
-      return false;
-    }
-  }
-
-  // 3. Explanation must relate semantically to stem/correctAnswer/evidence (prevent mismatched explanations)
+  // 3. Explanation must relate semantically to stem/correctAnswer/evidence AND avoid empty restatement tautology
   const explTokens = contentTokens(cleanExpl);
   const anchorTokens = contentTokens(`${stem} ${correctOpt} ${meta?.supportingEvidence || ''}`);
   if (explTokens.size >= 4 && anchorTokens.size >= 4) {
     const sim = tokenSimilarity(explTokens, anchorTokens);
-    if (sim.containment === 0 && !explLower.includes(correctOpt.toLowerCase())) {
+    if (sim.containment === 0 && (!correctOpt || !explLower.includes(correctOpt.toLowerCase()))) {
+      return false;
+    }
+  }
+
+  if (!isTheory) {
+    const stemAnswerTokens = contentTokens(`${stem} ${correctOpt}`);
+    let novelTokensCount = 0;
+    for (const tok of explTokens) {
+      if (!stemAnswerTokens.has(tok)) novelTokensCount += 1;
+    }
+    const hasCausalOrContrast =
+      /\b(?:because|since|therefore|thus|whereas|while|although|unlike|by contrast|rather than|allows|enables|prevents|causes|leads to|results in|occurs when|operates|truncating|catalyzes|instead|incorrect)\b/i.test(
+        cleanExpl
+      );
+    if (cleanExpl.length < 110 && novelTokensCount < 2 && !hasCausalOrContrast) {
       return false;
     }
   }
@@ -1612,6 +1664,38 @@ function hasExplanationConsistency(
   return true;
 }
 
+function normalizeMarkingCriteriaList(rawCriteria: unknown, expectedAnswer: string): string[] {
+  const normalized: string[] = [];
+  const pushItem = (raw: string) => {
+    const clean = stripSummarySourceAndPageRefs(raw)
+      .replace(/^[-*•\d.)\s]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean.length < 6) return;
+    if (normalized.some((existing) => existing.toLowerCase() === clean.toLowerCase())) return;
+    normalized.push(clean);
+  };
+
+  if (Array.isArray(rawCriteria)) {
+    for (const entry of rawCriteria) {
+      if (typeof entry === 'string') pushItem(entry);
+    }
+  }
+
+  if (normalized.length < 2 && expectedAnswer.length >= 24) {
+    const clauses = expectedAnswer
+      .split(/(?<=[.!?])\s+|;\s+/)
+      .map((s) => s.replace(/[.]+$/, '').trim())
+      .filter((s) => s.length >= 12);
+    for (const c of clauses) {
+      if (normalized.length >= 3) break;
+      pushItem(c);
+    }
+  }
+
+  return normalized.slice(0, 5);
+}
+
 /**
  * 50% Deterministic Validation, Anti-Hallucination Filtering, Answer Sync,
  * Per-User Variation Filtering, Cognitive Balancing, and Fisher-Yates Shuffling.
@@ -1620,6 +1704,7 @@ export function validateAndFinalizeQuizQuestions(params: {
   questions: QuizQuestion[];
   targetCount: number;
   difficulty: QuizDifficulty;
+  format?: QuizFormat;
   groundingMode: 'document' | 'topic';
   sourceCorpusTokens?: Set<string>;
   defaultTopicTag: string;
@@ -1635,6 +1720,8 @@ export function validateAndFinalizeQuizQuestions(params: {
     questions: T[]
   ) => T[];
 }): QuizQuestion[] {
+  const validFormat: QuizFormat =
+    params.format === 'theory' || params.format === 'mixed' ? params.format : 'objective';
   const seenStemFingerprints = new Set<string>();
   const seenStemTokens: Set<string>[] = [];
   const freshValidated: QuizQuestion[] = [];
@@ -1646,90 +1733,18 @@ export function validateAndFinalizeQuizQuestions(params: {
 
     const cleanStem = stripSummarySourceAndPageRefs(raw.question).replace(/\s+/g, ' ').trim();
     if (cleanStem.length < 16) continue;
-    if (!Array.isArray(raw.options) || raw.options.length < 4) continue;
-
-    const cleanOptsRaw = raw.options
-      .slice(0, 4)
-      .map((o) => stripSummarySourceAndPageRefs(String(o ?? '')).replace(/\s+/g, ' ').trim());
-
-    if (cleanOptsRaw.some((o) => o.length === 0)) continue;
-    if (new Set(cleanOptsRaw.map((o) => o.toLowerCase())).size !== 4) continue;
-    if (
-      cleanOptsRaw.some((o) =>
-        /^(?:all of the above|none of the above|both [a-d] and [a-d]|primary process|secondary mechanism|structural variant|control parameter)$/i.test(
-          o
-        )
-      )
-    ) {
+    if (/which academic term accurately completes the principle/i.test(cleanStem)) continue;
+    if (/shared analytical bridge between/i.test(cleanStem)) continue;
+    if (/without a separate detailed explanation|named in the (?:source )?(?:document|material)/i.test(cleanStem)) {
       continue;
     }
-
-    if (cleanOptsRaw.some((o) => !isGrammaticallyCompleteQuizOption(o))) continue;
-    if (!hasSemanticOptionSetParity(cleanOptsRaw)) continue;
-
-    // Resolve and synchronize correctOptionIndex and expectedAnswer
-    let correctIdx =
-      typeof raw.correctOptionIndex === 'number' &&
-      Number.isInteger(raw.correctOptionIndex) &&
-      raw.correctOptionIndex >= 0 &&
-      raw.correctOptionIndex < 4
-        ? raw.correctOptionIndex
-        : -1;
-
-    if (correctIdx === -1 && typeof raw.expectedAnswer === 'string' && raw.expectedAnswer.trim()) {
-      const targetLower = stripSummarySourceAndPageRefs(raw.expectedAnswer).trim().toLowerCase();
-      correctIdx = cleanOptsRaw.findIndex((opt) => opt.toLowerCase() === targetLower);
-    }
-    if (correctIdx < 0 || correctIdx >= 4) continue;
-
-    if (/which academic term accurately completes the principle/i.test(cleanStem)) continue;
     if (/(?:\.\.\.|…)/.test(cleanStem)) continue;
 
-    // Anti-hallucination verification gate for document-grounded AI questions
+    const isTheoryItem = raw.type === 'theory';
+    if (validFormat === 'objective' && isTheoryItem) continue;
+    if (validFormat === 'theory' && !isTheoryItem) continue;
+
     const stemTokens = contentTokens(cleanStem);
-    if (params.groundingMode === 'document' && params.sourceCorpusTokens && params.sourceCorpusTokens.size > 0) {
-      const combinedTokens = contentTokens(`${cleanStem} ${cleanOptsRaw[correctIdx]}`);
-      const { containment } = tokenSimilarity(combinedTokens, params.sourceCorpusTokens);
-      if (containment < 0.22 && combinedTokens.size >= 4) {
-        continue;
-      }
-    }
-
-    const cleanExplanation = stripSummarySourceAndPageRefs(
-      String(raw.explanation || '')
-    ).trim();
-    if (cleanExplanation.length < 16 || /^Key property of /i.test(cleanExplanation)) {
-      continue;
-    }
-
-    const aiMeta = AI_QUIZ_VERIFICATION_META.get(raw);
-    if (
-      !hasExplanationConsistency(
-        cleanStem,
-        cleanOptsRaw,
-        correctIdx,
-        cleanExplanation,
-        aiMeta,
-        params.sourceCorpusTokens,
-        params.groundingMode
-      )
-    ) {
-      continue;
-    }
-
-    // Deduplicate against previously accepted questions
-    const stemFp = cleanStem.toLowerCase().replace(/[^a-z0-9]+/g, '');
-    if (seenStemFingerprints.has(stemFp)) continue;
-
-    const isNearDup = seenStemTokens.some((prev) => {
-      const sim = tokenSimilarity(stemTokens, prev);
-      return sim.jaccard >= 0.72 || sim.containment >= 0.88;
-    });
-    if (isNearDup) continue;
-
-    seenStemFingerprints.add(stemFp);
-    seenStemTokens.push(stemTokens);
-
     const band: QuizCognitiveBand =
       raw.cognitiveBand && COGNITIVE_BAND_SET.has(raw.cognitiveBand)
         ? raw.cognitiveBand
@@ -1755,20 +1770,154 @@ export function validateAndFinalizeQuizQuestions(params: {
         ? cleanTopicRaw
         : params.defaultTopicTag;
 
-    const formatted: QuizQuestion = {
-      id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
-      number: freshValidated.length + repeatValidated.length + 1,
-      type: 'objective',
-      question: cleanStem,
-      options: cleanOptsRaw,
-      correctOptionIndex: correctIdx,
-      expectedAnswer: cleanOptsRaw[correctIdx],
-      maxMarks: Math.max(1, Number(raw.maxMarks) || 1),
-      explanation: cleanExplanation,
-      topicTag,
-      cognitiveBand: band,
-      questionCategory: category,
-    };
+    const aiMeta = AI_QUIZ_VERIFICATION_META.get(raw);
+
+    let formatted: QuizQuestion;
+    if (isTheoryItem) {
+      const cleanExpected = stripSummarySourceAndPageRefs(String(raw.expectedAnswer || ''))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanExpected.length < 20) continue;
+
+      const criteria = normalizeMarkingCriteriaList(raw.markingCriteria, cleanExpected);
+      if (criteria.length < 2) continue;
+
+      if (params.groundingMode === 'document' && params.sourceCorpusTokens && params.sourceCorpusTokens.size > 0) {
+        const combinedTokens = contentTokens(`${cleanStem} ${cleanExpected}`);
+        const { containment } = tokenSimilarity(combinedTokens, params.sourceCorpusTokens);
+        if (containment < 0.22 && combinedTokens.size >= 4) {
+          continue;
+        }
+      }
+
+      const cleanExplanation = stripSummarySourceAndPageRefs(
+        String(raw.explanation || cleanExpected)
+      ).trim();
+      if (cleanExplanation.length < 18) continue;
+      if (
+        !hasExplanationConsistency(
+          cleanStem,
+          [],
+          -1,
+          cleanExplanation,
+          aiMeta,
+          params.sourceCorpusTokens,
+          params.groundingMode,
+          cleanExpected
+        )
+      ) {
+        continue;
+      }
+
+      formatted = {
+        id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
+        number: freshValidated.length + repeatValidated.length + 1,
+        type: 'theory',
+        question: cleanStem,
+        options: [],
+        expectedAnswer: cleanExpected,
+        markingCriteria: criteria,
+        maxMarks: Math.min(10, Math.max(2, Number(raw.maxMarks) || 3)),
+        explanation: cleanExplanation,
+        topicTag,
+        cognitiveBand: band,
+        questionCategory: category,
+      };
+    } else {
+      if (!Array.isArray(raw.options) || raw.options.length < 4) continue;
+
+      const cleanOptsRaw = raw.options
+        .slice(0, 4)
+        .map((o) => stripSummarySourceAndPageRefs(String(o ?? '')).replace(/\s+/g, ' ').trim());
+
+      if (cleanOptsRaw.some((o) => o.length === 0)) continue;
+      if (new Set(cleanOptsRaw.map((o) => o.toLowerCase())).size !== 4) continue;
+      if (
+        cleanOptsRaw.some((o) =>
+          /^(?:all of the above|none of the above|both [a-d] and [a-d]|primary process|secondary mechanism|structural variant|control parameter)$/i.test(
+            o
+          )
+        )
+      ) {
+        continue;
+      }
+
+      if (cleanOptsRaw.some((o) => !isGrammaticallyCompleteQuizOption(o))) continue;
+      if (!hasSemanticOptionSetParity(cleanOptsRaw)) continue;
+
+      // Resolve and synchronize correctOptionIndex and expectedAnswer
+      let correctIdx =
+        typeof raw.correctOptionIndex === 'number' &&
+        Number.isInteger(raw.correctOptionIndex) &&
+        raw.correctOptionIndex >= 0 &&
+        raw.correctOptionIndex < 4
+          ? raw.correctOptionIndex
+          : -1;
+
+      if (correctIdx === -1 && typeof raw.expectedAnswer === 'string' && raw.expectedAnswer.trim()) {
+        const targetLower = stripSummarySourceAndPageRefs(raw.expectedAnswer).trim().toLowerCase();
+        correctIdx = cleanOptsRaw.findIndex((opt) => opt.toLowerCase() === targetLower);
+      }
+      if (correctIdx < 0 || correctIdx >= 4) continue;
+
+      // Anti-hallucination verification gate for document-grounded AI questions
+      if (params.groundingMode === 'document' && params.sourceCorpusTokens && params.sourceCorpusTokens.size > 0) {
+        const combinedTokens = contentTokens(`${cleanStem} ${cleanOptsRaw[correctIdx]}`);
+        const { containment } = tokenSimilarity(combinedTokens, params.sourceCorpusTokens);
+        if (containment < 0.22 && combinedTokens.size >= 4) {
+          continue;
+        }
+      }
+
+      const cleanExplanation = stripSummarySourceAndPageRefs(
+        String(raw.explanation || '')
+      ).trim();
+      if (cleanExplanation.length < 16 || /^Key property of /i.test(cleanExplanation)) {
+        continue;
+      }
+
+      if (
+        !hasExplanationConsistency(
+          cleanStem,
+          cleanOptsRaw,
+          correctIdx,
+          cleanExplanation,
+          aiMeta,
+          params.sourceCorpusTokens,
+          params.groundingMode
+        )
+      ) {
+        continue;
+      }
+
+      formatted = {
+        id: raw.id || `q-${freshValidated.length + repeatValidated.length + 1}`,
+        number: freshValidated.length + repeatValidated.length + 1,
+        type: 'objective',
+        question: cleanStem,
+        options: cleanOptsRaw,
+        correctOptionIndex: correctIdx,
+        expectedAnswer: cleanOptsRaw[correctIdx],
+        maxMarks: Math.max(1, Number(raw.maxMarks) || 1),
+        explanation: cleanExplanation,
+        topicTag,
+        cognitiveBand: band,
+        questionCategory: category,
+      };
+    }
+
+    // Deduplicate against previously accepted questions
+    const stemFp = cleanStem.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (seenStemFingerprints.has(stemFp)) continue;
+
+    const isNearDup = seenStemTokens.some((prev) => {
+      const sim = tokenSimilarity(stemTokens, prev);
+      return sim.jaccard >= 0.72 || sim.containment >= 0.88;
+    });
+    if (isNearDup) continue;
+
+    seenStemFingerprints.add(stemFp);
+    seenStemTokens.push(stemTokens);
 
     if (params.excludeStemFingerprints?.has(stemFp)) {
       repeatValidated.push(formatted);
@@ -1782,7 +1931,34 @@ export function validateAndFinalizeQuizQuestions(params: {
       ? freshValidated
       : [...freshValidated, ...repeatValidated];
 
-  const bounded = combined.slice(0, params.targetCount);
+  let bounded: QuizQuestion[];
+  if (validFormat === 'mixed' && params.targetCount >= 2) {
+    const objPool = combined.filter((q) => q.type === 'objective');
+    const theoryPool = combined.filter((q) => q.type === 'theory');
+    if (objPool.length > 0 && theoryPool.length > 0) {
+      const targetTheory = Math.max(
+        1,
+        Math.min(theoryPool.length, Math.min(params.targetCount - 1, Math.round(params.targetCount * 0.35)))
+      );
+      const targetObj = Math.min(objPool.length, params.targetCount - targetTheory);
+      const chosenObj = objPool.slice(0, targetObj);
+      const chosenTheory = theoryPool.slice(0, targetTheory);
+      const spareObj = objPool.slice(targetObj);
+      const spareTheory = theoryPool.slice(targetTheory);
+      const assembled = [...chosenObj, ...chosenTheory];
+      while (assembled.length < params.targetCount) {
+        if (spareObj.length > 0) assembled.push(spareObj.shift()!);
+        else if (spareTheory.length > 0) assembled.push(spareTheory.shift()!);
+        else break;
+      }
+      bounded = assembled;
+    } else {
+      bounded = combined.slice(0, params.targetCount);
+    }
+  } else {
+    bounded = combined.slice(0, params.targetCount);
+  }
+
   const finalOrdered =
     params.shuffle && params.shuffleFn ? params.shuffleFn(bounded) : bounded;
 
@@ -1796,7 +1972,8 @@ export function validateAndFinalizeQuizQuestions(params: {
 export function parseAiQuizBatch(
   rawJsonText: string,
   defaultTopicTag: string,
-  defaultBand: QuizCognitiveBand
+  defaultBand: QuizCognitiveBand,
+  expectedFormat: QuizFormat = 'objective'
 ): QuizQuestion[] {
   const parsed = parseAiJsonResponse<{ questions?: RawAiQuizItem[] }>(
     rawJsonText,
@@ -1807,25 +1984,7 @@ export function parseAiQuizBatch(
   const out: QuizQuestion[] = [];
   for (let idx = 0; idx < parsed.questions.length; idx++) {
     const item = parsed.questions[idx];
-    if (!item || typeof item.question !== 'string' || !Array.isArray(item.options)) continue;
-    const opts = item.options.map((o) => String(o ?? '').trim()).filter(Boolean);
-    if (opts.length < 4) continue;
-
-    let correctIdx =
-      typeof item.correctOptionIndex === 'number' &&
-      Number.isInteger(item.correctOptionIndex) &&
-      item.correctOptionIndex >= 0 &&
-      item.correctOptionIndex < 4
-        ? item.correctOptionIndex
-        : -1;
-
-    if (correctIdx === -1 && typeof item.correctAnswer === 'string') {
-      const caLower = item.correctAnswer.trim().toLowerCase();
-      correctIdx = opts.slice(0, 4).findIndex((o) => o.toLowerCase() === caLower);
-    }
-    if (correctIdx < 0 || correctIdx > 3) {
-      continue;
-    }
+    if (!item || typeof item.question !== 'string') continue;
 
     const rawBand = String(item.cognitiveBand || '').toLowerCase() as QuizCognitiveBand;
     const cognitiveBand = COGNITIVE_BAND_SET.has(rawBand) ? rawBand : defaultBand;
@@ -1834,25 +1993,80 @@ export function parseAiQuizBatch(
     const questionCategory = QUESTION_CATEGORY_SET.has(rawCat) ? rawCat : 'conceptual';
 
     const rawExpl = typeof item.explanation === 'string' ? item.explanation.trim() : '';
-    if (rawExpl.length < 14) continue;
+    const topicTag =
+      typeof item.topicTag === 'string' && item.topicTag.trim().length >= 2
+        ? item.topicTag.trim()
+        : defaultTopicTag;
 
-    const qObj: QuizQuestion = {
-      id: `ai-q-${idx + 1}`,
-      number: idx + 1,
-      type: 'objective',
-      question: item.question.trim(),
-      options: opts.slice(0, 4),
-      correctOptionIndex: correctIdx,
-      expectedAnswer: opts[correctIdx],
-      maxMarks: 1,
-      explanation: rawExpl,
-      topicTag:
-        typeof item.topicTag === 'string' && item.topicTag.trim().length >= 2
-          ? item.topicTag.trim()
-          : defaultTopicTag,
-      cognitiveBand,
-      questionCategory,
-    };
+    const rawExpectedStr =
+      typeof item.expectedAnswer === 'string'
+        ? item.expectedAnswer.trim()
+        : typeof item.modelAnswer === 'string'
+          ? item.modelAnswer.trim()
+          : '';
+    const opts = Array.isArray(item.options)
+      ? item.options.map((o) => String(o ?? '').trim()).filter(Boolean)
+      : [];
+
+    const looksLikeTheory =
+      item.type === 'theory' ||
+      (expectedFormat === 'theory' && rawExpectedStr.length >= 20 && opts.length < 2);
+
+    let qObj: QuizQuestion | null = null;
+    if (looksLikeTheory) {
+      if (expectedFormat === 'objective') continue;
+      if (rawExpectedStr.length < 20) continue;
+      const markingCriteria = normalizeMarkingCriteriaList(item.markingCriteria, rawExpectedStr);
+      if (markingCriteria.length < 2) continue;
+
+      qObj = {
+        id: `ai-q-${idx + 1}`,
+        number: idx + 1,
+        type: 'theory',
+        question: item.question.trim(),
+        options: [],
+        expectedAnswer: rawExpectedStr,
+        markingCriteria,
+        maxMarks: Math.min(10, Math.max(2, Number(item.maxMarks) || 3)),
+        explanation: rawExpl.length >= 16 ? rawExpl : rawExpectedStr,
+        topicTag,
+        cognitiveBand,
+        questionCategory,
+      };
+    } else {
+      if (expectedFormat === 'theory') continue;
+      if (opts.length < 4) continue;
+
+      let correctIdx =
+        typeof item.correctOptionIndex === 'number' &&
+        Number.isInteger(item.correctOptionIndex) &&
+        item.correctOptionIndex >= 0 &&
+        item.correctOptionIndex < 4
+          ? item.correctOptionIndex
+          : -1;
+
+      if (correctIdx === -1 && typeof item.correctAnswer === 'string') {
+        const caLower = item.correctAnswer.trim().toLowerCase();
+        correctIdx = opts.slice(0, 4).findIndex((o) => o.toLowerCase() === caLower);
+      }
+      if (correctIdx < 0 || correctIdx > 3) continue;
+      if (rawExpl.length < 14) continue;
+
+      qObj = {
+        id: `ai-q-${idx + 1}`,
+        number: idx + 1,
+        type: 'objective',
+        question: item.question.trim(),
+        options: opts.slice(0, 4),
+        correctOptionIndex: correctIdx,
+        expectedAnswer: opts[correctIdx],
+        maxMarks: 1,
+        explanation: rawExpl,
+        topicTag,
+        cognitiveBand,
+        questionCategory,
+      };
+    }
 
     const supportingEvidence =
       typeof item.supportingEvidence === 'string' && item.supportingEvidence.trim().length >= 12
@@ -1876,18 +2090,96 @@ export function parseAiQuizBatch(
   return out;
 }
 
+function buildFormatPromptInstructions(
+  format: QuizFormat,
+  objectiveNeed: number,
+  theoryNeed: number
+): string {
+  if (format === 'theory') {
+    return `QUESTION FORMAT: OPEN-ENDED WRITTEN THEORY ONLY (strictly "type": "theory", NO multiple-choice "options").
+Each theory question must require analytical explanation, synthesis, derivation, comparison, or application, paired with a detailed 1-3 sentence "expectedAnswer" and a 2-4 item "markingCriteria" array listing exact gradable rubric points. Assign "maxMarks" (3 for conceptual, 4 for analytical/problem-solving). For "explanation", write genuine causal or contrastive academic reasoning explaining WHY the mechanism or principle holds (using connectives like "because", "whereas", "therefore", or "leads to"; never meta-commentary such as "This question tests...").
+Return strict JSON:
+{
+  "questions": [
+    {
+      "type": "theory",
+      "question": "Open-ended analytical question?",
+      "expectedAnswer": "Comprehensive 1-3 sentence model academic answer.",
+      "markingCriteria": ["First key point required", "Second causal/mechanistic point required", "Third distinguishing detail if applicable"],
+      "maxMarks": 3,
+      "explanation": "Causal/mechanistic explanation detailing why this relationship holds rather than competing misconceptions.",
+      "topicTag": "Subtopic Name",
+      "cognitiveBand": "analysis",
+      "questionCategory": "conceptual"
+    }
+  ]
+}`;
+  }
+  if (format === 'mixed') {
+    return `QUESTION FORMAT: MIXED ASSESSMENT — produce approximately ${objectiveNeed} "objective" multiple-choice questions AND ${theoryNeed} "theory" open-ended written questions (AT LEAST 1 of each type).
+- Objective items MUST set "type": "objective", have 4 coherent same-category options (no single-word vague adjectives like "Multiple" or "Available"), accurate "correctOptionIndex" (0..3), and a causal non-tautological "explanation" stating why the right answer holds and why distractors fail.
+- Theory items MUST set "type": "theory", have "options": [], a 1-3 sentence "expectedAnswer", a 2-4 point "markingCriteria" rubric array, "maxMarks" (3 or 4), and a causal "explanation" explaining WHY the concept operates as stated (never meta-commentary like "This question tests...").
+Return strict JSON:
+{
+  "questions": [
+    {
+      "type": "objective",
+      "question": "Multiple-choice question?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctOptionIndex": 0,
+      "explanation": "Causal explanation showing why the correct option holds and distractors fail.",
+      "topicTag": "Subtopic Name",
+      "cognitiveBand": "application",
+      "questionCategory": "conceptual"
+    },
+    {
+      "type": "theory",
+      "question": "Open-ended theory question?",
+      "expectedAnswer": "Model answer covering key concepts and reasoning.",
+      "markingCriteria": ["Key rubric point 1", "Key rubric point 2", "Key rubric point 3"],
+      "maxMarks": 4,
+      "explanation": "Causal explanation showing why these mechanisms and distinctions establish mastery.",
+      "topicTag": "Subtopic Name",
+      "cognitiveBand": "analysis",
+      "questionCategory": "analytical"
+    }
+  ]
+}`;
+  }
+
+  return `QUESTION FORMAT: MULTIPLE-CHOICE ("type": "objective") with exactly 4 unique, complete, grammatically parallel options from the SAME semantic category (never use isolated vague adjectives/participles like "Multiple", "Available", "Divided", "Primary", "Oxidative", or incomplete sentence fragments).
+4. Include a genuine causal/explanatory "explanation" stating WHY the correct option is right (mechanism/cause) and WHY key distractors fail — NEVER write tautological restatements or empty phrases like "Both X and Y rely on Z".
+5. Tag each question with a concise academic subtopic in "topicTag" (2-5 words, never "Page 1"), "cognitiveBand" ("knowledge"|"comprehension"|"application"|"analysis"), and "questionCategory" ("definition"|"conceptual"|"application"|"scenario"|"analytical"|"comparison"|"cause_effect"|"problem_solving"|"process"|"classification").
+Return strict JSON:
+{
+  "questions": [
+    {
+      "type": "objective",
+      "question": "Question text?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctOptionIndex": 0,
+      "explanation": "Concise causal explanation of correct reasoning and why alternatives fail.",
+      "topicTag": "Subtopic Name",
+      "cognitiveBand": "application",
+      "questionCategory": "conceptual"
+    }
+  ]
+}`;
+}
+
 async function generateAiTopicQuestionsBatched(params: {
   topicTitle: string;
   subjectArea: string;
   questionCount: number;
   difficulty: QuizDifficulty;
+  format: QuizFormat;
   assessmentMode: 'practice' | 'exam';
   optionalContextExcerpt?: string;
   excludeStems?: string[];
   variationSeed?: string;
 }): Promise<{ questions: QuizQuestion[]; provider: string }> {
   const BATCH_SIZE = 20;
-  const collected: QuizQuestion[] = [];
+  const collectedValidated: QuizQuestion[] = [];
   const usedStems: string[] = [...(params.excludeStems || [])];
   let lastProvider = 'groq-key1';
 
@@ -1907,41 +2199,47 @@ async function generateAiTopicQuestionsBatched(params: {
         ? 'analysis'
         : 'comprehension';
 
-  const maxBatches = Math.ceil(params.questionCount / BATCH_SIZE) + 1;
-  for (let b = 0; b < maxBatches && collected.length < params.questionCount; b++) {
-    const remaining = params.questionCount - collected.length;
-    const askCount = Math.min(BATCH_SIZE, remaining + (remaining <= 5 ? 0 : 2));
+  const maxAttempts = Math.min(4, Math.ceil(params.questionCount / BATCH_SIZE) + 2);
+  for (let b = 0; b < maxAttempts && collectedValidated.length < params.questionCount; b++) {
+    const remaining = params.questionCount - collectedValidated.length;
+    const surplus = remaining <= 4 ? 2 : 3;
+    const askCount = Math.min(BATCH_SIZE, remaining + surplus);
+
+    const targetTheoryTotal =
+      params.format === 'theory'
+        ? params.questionCount
+        : params.format === 'mixed' && params.questionCount >= 2
+          ? Math.max(1, Math.min(params.questionCount - 1, Math.round(params.questionCount * 0.35)))
+          : 0;
+    const currentTheoryCount = collectedValidated.filter((q) => q.type === 'theory').length;
+    const currentObjCount = collectedValidated.filter((q) => q.type === 'objective').length;
+    const needTheory = Math.max(0, targetTheoryTotal - currentTheoryCount);
+    const needObjective = Math.max(0, params.questionCount - targetTheoryTotal - currentObjCount);
+
+    const effectiveBatchFormat: QuizFormat =
+      params.format === 'mixed'
+        ? needTheory > 0 && needObjective === 0
+          ? 'theory'
+          : needObjective > 0 && needTheory === 0
+            ? 'objective'
+            : 'mixed'
+        : params.format;
 
     const sysPrompt = `You are Brainstine's 50% Academic Assessment AI Generator collaborating with our 50% deterministic validation, blueprint, and Fisher-Yates randomization engine.
-Generate exactly ${askCount} rigorous, accurate, unique multiple-choice questions on the academic topic "${params.topicTitle}" (Subject: ${params.subjectArea}).
+Generate exactly ${askCount} rigorous, accurate, unique questions on the academic topic "${params.topicTitle}" (Subject: ${params.subjectArea}).
 Mode: ${params.assessmentMode === 'exam' ? 'Timed University Examination (cover multiple distinct subtopics cleanly)' : 'Interactive Practice Quiz'}.
 ${difficultyGuidance}
 
 CRITICAL QUALITY RULES:
-1. Every question MUST be academically accurate, unambiguous, self-contained, and have exactly 4 plausible, distinct options.
-2. NEVER use "All of the above" or "None of the above" unless strictly necessary, and NEVER repeat the same question stem or test the identical fact twice.
-3. Spread correct answers naturally across option indices 0, 1, 2, and 3 (our 50% engine also applies Fisher-Yates shuffling).
-4. Include a clear educational "explanation" explaining WHY the correct option is right and why key distractors are wrong.
-5. Tag each question with a concise academic subtopic in "topicTag" (2-5 words, never "Page 1"), "cognitiveBand" ("knowledge"|"comprehension"|"application"|"analysis"), and "questionCategory" ("definition"|"conceptual"|"application"|"scenario"|"analytical"|"comparison"|"cause_effect"|"problem_solving"|"process"|"classification").
-Return strict JSON:
-{
-  "questions": [
-    {
-      "question": "Question text?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "correctOptionIndex": 0,
-      "explanation": "Concise explanation of correct reasoning and why alternatives fail.",
-      "topicTag": "Subtopic Name",
-      "cognitiveBand": "application",
-      "questionCategory": "conceptual"
-    }
-  ]
-}`;
+1. Every question MUST be academically accurate, unambiguous, self-contained, and completely avoid generic placeholder stems.
+2. NEVER use "All of the above" or "None of the above", and NEVER repeat or paraphrase already-generated questions.
+3. Spread correct objective answers naturally across option indices 0, 1, 2, and 3.
+${buildFormatPromptInstructions(effectiveBatchFormat, Math.max(1, needObjective), Math.max(1, needTheory))}`;
 
     const avoidBlock =
       usedStems.length > 0
-        ? `\n\nDo NOT repeat or paraphrase any of these already-generated questions:\n- ${usedStems
-            .slice(-30)
+        ? `\n\nDo NOT repeat or paraphrase any of these already-generated or rejected questions:\n- ${usedStems
+            .slice(-36)
             .join('\n- ')}`
         : '';
 
@@ -1949,33 +2247,50 @@ Return strict JSON:
       ? `\n\nStudent Study Reference Context (incorporate where helpful alongside curriculum knowledge):\n${params.optionalContextExcerpt.slice(0, 3500)}`
       : '';
 
-    const seedNote = params.variationSeed ? ` [Attempt Variant: ${params.variationSeed}]` : '';
-    const userPrompt = `Topic: "${params.topicTitle}"\nRequested batch count: ${askCount} unique MCQs.${seedNote}${contextBlock}${avoidBlock}`;
+    const seedNote = params.variationSeed ? ` [Attempt Variant: ${params.variationSeed}-${b + 1}]` : '';
+    const userPrompt = `Topic: "${params.topicTitle}"\nRequested batch count: ${askCount} unique questions (remaining needed overall: ${remaining}).${seedNote}${contextBlock}${avoidBlock}`;
 
     const res = await executeHybridAiRotation({
       systemInstruction: sysPrompt,
       userPrompt,
       jsonMode: true,
       maxTokens: 3600,
-      temperature: 0.38,
+      temperature: b === 0 ? 0.35 : 0.48,
       skipCache: true,
     });
 
     lastProvider = res.provider;
-    const batch = parseAiQuizBatch(
+    const rawBatch = parseAiQuizBatch(
       res.text,
       stripSourceFilenameFromTitle(params.topicTitle),
-      defaultBand
+      defaultBand,
+      effectiveBatchFormat
     );
-    if (batch.length === 0) break;
+    if (rawBatch.length === 0) {
+      if (b >= 1) break;
+      continue;
+    }
 
-    for (const q of batch) {
-      collected.push(q);
+    for (const q of rawBatch) {
       usedStems.push(q.question.slice(0, 120));
     }
+
+    const mergedCandidate = [...collectedValidated, ...rawBatch];
+    const revalidated = validateAndFinalizeQuizQuestions({
+      questions: mergedCandidate,
+      targetCount: params.questionCount,
+      difficulty: params.difficulty,
+      format: params.format,
+      groundingMode: 'topic',
+      defaultTopicTag: stripSourceFilenameFromTitle(params.topicTitle) || params.subjectArea,
+      shuffle: false,
+    });
+
+    collectedValidated.length = 0;
+    collectedValidated.push(...revalidated);
   }
 
-  return { questions: collected, provider: lastProvider };
+  return { questions: collectedValidated, provider: lastProvider };
 }
 
 async function generateAiDocumentQuestions(params: {
@@ -1984,6 +2299,9 @@ async function generateAiDocumentQuestions(params: {
   sourceExcerpt: string;
   needCount: number;
   difficulty: QuizDifficulty;
+  format: QuizFormat;
+  targetObjectiveCount?: number;
+  targetTheoryCount?: number;
   assessmentMode: 'practice' | 'exam';
   existingStems: string[];
   variationSeed?: string;
@@ -1997,35 +2315,24 @@ async function generateAiDocumentQuestions(params: {
         ? 'analysis'
         : 'comprehension';
 
+  const objNeed = params.targetObjectiveCount ?? (params.format === 'theory' ? 0 : askCount);
+  const theoryNeed = params.targetTheoryCount ?? (params.format === 'theory' ? askCount : 0);
+
   const sysPrompt = `You are Brainstine's 50% Document-Grounded AI Assessment Engine working alongside our 50% deterministic extractor, solver, and anti-hallucination verifier.
-Generate up to ${askCount} high-yield academic multiple-choice questions for "${params.title}" (${params.subjectArea}, difficulty: ${params.difficulty}, mode: ${params.assessmentMode}).
+Generate ${askCount} high-yield academic questions for "${params.title}" (${params.subjectArea}, difficulty: ${params.difficulty}, mode: ${params.assessmentMode}, format: ${params.format}).
 
 STRICT DOCUMENT GROUNDING RULES:
-1. Every question, correct option, distractor, and explanation MUST be strictly supported by the provided study document text across ALL sections (early, middle, and late passages including closing chapters, examples, and programming/operator concepts when present). NEVER invent external facts or concepts absent from the excerpt.
+1. Every question, answer, distractor, marking criterion, and explanation MUST be strictly supported by the provided study document text across ALL sections (early, middle, and late passages including closing chapters, examples, and programming/operator concepts when present). NEVER invent external facts absent from the excerpt.
 2. Focus on rich conceptual scenarios, cause-and-effect, comparisons, step ordering, and worked applications.
-3. Provide exactly 4 unique, complete options belonging to the SAME semantic and grammatical category (never mix a step action with a noun definition or a partial trailing clause; all 4 options must match grammatical form and comparable length), accurate "correctOptionIndex" (0..3), concise educational "explanation", "supportingEvidence" (short verbatim or closely paraphrased basis from the excerpt), concise "distractorRationales" (why the 3 distractors fail), clean subtopic "topicTag" (NEVER use "Page N" or filenames), valid "cognitiveBand", and valid "questionCategory".
-4. Do NOT duplicate or paraphrase any of the existing questions listed below.
-Return valid JSON:
-{
-  "questions": [
-    {
-      "question": "Question text?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "correctOptionIndex": 0,
-      "explanation": "Grounded explanation confirming why the correct option holds and why alternatives fail.",
-      "supportingEvidence": "Brief grounded basis from the source material.",
-      "distractorRationales": ["Why distractor 1 fails", "Why distractor 2 fails", "Why distractor 3 fails"],
-      "topicTag": "Subtopic Name",
-      "cognitiveBand": "analysis",
-      "questionCategory": "scenario"
-    }
-  ]
-}`;
+3. For objective items: provide exactly 4 unique, complete options belonging to the SAME semantic and grammatical category (never mix actions with bare nouns, never use isolated vague adjectives like "Multiple", "Available", "Divided", "Primary", or dangling sentence fragments), accurate "correctOptionIndex" (0..3), causal non-tautological "explanation" stating why the right answer holds and why alternatives fail, "supportingEvidence" (short verbatim or closely paraphrased basis), and "distractorRationales".
+4. Tag every item with clean subtopic "topicTag" (NEVER use "Page N" or filenames), valid "cognitiveBand", and valid "questionCategory".
+5. Do NOT duplicate or paraphrase any of the existing questions listed below.
+${buildFormatPromptInstructions(params.format, objNeed, theoryNeed)}`;
 
   const existingBlock =
     params.existingStems.length > 0
-      ? `\n\nExisting questions (do NOT duplicate or paraphrase):\n- ${params.existingStems
-          .slice(-28)
+      ? `\n\nExisting or already-attempted questions (do NOT duplicate or paraphrase):\n- ${params.existingStems
+          .slice(-34)
           .join('\n- ')}`
       : '';
 
@@ -2036,8 +2343,8 @@ Return valid JSON:
     systemInstruction: sysPrompt,
     userPrompt,
     jsonMode: true,
-    maxTokens: 3200,
-    temperature: 0.3,
+    maxTokens: 3400,
+    temperature: 0.32,
     skipCache: true,
   });
 
@@ -2045,7 +2352,8 @@ Return valid JSON:
     questions: parseAiQuizBatch(
       res.text,
       stripSourceFilenameFromTitle(params.title) || params.subjectArea,
-      defaultBand
+      defaultBand,
+      params.format
     ),
     provider: res.provider,
   };
@@ -2057,6 +2365,7 @@ export async function executeHybridAssessmentGeneration(params: {
   topicTitle: string;
   questionCount: number;
   difficulty: QuizDifficulty;
+  format?: QuizFormat;
   assessmentMode: 'practice' | 'exam';
   useLibraryContext?: boolean;
   userId?: string;
@@ -2068,6 +2377,7 @@ export async function executeHybridAssessmentGeneration(params: {
     difficulty: QuizDifficulty,
     options?: {
       assessmentMode?: 'practice' | 'exam';
+      format?: QuizFormat;
       title?: string;
       subjectArea?: string;
       shuffle?: boolean;
@@ -2092,13 +2402,21 @@ export async function executeHybridAssessmentGeneration(params: {
   subjectArea: string;
   blueprint: AssessmentBlueprint;
   hybridArchitecture: HybridArchitectureMeta;
+  insufficientSourceNote?: string | null;
 }> {
+  const validFormat: QuizFormat =
+    params.format === 'theory' || params.format === 'mixed' ? params.format : 'objective';
   const cleanTitle = stripSourceFilenameFromTitle(params.topicTitle || 'Academic Assessment') || 'Academic Assessment';
   const cleanSource = normalizeText(params.sourceText || '');
   const aiAvailable = isGroqConfigured() || isGeminiConfigured();
   const effectiveUid = (params.userId || '').trim() || undefined;
   const variationSeed = params.variationSeed || crypto.randomUUID().slice(0, 8);
   const recentStemsSet = getRecentUserQuestionFps(effectiveUid);
+
+  const buildShortageNote = (actualCount: number): string | null =>
+    actualCount < params.questionCount
+      ? `Only ${actualCount} of ${params.questionCount} requested questions could be reliably grounded in your study material without inventing facts.`
+      : null;
 
   // Branch A: Topic-Based Generation Strictly Independent of Uploaded Documents
   if (params.sourceMode === 'topic' && (cleanSource.length < 60 || !params.useLibraryContext)) {
@@ -2133,6 +2451,7 @@ export async function executeHybridAssessmentGeneration(params: {
           subjectArea,
           questionCount: params.questionCount,
           difficulty: params.difficulty,
+          format: validFormat,
           assessmentMode: params.assessmentMode,
           optionalContextExcerpt: optionalLibraryExcerpt || undefined,
           variationSeed,
@@ -2148,6 +2467,7 @@ export async function executeHybridAssessmentGeneration(params: {
             params.difficulty,
             {
               assessmentMode: params.assessmentMode,
+              format: validFormat,
               title: cleanTitle,
               subjectArea,
               shuffle: false,
@@ -2163,6 +2483,7 @@ export async function executeHybridAssessmentGeneration(params: {
           questions: candidatePool,
           targetCount: params.questionCount,
           difficulty: params.difficulty,
+          format: validFormat,
           groundingMode: 'topic',
           defaultTopicTag: cleanTitle,
           shuffle: true,
@@ -2176,6 +2497,7 @@ export async function executeHybridAssessmentGeneration(params: {
             questions: finalized,
             subjectArea,
             blueprint: params.buildBlueprint(finalized),
+            insufficientSourceNote: buildShortageNote(finalized.length),
             hybridArchitecture: buildHybridArchitectureMeta({
               provider: aiResult.provider,
               aiApplied: true,
@@ -2200,6 +2522,7 @@ export async function executeHybridAssessmentGeneration(params: {
       params.difficulty,
       {
         assessmentMode: params.assessmentMode,
+        format: validFormat,
         title: cleanTitle,
         subjectArea,
         shuffle: true,
@@ -2213,6 +2536,7 @@ export async function executeHybridAssessmentGeneration(params: {
       questions: detFallback,
       targetCount: params.questionCount,
       difficulty: params.difficulty,
+      format: validFormat,
       groundingMode: 'topic',
       defaultTopicTag: cleanTitle,
       shuffle: false,
@@ -2226,6 +2550,7 @@ export async function executeHybridAssessmentGeneration(params: {
       questions: finalizedFallback,
       subjectArea,
       blueprint: params.buildBlueprint(finalizedFallback),
+      insufficientSourceNote: buildShortageNote(finalizedFallback.length),
       hybridArchitecture: buildHybridArchitectureMeta({
         provider: 'deterministic-fallback',
         aiApplied: false,
@@ -2239,14 +2564,16 @@ export async function executeHybridAssessmentGeneration(params: {
   const effectiveDocText = cleanSource || params.getTopicPrimer(cleanTitle);
   const profile = analyzeDocumentIntelligence(effectiveDocText, { title: cleanTitle });
   const subjectArea = profile.subjectArea || 'General Studies';
+  const corpusTokens = contentTokens(effectiveDocText);
 
   // Stage 1 (50% Deterministic Document-Learning Engine): Build grounded definition, calculation, table, causal, & process questions
-  const deterministicQuestions = params.deterministicGenerate(
+  const rawDeterministicQuestions = params.deterministicGenerate(
     effectiveDocText,
     params.questionCount,
     params.difficulty,
     {
       assessmentMode: params.assessmentMode,
+      format: validFormat,
       title: cleanTitle,
       subjectArea,
       shuffle: false,
@@ -2255,18 +2582,30 @@ export async function executeHybridAssessmentGeneration(params: {
       excludeStemFingerprints: recentStemsSet,
     }
   );
+  const deterministicQuestions = validateAndFinalizeQuizQuestions({
+    questions: rawDeterministicQuestions,
+    targetCount: params.questionCount,
+    difficulty: params.difficulty,
+    format: validFormat,
+    groundingMode: 'document',
+    sourceCorpusTokens: corpusTokens,
+    defaultTopicTag: cleanTitle,
+    shuffle: false,
+    excludeStemFingerprints: recentStemsSet,
+  });
 
   // Respect brief-document anti-fabrication guard: short documents (e.g., < 75 alpha words / <= 3 sentences)
   // must stay strictly bounded rather than letting AI extrapolate 25 questions out of 2 sentences.
-  const maxGroundedQuestionsForDoc = Math.max(
-    deterministicQuestions.length,
-    Math.min(
-      params.questionCount,
+  const maxGroundedQuestionsForDoc = Math.min(
+    params.questionCount,
+    Math.max(
+      deterministicQuestions.length,
       profile.quality.alphaWordCount < 75
         ? Math.max(2, Math.min(6, profile.units.length + 1))
         : Math.max(deterministicQuestions.length, Math.ceil(profile.units.length * 1.4))
     )
   );
+  const effectiveTarget = Math.min(params.questionCount, maxGroundedQuestionsForDoc);
 
   let mergedPool: QuizQuestion[] = [...deterministicQuestions];
   let aiApplied = false;
@@ -2275,48 +2614,134 @@ export async function executeHybridAssessmentGeneration(params: {
   const shouldInvokeAiSupplement =
     aiAvailable &&
     profile.quality.alphaWordCount >= 60 &&
-    (deterministicQuestions.length < maxGroundedQuestionsForDoc || params.questionCount >= 5);
+    (deterministicQuestions.length < effectiveTarget || params.questionCount >= 4);
 
   if (shouldInvokeAiSupplement) {
     try {
       // Sample evenly across the entire document so AI covers early, middle, and closing sections
       const docExcerpt = buildBalancedFullDocumentExcerpt(effectiveDocText, 16500, profile);
+      const accumulatedAi: QuizQuestion[] = [];
+      const seenOrTriedStems: string[] = deterministicQuestions.map((q) => q.question);
 
-      // Blend ~50% deterministic + ~50% AI reasoning/application questions
-      const desiredAiShare = Math.max(
-        params.questionCount - deterministicQuestions.length,
-        Math.min(18, Math.round(params.questionCount * 0.5))
-      );
-      const boundedAiAsk = Math.min(
-        desiredAiShare,
-        Math.max(0, maxGroundedQuestionsForDoc - Math.floor(deterministicQuestions.length * 0.5))
-      );
+      const targetTheoryOverall =
+        validFormat === 'theory'
+          ? effectiveTarget
+          : validFormat === 'mixed' && effectiveTarget >= 2
+            ? Math.max(1, Math.min(effectiveTarget - 1, Math.round(effectiveTarget * 0.35)))
+            : 0;
 
-      if (boundedAiAsk >= 2) {
+      // Controlled bounded regeneration loop around validateAndFinalizeQuizQuestions (max 2 AI rounds)
+      for (let round = 0; round < 2; round++) {
+        const currentValidated = validateAndFinalizeQuizQuestions({
+          questions: [...deterministicQuestions.slice(0, Math.ceil(effectiveTarget * 0.5)), ...accumulatedAi, ...deterministicQuestions],
+          targetCount: effectiveTarget,
+          difficulty: params.difficulty,
+          format: validFormat,
+          groundingMode: 'document',
+          sourceCorpusTokens: corpusTokens,
+          defaultTopicTag: cleanTitle,
+          shuffle: false,
+          excludeStemFingerprints: recentStemsSet,
+        });
+
+        const currentTheory = currentValidated.filter((q) => q.type === 'theory').length;
+        const currentObj = currentValidated.filter((q) => q.type === 'objective').length;
+        const formatSatisfied =
+          validFormat === 'mixed' && effectiveTarget >= 2
+            ? currentTheory > 0 && currentObj > 0
+            : true;
+
+        if (round > 0 && currentValidated.length >= effectiveTarget && formatSatisfied) {
+          break;
+        }
+
+        const missingTotal =
+          round === 0
+            ? Math.max(
+                effectiveTarget - deterministicQuestions.length,
+                Math.min(18, Math.round(effectiveTarget * 0.5))
+              )
+            : Math.max(2, effectiveTarget - currentValidated.length);
+
+        const boundedAiAsk = Math.min(
+          18,
+          Math.max(2, missingTotal + (round === 0 ? 2 : 3))
+        );
+        if (boundedAiAsk < 2) break;
+
+        const roundFormat: QuizFormat =
+          validFormat === 'mixed' && round > 0 && currentTheory === 0 && currentObj > 0
+            ? 'theory'
+            : validFormat === 'mixed' && round > 0 && currentObj === 0 && currentTheory > 0
+              ? 'objective'
+              : validFormat;
+
         const aiOut = await generateAiDocumentQuestions({
           title: cleanTitle,
           subjectArea,
           sourceExcerpt: docExcerpt,
           needCount: boundedAiAsk,
           difficulty: params.difficulty,
+          format: roundFormat,
+          targetObjectiveCount:
+            roundFormat === 'mixed'
+              ? Math.max(1, Math.round(boundedAiAsk * 0.65))
+              : undefined,
+          targetTheoryCount:
+            roundFormat === 'mixed'
+              ? Math.max(1, Math.min(targetTheoryOverall || 2, Math.round(boundedAiAsk * 0.35)))
+              : undefined,
           assessmentMode: params.assessmentMode,
-          existingStems: deterministicQuestions.map((q) => q.question),
-          variationSeed,
+          existingStems: seenOrTriedStems,
+          variationSeed: `${variationSeed}-r${round + 1}`,
         });
 
         if (aiOut.questions.length > 0) {
           aiApplied = true;
           aiProvider = aiOut.provider;
-          // Interleave: keep ~50% deterministic anchor + validated AI questions up to cap
-          const detTarget = Math.min(
-            deterministicQuestions.length,
-            Math.max(
-              params.questionCount - aiOut.questions.length,
-              Math.ceil(params.questionCount * 0.5)
-            )
-          );
-          mergedPool = [...deterministicQuestions.slice(0, detTarget), ...aiOut.questions];
+          accumulatedAi.push(...aiOut.questions);
+          for (const aq of aiOut.questions) {
+            seenOrTriedStems.push(aq.question.slice(0, 120));
+          }
+        } else {
+          break;
         }
+
+        const checkAfterRound = validateAndFinalizeQuizQuestions({
+          questions: [...deterministicQuestions.slice(0, Math.max(1, effectiveTarget - accumulatedAi.length)), ...accumulatedAi, ...deterministicQuestions],
+          targetCount: effectiveTarget,
+          difficulty: params.difficulty,
+          format: validFormat,
+          groundingMode: 'document',
+          sourceCorpusTokens: corpusTokens,
+          defaultTopicTag: cleanTitle,
+          shuffle: false,
+          excludeStemFingerprints: recentStemsSet,
+        });
+        const afterTheory = checkAfterRound.filter((q) => q.type === 'theory').length;
+        const afterObj = checkAfterRound.filter((q) => q.type === 'objective').length;
+        if (
+          checkAfterRound.length >= effectiveTarget &&
+          (validFormat !== 'mixed' || effectiveTarget < 2 || (afterTheory > 0 && afterObj > 0))
+        ) {
+          break;
+        }
+      }
+
+      if (accumulatedAi.length > 0) {
+        const detTarget = Math.min(
+          deterministicQuestions.length,
+          Math.max(
+            effectiveTarget - accumulatedAi.length,
+            Math.ceil(effectiveTarget * 0.5)
+          )
+        );
+        // Include remaining deterministic questions at the tail only as validated safety backfill if AI items fail gates
+        mergedPool = [
+          ...deterministicQuestions.slice(0, detTarget),
+          ...accumulatedAi,
+          ...deterministicQuestions.slice(detTarget),
+        ];
       }
     } catch (err) {
       logServerWarn(
@@ -2327,13 +2752,11 @@ export async function executeHybridAssessmentGeneration(params: {
     }
   }
 
-  const corpusTokens = contentTokens(effectiveDocText);
-  const effectiveTarget = Math.min(params.questionCount, maxGroundedQuestionsForDoc);
-
   const finalized = validateAndFinalizeQuizQuestions({
     questions: mergedPool,
     targetCount: effectiveTarget,
     difficulty: params.difficulty,
+    format: validFormat,
     groundingMode: 'document',
     sourceCorpusTokens: corpusTokens,
     defaultTopicTag: cleanTitle,
@@ -2348,6 +2771,7 @@ export async function executeHybridAssessmentGeneration(params: {
     questions: finalized,
     subjectArea,
     blueprint: params.buildBlueprint(finalized),
+    insufficientSourceNote: buildShortageNote(finalized.length),
     hybridArchitecture: buildHybridArchitectureMeta({
       provider: aiProvider,
       aiApplied,

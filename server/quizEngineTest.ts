@@ -8,8 +8,16 @@ import {
 } from './quizEngine.ts';
 import { parseAiQuizBatch } from './hybridIntelligenceEngine.ts';
 import { COS_102_PROBLEM_SOLVING_DOC } from './cos102TestFixture.ts';
+import {
+  __unsafeClearInMemorySessionsForTest,
+  createServerAssessmentSession,
+  restoreServerAssessmentSession,
+  saveAssessmentProgress,
+  sealAssessmentSessionToken,
+  submitAndGradeServerAssessment,
+} from './assessmentService.ts';
 
-function runQuizEngineTests() {
+async function runQuizEngineTests() {
   console.log('[QuizEngine Test Suite] Starting intelligent deterministic quiz & exam verification...');
 
   const multiSectionBioDoc = `[Page 1]
@@ -371,7 +379,155 @@ Chloroplast captures solar light energy to produce glucose molecules via photosy
     console.log(`Test 11 [COS 102 Full-Document Coverage, 2-Entity Table, Python Operators & Option Parity]: PASS (${cosQuestions.length} questions)`);
   }
 
+  // 12. Numbered-Section Ecology Fixture: Zero Formulaic Bridge Stems, No "8." Truncation, No "without a separate detailed explanation", No Generic Single-Word Distractors
+  {
+    const numberedEcologyDoc = `## 1. Energy Flow and Trophic Architecture
+Gross primary productivity (GPP) is defined as total photosynthetic carbon fixation per unit area and time.
+Net primary productivity (NPP) equals GPP minus autotrophic respiration.
+There are multiple trophic levels in terrestrial food webs: producers, primary consumers, secondary consumers, and decomposers.
+
+## 7. Community Interactions
+Interspecific interactions include mutualism (+/+), commensalism (+/0), competition (-/-), predation (+/-), and amensalism (-/0).
+
+## 8. Ecological Succession and Disturbance Regimes
+Secondary succession follows disturbances where intact soil seed banks remain, accelerating community recovery compared with primary succession. For example, windthrow and abandoned agricultural fields regenerate hardwood canopies over decades through intact seed banks.`;
+
+    const ecoQuestions = generateGroundedQuizQuestions(numberedEcologyDoc, 10, 'mixed', {
+      title: 'Ecosystem Ecology',
+      assessmentMode: 'exam',
+    });
+    assert.ok(ecoQuestions.length >= 3, 'Should generate grounded questions from numbered ecology fixture');
+    for (const q of ecoQuestions) {
+      assert.ok(
+        !/shared analytical bridge/i.test(q.question),
+        `Must never emit formulaic analytical bridge stem: "${q.question}"`
+      );
+      assert.ok(
+        !/without a separate detailed explanation/i.test(`${q.question} ${q.explanation || ''}`),
+        `Must never leak deterministic summary placeholder: "${q.question}" / "${q.explanation}"`
+      );
+      assert.ok(
+        !/\b(?:illustrates|explains|exemplifies)\s+\d+\.?$/i.test(q.explanation || ''),
+        `Must never truncate numbered heading to trailing digits: "${q.explanation}"`
+      );
+      for (const opt of q.options || []) {
+        assert.ok(
+          !/^(?:multiple|divided|primary|secondary|available|oxidative|total|features|elements|sequence)$/i.test(opt.trim()),
+          `Must never emit isolated generic noise distractor: "${opt}"`
+        );
+      }
+    }
+    console.log('Test 12 [Zero Formulaic Stems, No Section-Number Truncation, No Placeholder Leaks & No Noise Distractors]: PASS');
+  }
+
+  // 13. Theory & Mixed Formats + Secure Sealing + Partial Credit Rubric Grading
+  {
+    const theoryQuestions = generateGroundedQuizQuestions(multiSectionBioDoc, 4, 'advanced', {
+      format: 'theory',
+      assessmentMode: 'exam',
+      title: 'Bioenergetics Theory Exam',
+    });
+    assert.equal(theoryQuestions.length, 4, 'Theory format must honor exact requested count of 4');
+    for (const tq of theoryQuestions) {
+      assert.equal(tq.type, 'theory');
+      assert.equal(tq.options?.length ?? 0, 0, 'Theory questions must not carry MCQ options');
+      assert.ok((tq.expectedAnswer || '').length >= 20, 'Theory questions require a model expectedAnswer');
+      assert.ok((tq.markingCriteria || []).length >= 2, 'Theory questions require >= 2 markingCriteria');
+      assert.ok(tq.maxMarks >= 2, 'Theory questions carry multi-mark weight');
+    }
+
+    const mixedQuestions = generateGroundedQuizQuestions(multiSectionBioDoc, 6, 'mixed', {
+      format: 'mixed',
+      assessmentMode: 'exam',
+      title: 'Bioenergetics Mixed Exam',
+    });
+    assert.equal(mixedQuestions.length, 6, 'Mixed format must generate exact requested count');
+    assert.ok(mixedQuestions.some((q) => q.type === 'objective'), 'Mixed format must contain objective questions');
+    assert.ok(mixedQuestions.some((q) => q.type === 'theory'), 'Mixed format must contain theory questions');
+
+    const { session, sanitizedQuestions } = await createServerAssessmentSession({
+      userId: 'theory-student-1',
+      accessToken: null,
+      title: 'Bioenergetics Mixed Session',
+      subjectArea: 'Biology',
+      sourceMode: 'material',
+      materialId: null,
+      summaryId: null,
+      format: 'mixed',
+      difficulty: 'advanced',
+      assessmentMode: 'practice',
+      timeLimitMinutes: null,
+      rawQuestions: mixedQuestions,
+    });
+
+    assert.equal(session.format, 'mixed');
+    for (const sq of sanitizedQuestions) {
+      assert.equal(sq.expectedAnswer, undefined, 'Pre-submission sanitized questions must never expose expectedAnswer');
+      assert.equal(sq.markingCriteria, undefined, 'Pre-submission sanitized questions must never expose markingCriteria');
+      assert.equal(sq.correctOptionIndex, undefined, 'Pre-submission sanitized questions must never expose correctOptionIndex');
+      assert.equal(sq.explanation, undefined, 'Pre-submission sanitized questions must never expose explanation');
+    }
+
+    const sealedToken = sealAssessmentSessionToken(session);
+    const theoryItem = session.questions.find((q) => q.type === 'theory')!;
+    const partialPhrase = theoryItem.markingCriteria?.[0] || theoryItem.expectedAnswer.split('.')[0];
+
+    await saveAssessmentProgress({
+      userId: 'theory-student-1',
+      accessToken: null,
+      sessionId: session.sessionId,
+      sessionToken: sealedToken,
+      answers: {
+        [theoryItem.id]: {
+          questionId: theoryItem.id,
+          textResponse: partialPhrase,
+        },
+      },
+    });
+
+    // Simulate memory eviction and restore solely from st1 sessionToken to verify full mixed/theory roundtrip
+    __unsafeClearInMemorySessionsForTest();
+    const restored = await restoreServerAssessmentSession({
+      userId: 'theory-student-1',
+      accessToken: null,
+      sessionId: session.sessionId,
+      sessionToken: sealAssessmentSessionToken(session),
+    });
+    assert.equal(restored.status, 'active');
+    if (restored.status === 'active') {
+      assert.equal(restored.format, 'mixed');
+      assert.ok(restored.questions.some((q) => q.type === 'theory'));
+      assert.ok(restored.questions.every((q) => q.markingCriteria === undefined && q.expectedAnswer === undefined));
+    }
+
+    const firstTheory = session.questions.filter((q) => q.type === 'theory')[0];
+    const grading = await submitAndGradeServerAssessment({
+      userId: 'theory-student-1',
+      accessToken: null,
+      sessionId: session.sessionId,
+      sessionToken: sealedToken,
+      answers: [
+        {
+          questionId: firstTheory.id,
+          textResponse: firstTheory.markingCriteria?.[0] || firstTheory.expectedAnswer.split('.')[0],
+        },
+      ],
+    });
+    const gradedTheory = grading.gradedResults.find((r) => r.questionId === firstTheory.id)!;
+    assert.ok(
+      gradedTheory.status === 'partial' || gradedTheory.status === 'correct',
+      `Expected partial/correct grade for rubric-aligned response, got ${gradedTheory.status}`
+    );
+    assert.ok(gradedTheory.marksAwarded > 0 && gradedTheory.marksAwarded <= gradedTheory.maxMarks);
+    assert.ok(Array.isArray(gradedTheory.missingPoints));
+    assert.ok(grading.unansweredCount >= 1, 'Remaining unanswered questions must be tracked');
+    console.log('Test 13 [Theory/Mixed Formats, Sealed Criteria Non-Leakage, Token Roundtrip & Partial Credit Grading]: PASS');
+  }
+
   console.log('[QuizEngine Test Suite] Overall Status: ALL TESTS PASSED SUCCESSFULLY');
 }
 
-runQuizEngineTests();
+runQuizEngineTests().catch((err) => {
+  console.error('[QuizEngine Test Suite] FAILED:', err);
+  process.exit(1);
+});

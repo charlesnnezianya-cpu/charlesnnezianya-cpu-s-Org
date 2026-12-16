@@ -2,6 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BieBaselineComparison, BieFeatureId, BieRunReport } from './types.ts';
 
+function nullableDelta(cand?: number | null, base?: number | null): number | null {
+  if (typeof cand !== 'number' || typeof base !== 'number') return null;
+  return Number((cand - base).toFixed(2));
+}
+
+function fmtOptScore(val?: number | null): string {
+  return typeof val === 'number' ? String(val) : 'n/a';
+}
+
+function fmtDelta(val?: number | null): string {
+  if (typeof val !== 'number') return 'n/a';
+  return `${val >= 0 ? '+' : ''}${val}`;
+}
+
 export function compareBieReports(
   baseline: BieRunReport,
   candidate: BieRunReport
@@ -17,6 +31,12 @@ export function compareBieReports(
       baselineScore: bScore,
       candidateScore: cScore,
       scoreDelta: Number((cScore - bScore).toFixed(2)),
+      baselineAutoScore: baseF?.automaticAverageScore ?? null,
+      candidateAutoScore: candF?.automaticAverageScore ?? null,
+      baselineHeuristicScore: baseF?.heuristicAverageScore ?? null,
+      candidateHeuristicScore: candF?.heuristicAverageScore ?? null,
+      baselineRubricScore: baseF?.rubricAverageScore ?? null,
+      candidateRubricScore: candF?.rubricAverageScore ?? null,
       baselinePassed: baseF?.passed ?? 0,
       candidatePassed: candF?.passed ?? 0,
     };
@@ -55,6 +75,18 @@ export function compareBieReports(
         baseline.totals.overallPassRateExecuted
       ).toFixed(2)
     ),
+    automaticMeanDelta: nullableDelta(
+      candidate.totals.automaticMeanScoreExecuted,
+      baseline.totals.automaticMeanScoreExecuted
+    ),
+    heuristicMeanDelta: nullableDelta(
+      candidate.totals.heuristicMeanScoreExecuted,
+      baseline.totals.heuristicMeanScoreExecuted
+    ),
+    rubricMeanDelta: nullableDelta(
+      candidate.totals.rubricMeanScoreExecuted,
+      baseline.totals.rubricMeanScoreExecuted
+    ),
     featureDeltas,
     newlyPassedTestIds,
     regressedTestIds,
@@ -68,17 +100,20 @@ export function formatComparisonMarkdown(diff: BieBaselineComparison): string {
     ``,
     `- **Baseline Run**: \`${diff.baselineRunId}\``,
     `- **Candidate Run**: \`${diff.candidateRunId}\``,
-    `- **Dataset Match**: ${diff.datasetVersionMatch ? 'Yes' : 'No (dataset versions differ)'}`,
-    `- **Overall Executed Score Delta**: ${diff.overallScoreDelta >= 0 ? '+' : ''}${diff.overallScoreDelta} pts`,
-    `- **Overall Executed Pass Rate Delta**: ${diff.overallPassRateDelta >= 0 ? '+' : ''}${diff.overallPassRateDelta}%`,
+    `- **Dataset Match**: ${diff.datasetVersionMatch ? 'Yes' : 'No (dataset versions differ — interpret layer deltas separately)'}`,
+    `- **Overall Executed Pass Rate Delta**: ${fmtDelta(diff.overallPassRateDelta)}%`,
+    `- **Automatic Verification Mean Delta**: ${fmtDelta(diff.automaticMeanDelta)} pts`,
+    `- **Heuristic Check Mean Delta**: ${fmtDelta(diff.heuristicMeanDelta)} pts`,
+    `- **Rubric Mean Delta**: ${fmtDelta(diff.rubricMeanDelta)} pts`,
+    `- **Reference Composite Score Delta**: ${fmtDelta(diff.overallScoreDelta)} pts`,
     ``,
-    `## Feature Score Deltas`,
+    `## Feature & Layer Deltas`,
     ``,
-    `| Feature | Baseline Score | Candidate Score | Score Delta | Baseline Passed | Candidate Passed |`,
-    `| --- | ---: | ---: | ---: | ---: | ---: |`,
+    `| Feature | Auto (Base -> Cand) | Heuristic (Base -> Cand) | Rubric (Base -> Cand) | Composite Delta | Passed (Base -> Cand) |`,
+    `| --- | --- | --- | --- | ---: | --- |`,
     ...diff.featureDeltas.map(
       (fd) =>
-        `| ${fd.feature} | ${fd.baselineScore} | ${fd.candidateScore} | ${fd.scoreDelta >= 0 ? '+' : ''}${fd.scoreDelta} | ${fd.baselinePassed} | ${fd.candidatePassed} |`
+        `| ${fd.feature} | ${fmtOptScore(fd.baselineAutoScore)} -> ${fmtOptScore(fd.candidateAutoScore)} | ${fmtOptScore(fd.baselineHeuristicScore)} -> ${fmtOptScore(fd.candidateHeuristicScore)} | ${fmtOptScore(fd.baselineRubricScore)} -> ${fmtOptScore(fd.candidateRubricScore)} | ${fmtDelta(fd.scoreDelta)} | ${fd.baselinePassed} -> ${fd.candidatePassed} |`
     ),
     ``,
     `- **Newly Passed (${diff.newlyPassedTestIds.length})**: ${diff.newlyPassedTestIds.join(', ') || 'None'}`,

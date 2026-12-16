@@ -408,7 +408,7 @@ async function runQaIntegrationTests() {
     delete process.env.VITE_SUPABASE_URL;
     delete process.env.VITE_SUPABASE_ANON_KEY;
 
-    // 7. Short-document accuracy safeguard & objective-only key-stripped generation
+    // 7. Short-document accuracy safeguard & format-preserving key-stripped generation
     {
       const shortDoc = [
         '[Page 1]',
@@ -423,7 +423,7 @@ async function runQaIntegrationTests() {
           topicTitle: 'Short Bio Doc',
           sourceMode: 'material',
           sourceText: shortDoc,
-          format: 'mixed', // Even if a client sends 'mixed', backend must force 'objective'
+          format: 'mixed',
           difficulty: 'intermediate',
           questionCount: 25,
           assessmentMode: 'practice',
@@ -431,7 +431,7 @@ async function runQaIntegrationTests() {
       });
       assert.equal(genRes.status, 200);
       const generated = (await genRes.json()) as GeneratedQuizPayload;
-      assert.equal(generated.format, 'objective');
+      assert.equal(generated.format, 'mixed');
       assert.equal(generated.requestedQuestionCount, 25);
       assert.ok(generated.questionCount < 25, 'Short document must not invent filler questions');
       assert.ok(
@@ -440,7 +440,7 @@ async function runQaIntegrationTests() {
       );
       assert.ok(typeof generated.sessionId === 'string' && generated.sessionId.length > 10);
       assertNoLeakedAnswerKeys(generated.questions as unknown as Array<Record<string, unknown>>);
-      console.log('PASS [7/12] Short-doc safeguard, objective-only enforcement, and key stripping verified');
+      console.log('PASS [7/12] Short-doc safeguard, mixed format preservation, and key stripping verified');
     }
 
     const richStudyText = [

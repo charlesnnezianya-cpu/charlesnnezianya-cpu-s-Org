@@ -591,6 +591,7 @@ export interface GradedQuestionResult {
   maxMarks: number;
   feedback: string;
   missingPoints?: string[];
+  markingCriteria?: string[];
   explanation: string;
   topicTag?: string;
   cognitiveBand?: QuizCognitiveBand;
@@ -602,6 +603,7 @@ export interface QuizGradingResponse {
   attemptId?: string | null;
   totalQuestions: number;
   correctCount: number;
+  partialCount?: number;
   incorrectCount: number;
   unansweredCount: number;
   earnedMarks: number;

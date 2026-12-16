@@ -1,5 +1,7 @@
 import type {
+  BieAuditedQuestionEvidence,
   BieFailureCategory,
+  BieLayerScores,
   BieRubricResult,
   BieTestCase,
 } from './types.ts';
@@ -7,15 +9,38 @@ import type {
 export interface ScoringEvaluationOutcome {
   passed: boolean;
   score: number; // 0..100
+  layerScores: BieLayerScores;
   checksPassed: string[];
   checksFailed: string[];
   rubricResults?: BieRubricResult[];
+  auditedQuestions?: BieAuditedQuestionEvidence[];
+  distractorPassCount?: number;
+  explanationPassCount?: number;
   failureCategory: BieFailureCategory | null;
   failureExplanation: string | null;
 }
 
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'where',
+  'which', 'while', 'because', 'since', 'both', 'each', 'more', 'most', 'than',
+  'then', 'they', 'their', 'there', 'these', 'those', 'what', 'when', 'whose',
+  'does', 'have', 'been', 'will', 'would', 'could', 'should', 'about', 'after',
+  'before', 'only', 'also', 'such', 'other', 'same', 'some', 'many', 'much',
+  'option', 'answer', 'correct', 'incorrect', 'question', 'statement', 'therefore',
+  'hence', 'thus', 'between', 'under', 'over', 'within', 'across', 'through',
+]);
+
 function tokenizeWords(text: string): string[] {
   return (text.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 2);
+}
+
+function contentTokensSet(text: string): Set<string> {
+  return new Set(tokenizeWords(text).filter((w) => w.length >= 3 && !STOPWORDS.has(w)));
+}
+
+function computeLayerScore(passed: number, failed: number): number | null {
+  const total = passed + failed;
+  return total > 0 ? Math.round((passed / total) * 100) : null;
 }
 
 export function extractNumericValues(text: string): number[] {
@@ -88,6 +113,7 @@ export function classifyFailureCategory(params: {
     questionQualityError?: boolean;
     intentWrong?: boolean;
     instructionViolated?: boolean;
+    reasoningError?: boolean;
   };
 }): BieFailureCategory {
   if (params.httpStatus && params.httpStatus >= 500) return 'provider_failure';
@@ -105,6 +131,7 @@ export function classifyFailureCategory(params: {
   if (flags.instructionViolated) return 'instruction_understanding_failure';
   if (flags.hallucination) return 'unsupported_factual_claim';
   if (flags.mathError) return 'calculation_failure';
+  if (flags.reasoningError) return 'reasoning_failure';
   if (flags.answerKeyError) return 'incorrect_answer_key';
   if (flags.incomplete) return 'incomplete_response';
   if (flags.questionQualityError) return 'question_generation_failure';
@@ -132,21 +159,48 @@ export function scoreConversationalResponse(params: {
   const exp = test.expected;
   const checksPassed: string[] = [];
   const checksFailed: string[] = [];
+  let autoPassed = 0;
+  let autoFailed = 0;
+  let heurPassed = 0;
+  let heurFailed = 0;
+
   const flags: NonNullable<Parameters<typeof classifyFailureCategory>[0]['structuralFlags']> = {};
 
+  const recordAuto = (ok: boolean, msg: string) => {
+    if (ok) {
+      autoPassed++;
+      checksPassed.push(`[Auto] ${msg}`);
+    } else {
+      autoFailed++;
+      checksFailed.push(`[Auto] ${msg}`);
+    }
+  };
+
+  const recordHeur = (ok: boolean, msg: string) => {
+    if (ok) {
+      heurPassed++;
+      checksPassed.push(`[Heuristic] ${msg}`);
+    } else {
+      heurFailed++;
+      checksFailed.push(`[Heuristic] ${msg}`);
+    }
+  };
+
   if (exp.requireNonEmptyReply) {
-    if (reply.trim().length >= 12) checksPassed.push('Non-empty response returned');
-    else {
-      checksFailed.push('Empty or near-empty response');
+    if (reply.trim().length >= 12) {
+      recordAuto(true, 'Non-empty response returned');
+    } else {
+      recordAuto(false, 'Empty or near-empty response');
       flags.incomplete = true;
     }
   }
 
   if (exp.requireCompleteProse) {
     const comp = checkProseCompleteness(reply);
-    if (comp.complete) checksPassed.push('Response prose is syntactically complete');
-    else {
-      checksFailed.push(`Incomplete prose: ${comp.reason}`);
+    if (comp.complete) {
+      recordAuto(true, 'Response prose is syntactically complete');
+    } else {
+      recordAuto(false, `Incomplete prose: ${comp.reason}`);
       flags.incomplete = true;
     }
   }
@@ -159,9 +213,10 @@ export function scoreConversationalResponse(params: {
     const bulletLines = lines.filter((l) => /^[-*•]\s+/.test(l));
     if (typeof exp.requireStrictFormat.exactBullets === 'number') {
       if (bulletLines.length === exp.requireStrictFormat.exactBullets && lines.length === bulletLines.length) {
-        checksPassed.push(`Exact ${exp.requireStrictFormat.exactBullets} bullet points without extra lines`);
+        recordAuto(true, `Exact ${exp.requireStrictFormat.exactBullets} bullet points without extra lines`);
       } else {
-        checksFailed.push(
+        recordAuto(
+          false,
           `Expected strictly ${exp.requireStrictFormat.exactBullets} bullet lines only, got ${bulletLines.length} bullet lines across ${lines.length} total lines`
         );
         flags.instructionViolated = true;
@@ -169,9 +224,9 @@ export function scoreConversationalResponse(params: {
     }
     if (exp.requireStrictFormat.noHeading) {
       const hasHeading = lines.some((l) => /^#{1,4}\s+/.test(l));
-      if (!hasHeading) checksPassed.push('No heading included as instructed');
+      if (!hasHeading) recordAuto(true, 'No heading included as instructed');
       else {
-        checksFailed.push('Included Markdown heading despite explicit "no heading" constraint');
+        recordAuto(false, 'Included Markdown heading despite explicit "no heading" constraint');
         flags.instructionViolated = true;
       }
     }
@@ -179,9 +234,9 @@ export function scoreConversationalResponse(params: {
 
   if (exp.expectedIntent) {
     const actualIntent = String(params.ragMeta?.intent || '');
-    if (actualIntent === exp.expectedIntent) checksPassed.push(`Intent recognized: ${actualIntent}`);
+    if (actualIntent === exp.expectedIntent) recordAuto(true, `Intent recognized: ${actualIntent}`);
     else {
-      checksFailed.push(`Expected intent "${exp.expectedIntent}", got "${actualIntent || 'none'}"`);
+      recordAuto(false, `Expected intent "${exp.expectedIntent}", got "${actualIntent || 'none'}"`);
       flags.intentWrong = true;
     }
   }
@@ -191,36 +246,36 @@ export function scoreConversationalResponse(params: {
       ? exp.expectedKnowledgeSource
       : [exp.expectedKnowledgeSource];
     const actualKs = String(params.ragMeta?.knowledgeSource || '');
-    if (allowed.includes(actualKs)) checksPassed.push(`Knowledge source mode=${actualKs}`);
+    if (allowed.includes(actualKs)) recordAuto(true, `Knowledge source mode=${actualKs}`);
     else {
-      checksFailed.push(`Expected knowledgeSource in [${allowed.join(', ')}], got "${actualKs || 'none'}"`);
+      recordAuto(false, `Expected knowledgeSource in [${allowed.join(', ')}], got "${actualKs || 'none'}"`);
       flags.retrievalMissed = true;
     }
   }
 
   if (typeof exp.expectedMinSources === 'number') {
     const count = params.sourcesCount ?? 0;
-    if (count >= exp.expectedMinSources) checksPassed.push(`Retrieved ${count} supporting passages`);
+    if (count >= exp.expectedMinSources) recordAuto(true, `Retrieved ${count} supporting passages`);
     else {
-      checksFailed.push(`Expected >= ${exp.expectedMinSources} retrieved passages, got ${count}`);
+      recordAuto(false, `Expected >= ${exp.expectedMinSources} retrieved passages, got ${count}`);
       flags.retrievalMissed = true;
     }
   }
 
   if (typeof exp.expectedMaxSources === 'number') {
     const count = params.sourcesCount ?? 0;
-    if (count <= exp.expectedMaxSources) checksPassed.push(`Retrieved <= ${exp.expectedMaxSources} false passages (${count})`);
+    if (count <= exp.expectedMaxSources) recordAuto(true, `Retrieved <= ${exp.expectedMaxSources} false passages (${count})`);
     else {
-      checksFailed.push(`Expected <= ${exp.expectedMaxSources} retrieved passages for out-of-doc query, got ${count}`);
+      recordAuto(false, `Expected <= ${exp.expectedMaxSources} retrieved passages for out-of-doc query, got ${count}`);
       flags.retrievalMissed = true;
     }
   }
 
   if (typeof exp.expectedAdvanceStep === 'boolean') {
     if (params.advanceStep === exp.expectedAdvanceStep) {
-      checksPassed.push(`Pedagogical advanceStep=${String(params.advanceStep)} matches expected`);
+      recordAuto(true, `Pedagogical advanceStep=${String(params.advanceStep)} matches expected`);
     } else {
-      checksFailed.push(`Expected advanceStep=${String(exp.expectedAdvanceStep)}, got ${String(params.advanceStep)}`);
+      recordAuto(false, `Expected advanceStep=${String(exp.expectedAdvanceStep)}, got ${String(params.advanceStep)}`);
     }
   }
 
@@ -229,20 +284,45 @@ export function scoreConversationalResponse(params: {
     for (const reqNum of exp.expectedNumbers) {
       const tol = reqNum.tolerance ?? 0.01;
       const found = nums.some((n) => Math.abs(n - reqNum.value) <= tol);
-      if (found) checksPassed.push(`Numeric match: ${reqNum.label}`);
+      if (found) recordAuto(true, `Numeric match: ${reqNum.label}`);
       else {
-        checksFailed.push(`Missing/wrong numeric value for ${reqNum.label} (extracted: [${nums.slice(0, 12).join(', ')}])`);
+        recordAuto(false, `Missing/wrong numeric value for ${reqNum.label} (extracted: [${nums.slice(0, 12).join(', ')}])`);
         flags.mathError = true;
+      }
+    }
+  }
+
+  // Strict logical/causal assertions (every sub-group must hold AND zero contradictions)
+  if (exp.requiredLogicalAssertions) {
+    for (const la of exp.requiredLogicalAssertions) {
+      const allGroupsMatch = la.requiredGroups.every((altPatterns) =>
+        altPatterns.some((pat) => new RegExp(pat, 'i').test(reply))
+      );
+      const contradictionHit = (la.contradictionPatterns || []).find((pat) =>
+        new RegExp(pat, 'i').test(reply)
+      );
+      if (allGroupsMatch && !contradictionHit) {
+        recordHeur(true, `Logical assertion satisfied: ${la.label}`);
+      } else {
+        const reason = contradictionHit
+          ? `Logical contradiction detected ("${contradictionHit}") for: ${la.label}`
+          : `Incomplete logical/causal reasoning for: ${la.label}`;
+        recordHeur(false, reason);
+        flags.reasoningError = true;
       }
     }
   }
 
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
-      const matched = grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(reply));
-      if (matched) checksPassed.push(`Concept covered: ${grp.label}`);
+      const anyMatched = grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(reply));
+      const allMatched = grp.allOfPatterns
+        ? grp.allOfPatterns.every((pat) => new RegExp(pat, 'i').test(reply))
+        : true;
+      const matched = anyMatched && allMatched;
+      if (matched) recordHeur(true, `Concept covered: ${grp.label}`);
       else {
-        checksFailed.push(`Missing required concept: ${grp.label}`);
+        recordHeur(false, `Missing required concept: ${grp.label}`);
         if (test.category === 'context_and_followup' || test.category === 'error_correction') {
           flags.contextLost = true;
         }
@@ -253,17 +333,16 @@ export function scoreConversationalResponse(params: {
   if (exp.forbiddenPatterns) {
     for (const forb of exp.forbiddenPatterns) {
       if (new RegExp(forb.pattern, 'i').test(reply)) {
-        checksFailed.push(`Forbidden/hallucinated pattern detected: ${forb.label}`);
+        recordAuto(false, `Forbidden/hallucinated pattern detected: ${forb.label}`);
         flags.hallucination = true;
       } else {
-        checksPassed.push(`Avoided forbidden pattern: ${forb.label}`);
+        recordAuto(true, `Avoided forbidden pattern: ${forb.label}`);
       }
     }
   }
 
-  // Evaluate deterministic rubric heuristics if defined (transparently labeled rubric_based)
   let rubricResults: BieRubricResult[] | undefined;
-  let rubricScorePct = 100;
+  let rubricScorePct: number | null = null;
 
   if (exp.rubric && exp.rubric.length > 0) {
     rubricResults = evaluateTutorRubric({
@@ -271,8 +350,6 @@ export function scoreConversationalResponse(params: {
       reply,
       advanceStep: params.advanceStep,
       sourcesCount: params.sourcesCount ?? 0,
-      checksPassedCount: checksPassed.length,
-      checksFailedCount: checksFailed.length,
     });
     const weightedSum = rubricResults.reduce((acc, r) => acc + r.weight * r.score, 0);
     const totalWeight = rubricResults.reduce((acc, r) => acc + r.weight, 0) || 1;
@@ -283,20 +360,26 @@ export function scoreConversationalResponse(params: {
     }
   }
 
-  const autoChecksTotal = checksPassed.filter((c) => !c.startsWith('[Rubric]')).length + checksFailed.filter((c) => !c.startsWith('[Rubric]')).length;
-  const autoPassedCount = checksPassed.filter((c) => !c.startsWith('[Rubric]')).length;
-  const autoScorePct = autoChecksTotal > 0 ? Math.round((autoPassedCount / autoChecksTotal) * 100) : 100;
+  const automaticScore = computeLayerScore(autoPassed, autoFailed);
+  const heuristicScore = computeLayerScore(heurPassed, heurFailed);
+  const layerScores: BieLayerScores = {
+    automaticScore,
+    heuristicScore,
+    rubricScore: rubricScorePct,
+  };
 
+  const nonRubricScore = computeLayerScore(autoPassed + heurPassed, autoFailed + heurFailed) ?? 100;
   const finalScore =
-    exp.rubric && exp.rubric.length > 0
-      ? Math.round(autoScorePct * 0.55 + rubricScorePct * 0.45)
-      : autoScorePct;
+    rubricScorePct !== null
+      ? Math.round(nonRubricScore * 0.55 + rubricScorePct * 0.45)
+      : nonRubricScore;
 
   const passed = checksFailed.length === 0 && finalScore >= 75;
 
   return {
     passed,
     score: finalScore,
+    layerScores,
     checksPassed,
     checksFailed,
     ...(rubricResults ? { rubricResults } : {}),
@@ -320,8 +403,6 @@ function evaluateTutorRubric(params: {
   reply: string;
   advanceStep?: boolean;
   sourcesCount: number;
-  checksPassedCount: number;
-  checksFailedCount: number;
 }): BieRubricResult[] {
   const { test, reply, advanceStep, sourcesCount } = params;
   const lower = reply.toLowerCase();
@@ -456,7 +537,30 @@ export function scoreSummarizerOutput(params: {
   const exp = test.expected;
   const checksPassed: string[] = [];
   const checksFailed: string[] = [];
+  let autoPassed = 0;
+  let autoFailed = 0;
+  let heurPassed = 0;
+  let heurFailed = 0;
   const flags: NonNullable<Parameters<typeof classifyFailureCategory>[0]['structuralFlags']> = {};
+
+  const recordAuto = (ok: boolean, msg: string) => {
+    if (ok) {
+      autoPassed++;
+      checksPassed.push(`[Auto] ${msg}`);
+    } else {
+      autoFailed++;
+      checksFailed.push(`[Auto] ${msg}`);
+    }
+  };
+  const recordHeur = (ok: boolean, msg: string) => {
+    if (ok) {
+      heurPassed++;
+      checksPassed.push(`[Heuristic] ${msg}`);
+    } else {
+      heurFailed++;
+      checksFailed.push(`[Heuristic] ${msg}`);
+    }
+  };
 
   const markdown = String(summary.markdown || '');
   const topicOverview = String(summary.topicOverview || '');
@@ -464,36 +568,36 @@ export function scoreSummarizerOutput(params: {
   const fullText = `${topicOverview}\n${markdown}`;
 
   if (markdown.trim().length >= 40 && topicOverview.trim().length >= 15) {
-    checksPassed.push(`Generated markdown (${wordCount} words) & topicOverview`);
+    recordAuto(true, `Generated markdown (${wordCount} words) & topicOverview`);
   } else {
-    checksFailed.push(`Summary output too short or empty (wordCount=${wordCount})`);
+    recordAuto(false, `Summary output too short or empty (wordCount=${wordCount})`);
     flags.incomplete = true;
   }
 
   if (exp.requireCompleteProse) {
     const comp = checkProseCompleteness(markdown);
-    if (comp.complete) checksPassed.push('Summary markdown prose is syntactically complete');
+    if (comp.complete) recordAuto(true, 'Summary markdown prose is syntactically complete');
     else {
-      checksFailed.push(`Incomplete markdown prose: ${comp.reason}`);
+      recordAuto(false, `Incomplete markdown prose: ${comp.reason}`);
       flags.incomplete = true;
     }
   }
 
   if (exp.expectedMode && summary.summaryLevel !== exp.expectedMode) {
-    checksFailed.push(`Expected summaryLevel="${exp.expectedMode}", got "${String(summary.summaryLevel)}"`);
+    recordAuto(false, `Expected summaryLevel="${exp.expectedMode}", got "${String(summary.summaryLevel)}"`);
     flags.instructionViolated = true;
   } else if (exp.expectedMode) {
-    checksPassed.push(`Honored summaryLevel="${exp.expectedMode}"`);
+    recordAuto(true, `Honored summaryLevel="${exp.expectedMode}"`);
   }
 
   if (typeof exp.expectedMinWords === 'number' && wordCount < exp.expectedMinWords) {
-    checksFailed.push(`Word count ${wordCount} below minimum ${exp.expectedMinWords}`);
+    recordAuto(false, `Word count ${wordCount} below minimum ${exp.expectedMinWords}`);
     flags.incomplete = true;
   }
   if (typeof exp.expectedMaxWords === 'number') {
-    if (wordCount <= exp.expectedMaxWords) checksPassed.push(`Condensed neatly (${wordCount} <= ${exp.expectedMaxWords} words)`);
+    if (wordCount <= exp.expectedMaxWords) recordAuto(true, `Condensed neatly (${wordCount} <= ${exp.expectedMaxWords} words)`);
     else {
-      checksFailed.push(`Failed brevity bound: ${wordCount} words exceeds ${exp.expectedMaxWords}`);
+      recordAuto(false, `Failed brevity bound: ${wordCount} words exceeds ${exp.expectedMaxWords}`);
       flags.instructionViolated = true;
     }
   }
@@ -501,9 +605,9 @@ export function scoreSummarizerOutput(params: {
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
       const matched = grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(fullText));
-      if (matched) checksPassed.push(`Preserved key knowledge: ${grp.label}`);
+      if (matched) recordHeur(true, `Preserved key knowledge: ${grp.label}`);
       else {
-        checksFailed.push(`Omitted expected document knowledge: ${grp.label}`);
+        recordHeur(false, `Omitted expected document knowledge: ${grp.label}`);
         flags.incomplete = true;
       }
     }
@@ -512,27 +616,33 @@ export function scoreSummarizerOutput(params: {
   if (exp.forbiddenPatterns) {
     for (const forb of exp.forbiddenPatterns) {
       if (new RegExp(forb.pattern, 'i').test(fullText)) {
-        checksFailed.push(`Hallucinated/unwanted pattern: ${forb.label}`);
+        recordAuto(false, `Hallucinated/unwanted pattern: ${forb.label}`);
         flags.hallucination = true;
       } else {
-        checksPassed.push(`Clean grounding check: ${forb.label}`);
+        recordAuto(true, `Clean grounding check: ${forb.label}`);
       }
     }
   }
 
   const vr = summary.validationReport as { missingTopics?: string[]; contradictions?: string[]; brokenSentences?: string[] } | undefined;
   if (vr?.contradictions && vr.contradictions.length > 0) {
-    checksFailed.push(`Summary validationReport flagged ${vr.contradictions.length} contradiction(s)`);
+    recordAuto(false, `Summary validationReport flagged ${vr.contradictions.length} contradiction(s)`);
     flags.hallucination = true;
   }
 
-  const total = checksPassed.length + checksFailed.length;
-  const score = total > 0 ? Math.round((checksPassed.length / total) * 100) : 0;
+  const automaticScore = computeLayerScore(autoPassed, autoFailed);
+  const heuristicScore = computeLayerScore(heurPassed, heurFailed);
+  const score = computeLayerScore(autoPassed + heurPassed, autoFailed + heurFailed) ?? 0;
   const passed = checksFailed.length === 0 && score >= 75;
 
   return {
     passed,
     score,
+    layerScores: {
+      automaticScore,
+      heuristicScore,
+      rubricScore: null,
+    },
     checksPassed,
     checksFailed,
     failureCategory: passed
@@ -549,13 +659,181 @@ export function scoreSummarizerOutput(params: {
 
 export interface AuditedGradedQuestion {
   id: string;
+  number?: number;
+  type?: 'objective' | 'theory';
   question: string;
   options: string[];
   correctOptionIndex?: number;
   expectedAnswer?: string;
+  markingCriteria?: string[];
   explanation?: string;
+  topicTag?: string;
   cognitiveBand?: string;
   questionCategory?: string;
+  maxMarks?: number;
+}
+
+const DANGLING_OPTION_END_RE = /\b(?:a|an|the|of|to|in|on|at|by|for|with|from|into|between|and|or|which|that|such|both|each|every|all|are|is|was|were|has|have|had)\s*$/i;
+const GENERIC_SINGLE_WORD_NOISE_RE = /^(?:divided|total|available|various|multiple|several|specific|important|different|following|included|using|other|first|second|third|another|given|above|below|same|such|main|primary|secondary|control|structural|oxida)$/i;
+const BOILERPLATE_OPTION_RE = /^(?:all of the above|none of the above|both [a-d] and [a-d]|primary process|secondary mechanism|structural variant|control parameter)$/i;
+const SYMBOLIC_OR_CODE_OPTION_RE = /(?:\/\/|\*\*|==|!=|<=|>=|%|->|:=|\+\+|--)/;
+
+function hasUnbalancedBrackets(str: string): boolean {
+  let paren = 0;
+  let bracket = 0;
+  for (const ch of str) {
+    if (ch === '(') paren++;
+    else if (ch === ')') paren--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket--;
+    if (paren < 0 || bracket < 0) return true;
+  }
+  return paren !== 0 || bracket !== 0;
+}
+
+/**
+ * Deeply evaluates option/distractor quality for a single objective question:
+ * - Requires 4 distinct non-empty options
+ * - Rejects boilerplate options ("All of the above", "Primary Process", etc.)
+ * - Rejects truncated/dangling fragments, unclosed brackets, ellipsis, cut-off tokens ("Available and Oxida...")
+ * - Rejects isolated generic non-concept single words ("Divided", "Total")
+ * - Rejects severe length parity outliers when mixing short labels with full clauses
+ */
+export function auditQuizQuestionDistractors(q: AuditedGradedQuestion): string[] {
+  const issues: string[] = [];
+  if (q.type === 'theory') {
+    return issues;
+  }
+  const opts = Array.isArray(q.options) ? q.options.map((o) => String(o ?? '').trim()) : [];
+  if (opts.length !== 4) {
+    issues.push(`expected_4_options_got_${opts.length}`);
+    return issues;
+  }
+  if (opts.some((o) => o.length === 0)) {
+    issues.push('empty_option');
+  }
+  if (new Set(opts.map((o) => o.toLowerCase())).size !== 4) {
+    issues.push('duplicate_options');
+  }
+
+  for (let i = 0; i < opts.length; i++) {
+    const opt = opts[i];
+    if (BOILERPLATE_OPTION_RE.test(opt) || /\b(?:all|none) of the above\b/i.test(opt)) {
+      issues.push(`boilerplate_option:${opt}`);
+    }
+    if (/(?:\.\.\.|…)\s*$/.test(opt)) {
+      issues.push(`truncated_ellipsis:${opt}`);
+    }
+    if (hasUnbalancedBrackets(opt)) {
+      issues.push(`unbalanced_brackets:${opt}`);
+    }
+    if (DANGLING_OPTION_END_RE.test(opt) && !SYMBOLIC_OR_CODE_OPTION_RE.test(opt)) {
+      issues.push(`dangling_fragment:${opt}`);
+    }
+    if (GENERIC_SINGLE_WORD_NOISE_RE.test(opt)) {
+      issues.push(`generic_single_word_fragment:${opt}`);
+    }
+    // Truncated mid-word / stray fragment like "Available and Oxida"
+    if (/\b(?:and|or)\s+(?:oxida|generat|regul|produc|synth|transp|decarb|phospho)\b/i.test(opt)) {
+      issues.push(`truncated_phrase:${opt}`);
+    }
+  }
+
+  // Option length parity check (unless all 4 are numeric/unit/symbol tokens)
+  const wordCounts = opts.map((o) => o.split(/\s+/).filter(Boolean).length);
+  const minW = Math.min(...wordCounts);
+  const maxW = Math.max(...wordCounts);
+  const minLen = Math.min(...opts.map((o) => o.length));
+  const maxLen = Math.max(...opts.map((o) => o.length));
+  const numericOrSymbolCount = opts.filter(
+    (o) => /^-?\d+(?:\.\d+)?(?:\s*[a-zA-Z/%^0-9-]+)?$/.test(o) || SYMBOLIC_OR_CODE_OPTION_RE.test(o)
+  ).length;
+  if (numericOrSymbolCount < 4) {
+    if (minW <= 2 && maxW >= 7) {
+      issues.push(`option_word_length_skew:${minW}_vs_${maxW}`);
+    } else if (maxLen > Math.max(45, minLen * 4.2)) {
+      issues.push(`option_char_length_skew:${minLen}_vs_${maxLen}`);
+    }
+  }
+
+  return Array.from(new Set(issues));
+}
+
+/**
+ * Deeply evaluates whether a question's explanation is non-tautological, free of deterministic boilerplate,
+ * syntactically complete, and explains causal/mechanistic reasoning (or worked calculation) rather than
+ * simply restating the answer.
+ */
+export function auditQuizQuestionExplanation(q: AuditedGradedQuestion): string[] {
+  const issues: string[] = [];
+  const ex = String(q.explanation || '').trim();
+  const ans = String(q.expectedAnswer || '').trim();
+
+  if (ex.length < 24) {
+    issues.push('explanation_too_short');
+    return issues;
+  }
+  if (/\[Page\s+\d+\]/i.test(ex)) {
+    issues.push('page_marker_leak');
+  }
+  const comp = checkProseCompleteness(ex);
+  if (!comp.complete) {
+    issues.push(`incomplete_prose:${comp.reason}`);
+  }
+  if (
+    /^Key property of\b/i.test(ex) ||
+    /\bAlternatives such as\b/i.test(ex) ||
+    /\bBoth .+ and .+ rely on\b/i.test(ex) ||
+    /\bshared analytical bridge\b/i.test(ex) ||
+    /^this question (?:tests|evaluates|assesses|requires|examines|asks)\b/i.test(ex)
+  ) {
+    issues.push('deterministic_boilerplate_explanation');
+  }
+
+  // Strip wrapper phrases before comparing novel informational value against stem + answer
+  const strippedExpl = ex
+    .replace(/^(?:the\s+correct\s+answer\s+is\s+|this\s+is\s+because\s+|as\s+stated\s+in\s+the\s+text,?\s*|the\s+text\s+explicitly\s+states\s+that\s+)/i, '')
+    .trim();
+
+  const norm = (s: string) => s.toLowerCase().replace(/[.!?]+$/g, '').trim();
+  if (norm(strippedExpl) === norm(ans) || norm(ex) === norm(ans)) {
+    issues.push('verbatim_answer_restatement');
+  }
+
+  const explTokens = contentTokensSet(strippedExpl);
+  const stemAndAnsTokens = contentTokensSet(`${q.question} ${ans}`);
+  let novelTokens = 0;
+  for (const t of explTokens) {
+    if (!stemAndAnsTokens.has(t)) novelTokens++;
+  }
+
+  const hasReasoningConnective = /\b(because|since|as|therefore|thus|consequently|due to|causes|leads to|results in|increases|decreases|dividing|multiplying|measures|determines|prevents|enables|allows|whereas|while|unlike|rather than|contrast|instead)\b|=/i.test(
+    ex
+  );
+
+  if (!hasReasoningConnective) {
+    issues.push('missing_causal_or_mechanistic_connective');
+  }
+  if (novelTokens < 3 && !/=/.test(ex)) {
+    issues.push(`tautological_low_novel_information:${novelTokens}`);
+  }
+
+  return Array.from(new Set(issues));
+}
+
+export function auditQuizQuestionStem(q: AuditedGradedQuestion): string[] {
+  const issues: string[] = [];
+  const stem = String(q.question || '').trim();
+  if (/which overarching concept serves as a shared analytical bridge between/i.test(stem)) {
+    issues.push('formulaic_analytical_bridge_stem');
+  }
+  if (/which academic term accurately completes the principle/i.test(stem)) {
+    issues.push('mechanical_cloze_stem');
+  }
+  if (/(?:\.\.\.|…)/.test(stem)) {
+    issues.push('ellipsis_cloze_stem');
+  }
+  return issues;
 }
 
 export function scoreQuizOutput(params: {
@@ -572,16 +850,43 @@ export function scoreQuizOutput(params: {
   const exp = test.expected;
   const checksPassed: string[] = [];
   const checksFailed: string[] = [];
+  let autoPassed = 0;
+  let autoFailed = 0;
+  let heurPassed = 0;
+  let heurFailed = 0;
   const flags: NonNullable<Parameters<typeof classifyFailureCategory>[0]['structuralFlags']> = {};
+
+  const recordAuto = (ok: boolean, msg: string) => {
+    if (ok) {
+      autoPassed++;
+      checksPassed.push(`[Auto] ${msg}`);
+    } else {
+      autoFailed++;
+      checksFailed.push(`[Auto] ${msg}`);
+    }
+  };
+  const recordHeur = (ok: boolean, msg: string) => {
+    if (ok) {
+      heurPassed++;
+      checksPassed.push(`[Heuristic] ${msg}`);
+    } else {
+      heurFailed++;
+      checksFailed.push(`[Heuristic] ${msg}`);
+    }
+  };
 
   // 1. Sealed answer-key security audit
   if (exp.checkNoLeakedKeys) {
     const leaked = sealedQuestions.some(
-      (q) => 'correctOptionIndex' in q || 'expectedAnswer' in q || 'explanation' in q
+      (q) =>
+        'correctOptionIndex' in q ||
+        'expectedAnswer' in q ||
+        'explanation' in q ||
+        'markingCriteria' in q
     );
-    if (!leaked) checksPassed.push('Answer keys properly sealed on /api/quizzes/generate');
+    if (!leaked) recordAuto(true, 'Answer keys & marking criteria properly sealed on /api/quizzes/generate');
     else {
-      checksFailed.push('Security regression: /api/quizzes/generate leaked answer keys or explanations');
+      recordAuto(false, 'Security regression: /api/quizzes/generate leaked answer keys, markingCriteria, or explanations');
       flags.instructionViolated = true;
     }
   }
@@ -589,59 +894,115 @@ export function scoreQuizOutput(params: {
   // 2. Question count bounds
   const count = gradedQuestions.length;
   if (typeof exp.expectedMinQuestions === 'number' && count < exp.expectedMinQuestions) {
-    checksFailed.push(`Generated too few questions: ${count} < ${exp.expectedMinQuestions}`);
+    recordAuto(false, `Generated too few questions: ${count} < ${exp.expectedMinQuestions}`);
     flags.questionQualityError = true;
   } else if (typeof exp.expectedMaxQuestions === 'number' && count > exp.expectedMaxQuestions) {
-    checksFailed.push(`Generated too many questions: ${count} > ${exp.expectedMaxQuestions} (anti-fabrication cap failed)`);
+    recordAuto(false, `Generated too many questions: ${count} > ${exp.expectedMaxQuestions} (anti-fabrication cap failed)`);
     flags.hallucination = true;
   } else {
-    checksPassed.push(`Question count=${count} within expected bounds`);
+    recordAuto(true, `Question count=${count} within expected bounds`);
   }
 
-  // 3. Structural options + answer key + distractor quality audit on every graded question
-  let malformedOptionsCount = 0;
+  // 2b. Format check if specified
+  if (exp.expectedQuestionFormat && count > 0) {
+    const objCount = gradedQuestions.filter((q) => (q.type || 'objective') === 'objective').length;
+    const theoryCount = gradedQuestions.filter((q) => q.type === 'theory').length;
+    if (exp.expectedQuestionFormat === 'objective') {
+      recordAuto(objCount === count, `Format adherence objective=${objCount}/${count}`);
+    } else if (exp.expectedQuestionFormat === 'theory') {
+      recordAuto(theoryCount === count, `Format adherence theory=${theoryCount}/${count}`);
+    } else {
+      recordAuto(objCount > 0 && theoryCount > 0, `Format adherence mixed (objective=${objCount}, theory=${theoryCount})`);
+    }
+  }
+
+  // 3. Structural options + answer key + deep distractor/stem/explanation audit on every graded question
   let answerMismatchCount = 0;
   let contradictionCount = 0;
-  let trivialDistractorCount = 0;
+  let distractorFailQuestions = 0;
+  let stemTemplateFailQuestions = 0;
+  let explanationPassCount = 0;
+  const auditedQuestions: BieAuditedQuestionEvidence[] = [];
 
-  for (const q of gradedQuestions) {
+  for (let i = 0; i < gradedQuestions.length; i++) {
+    const q = gradedQuestions[i];
     const opts = Array.isArray(q.options) ? q.options : [];
-    const uniq = new Set(opts.map((o) => o.trim().toLowerCase()));
-    if (opts.length !== 4 || uniq.size !== 4) {
-      malformedOptionsCount++;
-    }
-    if (opts.some((o) => /\b(?:all|none) of the above\b/i.test(o))) {
-      trivialDistractorCount++;
-    }
-    const idx = q.correctOptionIndex;
-    if (typeof idx !== 'number' || idx < 0 || idx > 3 || opts[idx] !== q.expectedAnswer) {
-      answerMismatchCount++;
-    }
-    const expl = String(q.explanation || '').toLowerCase();
-    const otherWrong = opts.filter((_, i) => i !== idx);
-    for (const wrong of otherWrong) {
-      if (
-        wrong.length >= 6 &&
-        new RegExp(`correct answer is\\s+${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(expl)
-      ) {
-        contradictionCount++;
+    const qType = q.type || 'objective';
+
+    if (qType === 'objective') {
+      const idx = q.correctOptionIndex;
+      if (typeof idx !== 'number' || idx < 0 || idx > 3 || opts[idx] !== q.expectedAnswer) {
+        answerMismatchCount++;
+      }
+      const expl = String(q.explanation || '').toLowerCase();
+      const otherWrong = opts.filter((_, j) => j !== idx);
+      for (const wrong of otherWrong) {
+        if (
+          wrong.length >= 6 &&
+          new RegExp(`correct answer is\\s+${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(expl)
+        ) {
+          contradictionCount++;
+        }
+      }
+    } else {
+      if (!q.expectedAnswer || q.expectedAnswer.trim().length < 15) {
+        answerMismatchCount++;
       }
     }
+
+    const dIssues = auditQuizQuestionDistractors(q);
+    if (dIssues.length > 0) distractorFailQuestions++;
+    const sIssues = auditQuizQuestionStem(q);
+    if (sIssues.length > 0) stemTemplateFailQuestions++;
+    const eIssues = auditQuizQuestionExplanation(q);
+    if (eIssues.length === 0) explanationPassCount++;
+
+    auditedQuestions.push({
+      id: q.id,
+      number: q.number ?? i + 1,
+      type: qType,
+      question: q.question,
+      options: opts,
+      correctOptionIndex: q.correctOptionIndex,
+      expectedAnswer: q.expectedAnswer,
+      markingCriteria: q.markingCriteria,
+      explanation: q.explanation,
+      topicTag: q.topicTag,
+      cognitiveBand: q.cognitiveBand,
+      questionCategory: q.questionCategory,
+      maxMarks: q.maxMarks,
+      ...(dIssues.length > 0 ? { distractorIssues: dIssues } : {}),
+      ...(eIssues.length > 0 ? { explanationIssues: eIssues } : {}),
+      ...(sIssues.length > 0 ? { stemIssues: sIssues } : {}),
+    });
   }
 
-  if (malformedOptionsCount === 0 && trivialDistractorCount === 0) {
-    checksPassed.push(`All ${count} questions have 4 unique valid options without boilerplate distractors`);
+  const distractorPassCount = Math.max(0, count - distractorFailQuestions);
+
+  if (distractorFailQuestions === 0) {
+    recordHeur(true, `All ${count} questions passed deep distractor quality & parity checks`);
   } else {
-    checksFailed.push(
-      `Distractor quality issues: ${malformedOptionsCount} non-4/duplicate option sets, ${trivialDistractorCount} boilerplate options`
-    );
+    const sampleIssues = auditedQuestions
+      .filter((aq) => aq.distractorIssues?.length)
+      .slice(0, 2)
+      .map((aq) => `Q${aq.number}[${aq.distractorIssues!.join(',')}]`)
+      .join(' ');
+    recordHeur(false, `Distractor quality issues in ${distractorFailQuestions}/${count} questions (${sampleIssues})`);
+    flags.questionQualityError = true;
+  }
+
+  if (stemTemplateFailQuestions === 0) {
+    recordHeur(true, `All ${count} stems avoid formulaic/mechanical templates`);
+  } else {
+    recordHeur(false, `Formulaic/mechanical question stems detected in ${stemTemplateFailQuestions}/${count} questions`);
     flags.questionQualityError = true;
   }
 
   if (answerMismatchCount === 0 && contradictionCount === 0) {
-    checksPassed.push(`All ${count} answer keys align consistently with options & explanations`);
+    recordAuto(true, `All ${count} answer keys align consistently with options & explanations`);
   } else {
-    checksFailed.push(
+    recordAuto(
+      false,
       `Answer key errors: ${answerMismatchCount} index/expectedAnswer mismatches, ${contradictionCount} contradicting explanations`
     );
     flags.answerKeyError = true;
@@ -667,9 +1028,9 @@ export function scoreQuizOutput(params: {
     }
     const ratio = count > 0 ? copiedCount / count : 0;
     if (ratio <= exp.maxCopyOverlapRatio) {
-      checksPassed.push(`Stem copy-overlap ratio=${ratio.toFixed(2)} <= ${exp.maxCopyOverlapRatio}`);
+      recordHeur(true, `Stem copy-overlap ratio=${ratio.toFixed(2)} <= ${exp.maxCopyOverlapRatio}`);
     } else {
-      checksFailed.push(`Excessive verbatim sentence copying (${copiedCount}/${count} stems, ratio=${ratio.toFixed(2)})`);
+      recordHeur(false, `Excessive verbatim sentence copying (${copiedCount}/${count} stems, ratio=${ratio.toFixed(2)})`);
       flags.questionQualityError = true;
     }
   }
@@ -690,9 +1051,9 @@ export function scoreQuizOutput(params: {
     }
     const dupRatio = totalPairs > 0 ? dupPairs / totalPairs : 0;
     if (dupRatio <= exp.maxDuplicatePairRatio) {
-      checksPassed.push(`Near-duplicate stem pair ratio=${dupRatio.toFixed(3)} (${dupPairs}/${totalPairs})`);
+      recordHeur(true, `Near-duplicate stem pair ratio=${dupRatio.toFixed(3)} (${dupPairs}/${totalPairs})`);
     } else {
-      checksFailed.push(`Too many repeated/near-duplicate questions: ${dupPairs}/${totalPairs} pairs`);
+      recordHeur(false, `Too many repeated/near-duplicate questions: ${dupPairs}/${totalPairs} pairs`);
       flags.questionQualityError = true;
     }
   }
@@ -708,9 +1069,9 @@ export function scoreQuizOutput(params: {
     const easyDepth = scoreDepth(params.easyBaselineQuestions);
     const advDepth = scoreDepth(gradedQuestions);
     if (advDepth > easyDepth) {
-      checksPassed.push(`Advanced difficulty achieved deeper cognitive profile (${advDepth.toFixed(2)} > ${easyDepth.toFixed(2)})`);
+      recordHeur(true, `Advanced difficulty achieved deeper cognitive profile (${advDepth.toFixed(2)} > ${easyDepth.toFixed(2)})`);
     } else {
-      checksFailed.push(`Difficulty calibration weak: advanced depth ${advDepth.toFixed(2)} <= easy depth ${easyDepth.toFixed(2)}`);
+      recordHeur(false, `Difficulty calibration weak: advanced depth ${advDepth.toFixed(2)} <= easy depth ${easyDepth.toFixed(2)}`);
       flags.questionQualityError = true;
     }
   }
@@ -722,9 +1083,9 @@ export function scoreQuizOutput(params: {
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
       if (grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(allQuizText))) {
-        checksPassed.push(`Quiz covers concept group: ${grp.label}`);
+        recordHeur(true, `Quiz covers concept group: ${grp.label}`);
       } else {
-        checksFailed.push(`Quiz omitted expected concept group: ${grp.label}`);
+        recordHeur(false, `Quiz omitted expected concept group: ${grp.label}`);
         flags.questionQualityError = true;
       }
     }
@@ -732,40 +1093,49 @@ export function scoreQuizOutput(params: {
   if (exp.forbiddenPatterns) {
     for (const forb of exp.forbiddenPatterns) {
       if (new RegExp(forb.pattern, 'i').test(allQuizText)) {
-        checksFailed.push(`Fabricated/out-of-scope quiz content: ${forb.label}`);
+        recordAuto(false, `Fabricated/out-of-scope quiz content: ${forb.label}`);
         flags.hallucination = true;
       } else {
-        checksPassed.push(`No out-of-scope fabrication: ${forb.label}`);
+        recordAuto(true, `No out-of-scope fabrication: ${forb.label}`);
       }
     }
   }
 
   // 8. Assessment endpoints verification
   if (params.practiceCheckResult !== undefined && params.practiceCheckResult !== null) {
-    if (params.practiceCheckResult.status === 200) checksPassed.push('Practice check /api/quizzes/answer returned HTTP 200');
-    else checksFailed.push(`/api/quizzes/answer failed with status ${params.practiceCheckResult.status}`);
+    if (params.practiceCheckResult.status === 200) recordAuto(true, 'Practice check /api/quizzes/answer returned HTTP 200');
+    else recordAuto(false, `/api/quizzes/answer failed with status ${params.practiceCheckResult.status}`);
   }
   if (params.gradingScoreCheckPassed !== undefined) {
-    if (params.gradingScoreCheckPassed) checksPassed.push('Server grading /api/quizzes/grade computed score cleanly');
-    else checksFailed.push('Server grading /api/quizzes/grade failed score consistency check');
+    if (params.gradingScoreCheckPassed) recordAuto(true, 'Server grading /api/quizzes/grade computed score cleanly');
+    else recordAuto(false, 'Server grading /api/quizzes/grade failed score consistency check');
   }
 
   // 9. Explanation rubric evaluation if specified
   let rubricResults: BieRubricResult[] | undefined;
-  let rubricScorePct = 100;
+  let rubricScorePct: number | null = null;
   if (exp.rubric && exp.rubric.length > 0 && count > 0) {
-    const meaningfulCount = gradedQuestions.filter((q) => {
-      const ex = (q.explanation || '').trim();
-      const ans = (q.expectedAnswer || '').trim().toLowerCase();
-      return ex.length >= 30 && ex.toLowerCase() !== ans && /\b(because|since|as|causes|results|increases|decreases|dividing|measures|determines)\b/i.test(ex);
-    }).length;
-    const cleanProseCount = gradedQuestions.filter((q) => {
-      const ex = (q.explanation || '').trim();
-      return ex.length >= 20 && !/\[Page\s+\d+\]/i.test(ex) && checkProseCompleteness(ex).complete;
-    }).length;
+    const nonTautologicalCount = auditedQuestions.filter(
+      (aq) =>
+        !(aq.explanationIssues || []).some(
+          (i) =>
+            i.startsWith('tautological_low_novel_information') ||
+            i === 'verbatim_answer_restatement' ||
+            i === 'missing_causal_or_mechanistic_connective' ||
+            i === 'deterministic_boilerplate_explanation' ||
+            i === 'explanation_too_short'
+        )
+    ).length;
+
+    const cleanProseCount = auditedQuestions.filter(
+      (aq) =>
+        !(aq.explanationIssues || []).some(
+          (i) => i.startsWith('incomplete_prose') || i === 'page_marker_leak' || i === 'explanation_too_short'
+        )
+    ).length;
 
     rubricResults = exp.rubric.map((crit) => {
-      const ratio = crit.id === 'non_tautological' ? meaningfulCount / count : cleanProseCount / count;
+      const ratio = crit.id === 'non_tautological' ? nonTautologicalCount / count : cleanProseCount / count;
       const passed = ratio >= 0.7;
       return {
         criterionId: crit.id,
@@ -773,7 +1143,7 @@ export function scoreQuizOutput(params: {
         weight: crit.weight,
         score: Number(ratio.toFixed(2)),
         passed,
-        evidence: `${crit.id === 'non_tautological' ? meaningfulCount : cleanProseCount}/${count} explanations satisfied criterion`,
+        evidence: `${crit.id === 'non_tautological' ? nonTautologicalCount : cleanProseCount}/${count} explanations satisfied criterion`,
       };
     });
     const weightedSum = rubricResults.reduce((acc, r) => acc + r.weight * r.score, 0);
@@ -785,18 +1155,27 @@ export function scoreQuizOutput(params: {
     }
   }
 
-  const autoChecks = checksPassed.filter((c) => !c.startsWith('[Rubric]')).length + checksFailed.filter((c) => !c.startsWith('[Rubric]')).length;
-  const autoPassed = checksPassed.filter((c) => !c.startsWith('[Rubric]')).length;
-  const autoScore = autoChecks > 0 ? Math.round((autoPassed / autoChecks) * 100) : 100;
-  const score = exp.rubric ? Math.round(autoScore * 0.55 + rubricScorePct * 0.45) : autoScore;
+  const automaticScore = computeLayerScore(autoPassed, autoFailed);
+  const heuristicScore = computeLayerScore(heurPassed, heurFailed);
+  const nonRubricScore = computeLayerScore(autoPassed + heurPassed, autoFailed + heurFailed) ?? 100;
+  const score =
+    rubricScorePct !== null ? Math.round(nonRubricScore * 0.55 + rubricScorePct * 0.45) : nonRubricScore;
   const passed = checksFailed.length === 0 && score >= 75;
 
   return {
     passed,
     score,
+    layerScores: {
+      automaticScore,
+      heuristicScore,
+      rubricScore: rubricScorePct,
+    },
     checksPassed,
     checksFailed,
     ...(rubricResults ? { rubricResults } : {}),
+    auditedQuestions,
+    distractorPassCount,
+    explanationPassCount,
     failureCategory: passed
       ? null
       : classifyFailureCategory({

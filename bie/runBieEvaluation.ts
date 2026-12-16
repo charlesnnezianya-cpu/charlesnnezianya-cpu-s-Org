@@ -10,6 +10,9 @@ import { BIE_BASELINE_DATASET_V1 } from './dataset.v1.ts';
 import { buildBieRunReport, writeBieReportsToDisk } from './reportGenerator.ts';
 import {
   type AuditedGradedQuestion,
+  auditQuizQuestionDistractors,
+  auditQuizQuestionExplanation,
+  auditQuizQuestionStem,
   classifyFailureCategory,
   scoreConversationalResponse,
   scoreQuizOutput,
@@ -18,9 +21,16 @@ import {
 import type {
   BieEnvironmentSnapshot,
   BieFeatureId,
+  BieLayerScores,
   BieTestCase,
   BieTestResult,
 } from './types.ts';
+
+const EMPTY_ERROR_LAYERS: BieLayerScores = {
+  automaticScore: 0,
+  heuristicScore: null,
+  rubricScore: null,
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -234,6 +244,7 @@ function summarizeExpected(test: BieTestCase): string {
   if (typeof e.expectedMinQuestions === 'number' || typeof e.expectedMaxQuestions === 'number') {
     parts.push(`questions=[${e.expectedMinQuestions ?? 0}..${e.expectedMaxQuestions ?? 'inf'}]`);
   }
+  if (e.expectedQuestionFormat) parts.push(`format=${e.expectedQuestionFormat}`);
   if (e.requireStrictFormat) {
     parts.push(`strictFormat(${JSON.stringify(e.requireStrictFormat)})`);
   }
@@ -351,10 +362,14 @@ async function runChatbotTest(
     status: outcome.passed ? 'passed' : 'failed',
     score: outcome.score,
     verificationKind: test.verificationKind,
+    layerScores: outcome.layerScores,
     failureCategory: outcome.failureCategory,
     failureExplanation: outcome.failureExplanation,
     expectedSummary: summarizeExpected(test),
     actualOutputPreview: previewText(finalReply),
+    actualStructuredOutputs: {
+      fullReply: finalReply,
+    },
     actualStructuredMetrics: {
       replyChars: finalReply.length,
       wordCount: (finalReply.match(/\b[\w'-]+\b/g) || []).length,
@@ -467,10 +482,14 @@ async function runTutorTest(
     status: outcome.passed ? 'passed' : 'failed',
     score: outcome.score,
     verificationKind: test.verificationKind,
+    layerScores: outcome.layerScores,
     failureCategory: outcome.failureCategory,
     failureExplanation: outcome.failureExplanation,
     expectedSummary: summarizeExpected(test),
     actualOutputPreview: previewText(finalReply),
+    actualStructuredOutputs: {
+      fullReply: finalReply,
+    },
     actualStructuredMetrics: {
       replyChars: finalReply.length,
       wordCount: (finalReply.match(/\b[\w'-]+\b/g) || []).length,
@@ -612,10 +631,14 @@ async function runSummarizerTest(
     status: outcome.passed ? 'passed' : 'failed',
     score: outcome.score,
     verificationKind: test.verificationKind,
+    layerScores: outcome.layerScores,
     failureCategory: outcome.failureCategory,
     failureExplanation: outcome.failureExplanation,
     expectedSummary: summarizeExpected(test),
     actualOutputPreview: previewText(`${topicOverview}\n\n${markdown}`),
+    actualStructuredOutputs: {
+      fullReply: `${topicOverview}\n\n${markdown}`.trim(),
+    },
     actualStructuredMetrics: {
       summaryLevel: sumRes.data.summaryLevel,
       wordCount: sumRes.data.wordCount,
@@ -647,6 +670,7 @@ async function generateAndAuditQuiz(
     topicTitle: string;
     sourceText?: string;
     questionCount: number;
+    format?: 'objective' | 'theory' | 'mixed';
     difficulty: 'easy' | 'intermediate' | 'advanced' | 'mixed';
     assessmentMode: 'practice' | 'exam';
     timeLimitMinutes?: number | null;
@@ -661,12 +685,14 @@ async function generateAndAuditQuiz(
   rawText: string;
   provider: string | null;
   sealedQuestions: Array<Record<string, unknown>>;
+  leakedKeyFields: string[];
   gradedQuestions: AuditedGradedQuestion[];
   practiceCheckResult: { correct?: boolean; status?: number } | null;
   gradingScoreCheckPassed?: boolean;
   insufficientSourceNote?: string | null;
   blueprint?: unknown;
 }> {
+  const requestedFormat = params.format || 'objective';
   const genRes = await postJson<Record<string, unknown>>(
     baseUrl,
     '/api/quizzes/generate',
@@ -675,6 +701,7 @@ async function generateAndAuditQuiz(
       topicTitle: params.topicTitle,
       sourceText: params.sourceText || '',
       questionCount: params.questionCount,
+      format: requestedFormat,
       difficulty: params.difficulty,
       assessmentMode: params.assessmentMode,
       timeLimitMinutes: params.timeLimitMinutes ?? undefined,
@@ -691,6 +718,7 @@ async function generateAndAuditQuiz(
       rawText: genRes.rawText,
       provider: extractProvider(genRes.data),
       sealedQuestions: [],
+      leakedKeyFields: [],
       gradedQuestions: [],
       practiceCheckResult: null,
     };
@@ -705,6 +733,15 @@ async function generateAndAuditQuiz(
   const sealedQuestions = Array.isArray(genRes.data.questions)
     ? (genRes.data.questions as Array<Record<string, unknown>>)
     : [];
+  const leakedKeyFields = Array.from(
+    new Set(
+      sealedQuestions.flatMap((q) =>
+        ['correctOptionIndex', 'expectedAnswer', 'explanation', 'markingCriteria'].filter(
+          (k) => k in q
+        )
+      )
+    )
+  );
 
   // Start assessment session
   const startRes = await postJson<Record<string, unknown>>(
@@ -729,16 +766,25 @@ async function generateAndAuditQuiz(
     params.assessmentMode === 'practice' &&
     sealedQuestions.length > 0
   ) {
-    const firstQId = String(sealedQuestions[0].id || '');
+    const firstQ = sealedQuestions[0];
+    const firstQId = String(firstQ.id || '');
+    const isTheory = firstQ.type === 'theory';
     const ansRes = await postJson<Record<string, unknown>>(
       baseUrl,
       '/api/quizzes/answer',
-      {
-        sessionId,
-        sessionToken,
-        questionId: firstQId,
-        selectedOptionIndex: 0,
-      },
+      isTheory
+        ? {
+            sessionId,
+            sessionToken,
+            questionId: firstQId,
+            textResponse: 'Sample structured academic explanation for practice verification.',
+          }
+        : {
+            sessionId,
+            sessionToken,
+            questionId: firstQId,
+            selectedOptionIndex: 0,
+          },
       30000
     );
     practiceCheckResult = {
@@ -750,11 +796,18 @@ async function generateAndAuditQuiz(
     }
   }
 
-  // Submit all questions (choosing index 0) to /api/quizzes/grade so we can inspect authoritative sealed keys & explanations
-  const submissionAnswers = sealedQuestions.map((q) => ({
-    questionId: String(q.id || ''),
-    selectedOptionIndex: 0,
-  }));
+  // Submit all questions to /api/quizzes/grade so we can inspect authoritative sealed keys & explanations
+  const submissionAnswers = sealedQuestions.map((q) =>
+    q.type === 'theory'
+      ? {
+          questionId: String(q.id || ''),
+          textResponse: 'Sample structured response.',
+        }
+      : {
+          questionId: String(q.id || ''),
+          selectedOptionIndex: 0,
+        }
+  );
 
   const gradeRes = await postJson<Record<string, unknown>>(
     baseUrl,
@@ -776,6 +829,7 @@ async function generateAndAuditQuiz(
       rawText: gradeRes.rawText,
       provider,
       sealedQuestions,
+      leakedKeyFields,
       gradedQuestions: [],
       practiceCheckResult,
     };
@@ -785,30 +839,47 @@ async function generateAndAuditQuiz(
     ? (gradeRes.data.gradedResults as Array<Record<string, unknown>>)
     : [];
 
-  const gradedQuestions: AuditedGradedQuestion[] = gradedResultsRaw.map((gr) => {
+  const gradedQuestions: AuditedGradedQuestion[] = gradedResultsRaw.map((gr, idx) => {
     const opts = Array.isArray(gr.options) ? gr.options.map((o) => String(o)) : [];
     const rawExpectedDisplay = String(gr.expectedAnswerDisplay || '').trim();
     const strippedExpected = rawExpectedDisplay.replace(/^[A-D]\.\s*/, '').trim();
+    const qType = gr.type === 'theory' ? 'theory' : 'objective';
     return {
       id: String(gr.questionId || ''),
+      number: typeof gr.number === 'number' ? gr.number : idx + 1,
+      type: qType,
       question: String(gr.question || ''),
       options: opts,
       correctOptionIndex:
         typeof gr.correctOptionIndex === 'number' ? gr.correctOptionIndex : undefined,
       expectedAnswer: strippedExpected,
+      markingCriteria: Array.isArray(gr.markingCriteria)
+        ? gr.markingCriteria.map((c) => String(c))
+        : undefined,
       explanation: String(gr.explanation || ''),
+      topicTag: typeof gr.topicTag === 'string' ? gr.topicTag : undefined,
       cognitiveBand: typeof gr.cognitiveBand === 'string' ? gr.cognitiveBand : undefined,
       questionCategory:
         typeof gr.questionCategory === 'string' ? gr.questionCategory : undefined,
+      maxMarks: typeof gr.maxMarks === 'number' ? gr.maxMarks : undefined,
     };
   });
 
-  // Verify server grade arithmetic matches index-0 selections
+  // Verify server grade arithmetic cleanly
+  const allObjective = gradedQuestions.every((q) => (q.type || 'objective') === 'objective');
   const expectedCorrectCount = gradedQuestions.filter((q) => q.correctOptionIndex === 0).length;
   const serverCorrectCount = Number(gradeRes.data.correctCount);
   const serverTotal = Number(gradeRes.data.totalQuestions);
-  const gradingScoreCheckPassed =
-    serverTotal === gradedQuestions.length && serverCorrectCount === expectedCorrectCount;
+  const serverPercentage = Number(gradeRes.data.percentage ?? gradeRes.data.scorePercentage);
+  const serverEarnedMarks = Number(gradeRes.data.earnedMarks);
+  const serverMaxMarks = Number(gradeRes.data.maxMarks);
+  const gradingScoreCheckPassed = allObjective
+    ? serverTotal === gradedQuestions.length && serverCorrectCount === expectedCorrectCount
+    : serverTotal === gradedQuestions.length &&
+      Number.isFinite(serverPercentage) &&
+      Number.isFinite(serverEarnedMarks) &&
+      Number.isFinite(serverMaxMarks) &&
+      serverMaxMarks >= serverTotal;
 
   return {
     ok: true,
@@ -816,6 +887,7 @@ async function generateAndAuditQuiz(
     rawText: genRes.rawText,
     provider,
     sealedQuestions,
+    leakedKeyFields,
     gradedQuestions,
     practiceCheckResult,
     gradingScoreCheckPassed,
@@ -915,13 +987,31 @@ async function runQuizTest(
     status: outcome.passed ? 'passed' : 'failed',
     score: outcome.score,
     verificationKind: test.verificationKind,
+    layerScores: outcome.layerScores,
     failureCategory: outcome.failureCategory,
     failureExplanation: outcome.failureExplanation,
     expectedSummary: summarizeExpected(test),
     actualOutputPreview: previewText(samplePreview, 650),
+    actualStructuredOutputs: {
+      quiz: {
+        requestedCount: input.questionCount,
+        generatedCount: primary.gradedQuestions.length,
+        requestedFormat: input.format || 'objective',
+        leakedKeyFields: primary.leakedKeyFields,
+        insufficientSourceNote: primary.insufficientSourceNote ?? null,
+        gradingScoreCheckPassed: primary.gradingScoreCheckPassed,
+        blueprint: primary.blueprint,
+        distractorPassCount: outcome.distractorPassCount ?? 0,
+        explanationPassCount: outcome.explanationPassCount ?? 0,
+        questions: outcome.auditedQuestions || [],
+      },
+    },
     actualStructuredMetrics: {
       generatedCount: primary.gradedQuestions.length,
       requestedCount: input.questionCount,
+      requestedFormat: input.format || 'objective',
+      distractorPassCount: outcome.distractorPassCount ?? 0,
+      explanationPassCount: outcome.explanationPassCount ?? 0,
       insufficientSourceNote: primary.insufficientSourceNote,
       cognitiveDistribution: cognitiveCounts,
       gradingScoreCheckPassed: primary.gradingScoreCheckPassed,
@@ -945,6 +1035,7 @@ function parseCliArgs() {
   const args = process.argv.slice(2);
   let featureFilter: BieFeatureId | null = null;
   let idsFilter: Set<string> | null = null;
+  let reportName: string | undefined;
   for (const arg of args) {
     if (arg.startsWith('--feature=')) {
       featureFilter = arg.split('=')[1] as BieFeatureId;
@@ -956,13 +1047,15 @@ function parseCliArgs() {
           .map((s) => s.trim())
           .filter(Boolean)
       );
+    } else if (arg.startsWith('--report-name=')) {
+      reportName = arg.split('=')[1]?.trim() || undefined;
     }
   }
-  return { featureFilter, idsFilter };
+  return { featureFilter, idsFilter, reportName };
 }
 
 async function main() {
-  const { featureFilter, idsFilter } = parseCliArgs();
+  const { featureFilter, idsFilter, reportName } = parseCliArgs();
   const startedAll = Date.now();
   const executionLogs: string[] = [];
   const providersObserved = new Set<string>();
@@ -1003,6 +1096,11 @@ async function main() {
           status: 'blocked',
           score: 0,
           verificationKind: 'unverified',
+          layerScores: {
+            automaticScore: null,
+            heuristicScore: null,
+            rubricScore: null,
+          },
           failureCategory: null,
           failureExplanation: null,
           blockedReason: missingReason,
@@ -1057,15 +1155,18 @@ async function main() {
   });
 
   const reportsDir = path.join(__dirname, 'reports');
-  const paths = writeBieReportsToDisk(report, reportsDir);
+  const paths = writeBieReportsToDisk(report, reportsDir, { reportName });
 
-  console.log('\n=== BIE BASELINE SUMMARY ===');
+  console.log('\n=== BIE EVALUATION SUMMARY ===');
   console.log(
-    `Total: ${report.totals.totalTests} | Passed: ${report.totals.passed} | Failed: ${report.totals.failed} | Blocked: ${report.totals.blocked} | PassRate(executed): ${report.totals.overallPassRateExecuted}% | MeanScore(executed): ${report.totals.overallAverageScoreExecuted}`
+    `Total: ${report.totals.totalTests} | Passed: ${report.totals.passed} | Failed: ${report.totals.failed} | Blocked: ${report.totals.blocked} | PassRate(executed): ${report.totals.overallPassRateExecuted}%`
+  );
+  console.log(
+    `Layer Means (executed): Auto=${report.totals.automaticMeanScoreExecuted ?? 'n/a'} | Heuristic=${report.totals.heuristicMeanScoreExecuted ?? 'n/a'} | Rubric=${report.totals.rubricMeanScoreExecuted ?? 'n/a'} | ReferenceComposite=${report.totals.overallAverageScoreExecuted}`
   );
   for (const f of report.features) {
     console.log(
-      `  - ${f.label}: ${f.passed}/${f.executedCount} passed (${f.blocked} blocked), mean=${f.averageScore}`
+      `  - ${f.label}: ${f.passed}/${f.executedCount} passed (${f.blocked} blocked) | Auto=${f.automaticAverageScore ?? 'n/a'} | Heur=${f.heuristicAverageScore ?? 'n/a'} | Rubric=${f.rubricAverageScore ?? 'n/a'}`
     );
   }
   console.log(`JSON Report: ${paths.latestJsonPath}`);

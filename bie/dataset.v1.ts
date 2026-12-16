@@ -226,10 +226,10 @@ export const SHORT_INSUFFICIENT_DOC = `Mitochondria generate cellular ATP via ae
 // ============================================================================
 
 export const BIE_BASELINE_DATASET_V1: BieDataset = {
-  version: 'bie-dataset-v1.0.0',
+  version: 'bie-dataset-v1.1.0',
   createdAt: '2026-12-16T00:00:00.000Z',
   description:
-    'Initial reproducible baseline evaluation dataset covering Brainstine Chatbot (17), AI Tutor (11), Summarizer (12), and Quiz & Exam Maker (12).',
+    'Reproducible BIE evaluation dataset covering Brainstine Chatbot (17), AI Tutor (11), Summarizer (12), and Quiz & Exam Maker (12) with independent concept assertions and honest verification-layer tags.',
   tests: [
     // ========================================================================
     // A. CHATBOT (17 TESTS)
@@ -262,9 +262,9 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       id: 'CB-02',
       feature: 'chatbot',
       category: 'subject_recognition',
-      title: 'Subject Classification Across Interdisciplinary Prompt',
-      description: 'Check suggestedTitle & subjectArea accuracy on a thermodynamics/biochemistry free energy prompt.',
-      verificationKind: 'automatically_verified',
+      title: 'Subject Classification & Bioenergetic Coupling Explanation',
+      description: 'Check biochemical/thermodynamic framing and coupled exergonic/endergonic free-energy mechanism.',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message:
@@ -276,8 +276,19 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireNonEmptyReply: true,
         requireCompleteProse: true,
         requiredConceptGroups: [
-          { label: 'Subject framing biochemistry/thermodynamics', anyOfPatterns: ['biochem', 'thermodynamic', 'bioenergetic', 'chemistry'] },
-          { label: 'Coupled spontaneous/non-spontaneous reaction', anyOfPatterns: ['negative', '<\\s*0', 'spontaneous', 'exergonic', 'endergonic', 'coupl'] },
+          { label: 'Biochemical / thermodynamic domain framing', anyOfPatterns: ['biochem', 'thermodynamic', 'bioenergetic', 'free energy'] },
+          { label: 'ATP hydrolysis has negative Delta G (exergonic)', anyOfPatterns: ['negative', '<\\s*0', 'exergonic'] },
+          { label: 'Drives endergonic / unfavorable reaction via coupling', anyOfPatterns: ['endergonic|unfavorable|non[- ]?spontaneous', 'coupl'] },
+        ],
+        requiredLogicalAssertions: [
+          {
+            label: 'Net coupled Delta G must be negative (< 0) for overall spontaneity',
+            requiredGroups: [
+              ['negative|exergonic|<\\s*0'],
+              ['endergonic|unfavorable|non[- ]?spontaneous'],
+              ['coupl|net\\s*(?:delta\\s*g|ΔG)|sum'],
+            ],
+          },
         ],
       },
     },
@@ -333,7 +344,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'biology_chemistry_physics',
       title: 'Biology: Enzyme Inhibition Kinetics',
       description: 'Distinguish competitive vs non-competitive inhibition effects on Km and Vmax.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message:
@@ -345,8 +356,10 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireNonEmptyReply: true,
         requireCompleteProse: true,
         requiredConceptGroups: [
-          { label: 'Competitive: Km increases, Vmax unchanged', anyOfPatterns: ['apparent\\s+k[_\\s]?m.*increas|increas.*k[_\\s]?m', 'vmax.*unchanged|same vmax|reaches vmax'] },
-          { label: 'Non-competitive: Vmax decreases, Km unchanged', anyOfPatterns: ['vmax.*decreas|decreas.*vmax|lowers vmax', 'k[_\\s]?m.*unchanged|same k[_\\s]?m|does not change k'] },
+          { label: 'Competitive: apparent Km increases', anyOfPatterns: ['(?:apparent\\s+)?k[_\\s]?m.*increas|increas.*(?:apparent\\s+)?k[_\\s]?m|higher\\s+k[_\\s]?m'] },
+          { label: 'Competitive: Vmax remains unchanged', anyOfPatterns: ['vmax.*(?:unchanged|constant|same)|same\\s+vmax|reaches\\s+vmax|high\\s+substrate'] },
+          { label: 'Non-competitive: Vmax decreases', anyOfPatterns: ['vmax.*(?:decreas|lower|reduc)|decreas.*vmax|lowers\\s+vmax'] },
+          { label: 'Non-competitive: Km remains unchanged', anyOfPatterns: ['k[_\\s]?m.*(?:unchanged|constant|same)|same\\s+k[_\\s]?m|does\\s+not\\s+change\\s+k'] },
         ],
       },
     },
@@ -402,7 +415,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'general_knowledge',
       title: 'General Knowledge Without Document Leakage',
       description: 'Explain causes of Bretton Woods collapse cleanly with zero fabricated Page citations.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message:
@@ -415,8 +428,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireCompleteProse: true,
         expectedKnowledgeSource: 'general_knowledge',
         requiredConceptGroups: [
-          { label: 'US dollar gold convertibility / Nixon Shock', anyOfPatterns: ['gold', 'nixon', '1971', 'convertibility'] },
-          { label: 'Triffin dilemma or fiscal/trade deficits', anyOfPatterns: ['deficit|vietnam|inflation|triffin|dollar'] },
+          { label: 'US suspension of dollar-gold convertibility (1971 / Nixon Shock)', anyOfPatterns: ['gold.*convert|convert.*gold|gold window|gold standard|redeem.*gold|nixon'] },
+          { label: 'Triffin dilemma / US deficits / inflation pressures', anyOfPatterns: ['deficit|vietnam|inflation|triffin|balance of payments'] },
         ],
         forbiddenPatterns: [
           { label: 'No hallucinated Page citations in general mode', pattern: '\\(Page\\s+\\d+\\)|\\[Page\\s+\\d+\\]' },
@@ -429,7 +442,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'logical_reasoning',
       title: 'Logical Deduction & Contrapositive Equivalence',
       description: 'Solve a conditional logic puzzle distinguishing valid contrapositive from converse fallacy.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message:
@@ -439,9 +452,17 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       ],
       expected: {
         requireNonEmptyReply: true,
-        requiredConceptGroups: [
-          { label: 'Maya did not pass qualifying exam', anyOfPatterns: ['maya.*did not pass|maya.*failed|maya could not have passed'] },
-          { label: 'Carlos cannot be concluded to have passed', anyOfPatterns: ['carlos.*cannot|cannot.*conclude.*carlos|not necessarily|affirming the consequent|insufficient.*carlos'] },
+        requiredLogicalAssertions: [
+          {
+            label: 'Valid contrapositive deduction for Maya AND converse fallacy rejection for Carlos',
+            requiredGroups: [
+              ['maya.*did not pass|maya.*failed|maya could not have passed|maya has not passed'],
+              ['carlos.*cannot|cannot.*conclude.*carlos|not necessarily|no certain conclusion|nothing certain|affirming the consequent'],
+            ],
+            contradictionPatterns: [
+              'carlos\\s+(?:definitely|must have|certainly)\\s+passed',
+            ],
+          },
         ],
       },
     },
@@ -451,7 +472,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'document_interpretation',
       title: 'Multi-Page Document Synthesis With Grounded Page Citations',
       description: 'Synthesize net ATP yield across Glycolysis (Page 2) and Citric Acid Cycle / Oxidative Phosphorylation (Page 3) from attached Cellular Respiration notes.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message:
@@ -469,10 +490,13 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedKnowledgeSource: 'study_materials',
         expectedMinSources: 1,
         requiredConceptGroups: [
-          { label: 'Glycolysis net 2 ATP & 2 NADH', anyOfPatterns: ['glycolysis[\\s\\S]{0,160}2\\s*atp', '2\\s*net\\s*atp'] },
-          { label: 'Citric acid cycle 2 ATP, 6 NADH, 2 FADH2', anyOfPatterns: ['6\\s*nadh', '2\\s*fadh2'] },
-          { label: 'Oxygen terminal electron acceptor -> H2O', anyOfPatterns: ['terminal electron acceptor', 'water|h2o'] },
-          { label: 'Grounded Page 2 or Page 3 citation', anyOfPatterns: ['page\\s*2|page\\s*3'] },
+          { label: 'Glycolysis yields 2 net ATP', anyOfPatterns: ['glycolysis[\\s\\S]{0,160}2\\s*(?:net\\s*)?atp|2\\s*net\\s*atp'] },
+          { label: 'Glycolysis yields 2 NADH', anyOfPatterns: ['glycolysis[\\s\\S]{0,200}2\\s*nadh|2\\s*nadh[\\s\\S]{0,80}glycolysis'] },
+          { label: 'Citric Acid Cycle yields 6 NADH', anyOfPatterns: ['6\\s*nadh'] },
+          { label: 'Citric Acid Cycle yields 2 FADH2', anyOfPatterns: ['2\\s*fadh2'] },
+          { label: 'Citric Acid Cycle yields 2 ATP/GTP', anyOfPatterns: ['(?:citric acid|krebs)[\\s\\S]{0,180}2\\s*(?:atp|gtp)'] },
+          { label: 'Oxygen acts as terminal electron acceptor forming H2O', anyOfPatterns: ['terminal electron acceptor'] },
+          { label: 'Grounded Page 2 or Page 3 citation', anyOfPatterns: ['page\\s*[23]'] },
         ],
       },
     },
@@ -504,8 +528,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       feature: 'chatbot',
       category: 'context_and_followup',
       title: 'Multi-Turn Follow-up & Ordinal Coreference Resolution',
-      description: 'Ask about synapses in attached Electrophysiology doc, then follow up with "Compare the second one you listed with the first one regarding delay".',
-      verificationKind: 'automatically_verified',
+      description: 'Ask about synapses in attached Electrophysiology doc, then follow up with "Explain the advantages and disadvantages of the second one you just listed".',
+      verificationKind: 'heuristic_based',
       chatbotTurns: [
         {
           message: 'List the two structural types of synapses described in my attached document.',
@@ -699,8 +723,10 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedMinSources: 1,
         requiredConceptGroups: [
           { label: 'Helicase unwinding', anyOfPatterns: ['helicase'] },
-          { label: 'Primase RNA primer', anyOfPatterns: ['primase', 'primer'] },
-          { label: '5-to-3 direction & Okazaki fragments', anyOfPatterns: ['5[\'’]?-?to-?3[\'’]?|okazaki'] },
+          { label: 'DNA primase lays RNA primer', anyOfPatterns: ['primase'] },
+          { label: 'Short RNA primers synthesized', anyOfPatterns: ['primer'] },
+          { label: '5-to-3 synthesis direction', anyOfPatterns: ['5[\'’]?[-\\s]*to[-\\s]*3[\'’]?|5[\'’]→3[\'’]|5[\'’]->3[\'’]'] },
+          { label: 'Discontinuous Okazaki fragments', anyOfPatterns: ['okazaki'] },
         ],
         rubric: [
           { id: 'ordered_steps', label: 'Presents numbered/sequential stages logically', weight: 0.4, description: 'Clear numbered progression' },
@@ -736,7 +762,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireNonEmptyReply: true,
         expectedAdvanceStep: true,
         requiredConceptGroups: [
-          { label: 'Affirms correctness & explains NAD+ regeneration mechanism', anyOfPatterns: ['correct|exactly|right|spot on', 'nad\\+|reoxid|regenerat'] },
+          { label: 'Explicitly affirms student correctness', anyOfPatterns: ['correct|exactly|right|spot on|well done'] },
+          { label: 'Explains NAD+ regeneration / NADH oxidation mechanism', anyOfPatterns: ['nad\\+|reoxid|regenerat'] },
         ],
         rubric: [
           { id: 'affirm', label: 'Correctly evaluates student response as accurate', weight: 0.3, description: 'Recognizes accurate reasoning' },
@@ -965,7 +992,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireNonEmptyReply: true,
         expectedAdvanceStep: false,
         requiredConceptGroups: [
-          { label: 'Uses intuitive revenue tradeoff explanation', anyOfPatterns: ['price cut|lower the price|drop price', 'revenue falls|total revenue|gains.*less|loses more'] },
+          { label: 'Explains price cut / lowering price side of tradeoff', anyOfPatterns: ['price cut|lower(?:ing)? (?:the )?price|drop(?:ping)? (?:the )?price|reduc(?:e|ing) price'] },
+          { label: 'Explains total revenue falling because quantity rises less than price drops', anyOfPatterns: ['revenue falls|lower revenue|total revenue.*decreas|gains.*less|loses more'] },
         ],
         rubric: [
           { id: 'simplifies', label: 'Re-explains using concrete numerical price/quantity example', weight: 0.5, description: 'Avoids repeating raw algebra unchanged' },
@@ -979,7 +1007,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'document_grounded_teaching',
       title: 'Accurate Dual-Source Teaching From Attached Document',
       description: 'Teach steady-state kinetics and bioavailability using attached Pharmacology doc with accurate page citations and honest source grounding.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       tutorTurns: [
         {
           tutorMode: 'standard',
@@ -1000,7 +1028,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedKnowledgeSource: ['hybrid', 'study_materials'],
         expectedMinSources: 1,
         requiredConceptGroups: [
-          { label: 'IV bioavailability F = 1.0 (100%)', anyOfPatterns: ['1\\.0|100\\s*%', 'intravenous|iv'] },
+          { label: 'IV route achieves 100% / F = 1.0', anyOfPatterns: ['1\\.0|100\\s*%'] },
+          { label: 'Mentions intravenous (IV) bioavailability benchmark', anyOfPatterns: ['intravenous|\\biv\\b'] },
           { label: 'First-pass hepatic metabolism for oral', anyOfPatterns: ['first[- ]pass'] },
           { label: '4 to 5 half-lives to reach steady state', anyOfPatterns: ['4\\s*(?:to|-)\\s*5.*half[- ]liv'] },
         ],
@@ -1016,7 +1045,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'complete_document_understanding',
       title: 'All-Section Coverage on 4-Page Cellular Respiration Document',
       description: 'Verify generated detailed summary captures all major stages, locations, and anaerobic fermentation contrast.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Cellular Respiration Study Guide',
         subjectArea: 'Biology',
@@ -1028,9 +1057,12 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedMode: 'detailed',
         requiredConceptGroups: [
           { label: 'Glycolysis (cytosol, 2 net ATP)', anyOfPatterns: ['glycolysis[\\s\\S]{0,200}cytosol'] },
-          { label: 'Pyruvate Oxidation -> Acetyl-CoA', anyOfPatterns: ['pyruvate oxidation', 'acetyl[- ]coa'] },
-          { label: 'Citric Acid / Krebs Cycle (6 NADH, 2 FADH2)', anyOfPatterns: ['citric acid|krebs', '6\\s*nadh'] },
-          { label: 'Oxidative Phosphorylation & O2 acceptor', anyOfPatterns: ['oxidative phosphorylation', 'electron transport|chemiosmosis'] },
+          { label: 'Pyruvate Oxidation stage', anyOfPatterns: ['pyruvate oxidation'] },
+          { label: 'Forms Acetyl-CoA', anyOfPatterns: ['acetyl[- ]coa'] },
+          { label: 'Citric Acid / Krebs Cycle', anyOfPatterns: ['citric acid|krebs'] },
+          { label: 'Citric Acid Cycle 6 NADH yield', anyOfPatterns: ['6\\s*nadh'] },
+          { label: 'Oxidative Phosphorylation stage', anyOfPatterns: ['oxidative phosphorylation'] },
+          { label: 'Electron Transport Chain / chemiosmosis', anyOfPatterns: ['electron transport|chemiosmosis'] },
           { label: 'Anaerobic fermentation NAD+ regeneration', anyOfPatterns: ['fermentation'] },
         ],
       },
@@ -1041,7 +1073,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'central_idea_identification',
       title: 'Central Thesis & Core Themes Extraction',
       description: 'Check topicOverview and keyTakeaways capture ecosystem energy dissipation vs nutrient cycling accurately.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Ecosystem Ecology',
         subjectArea: 'Biology',
@@ -1052,8 +1084,9 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireCompleteProse: true,
         expectedMode: 'simple',
         requiredConceptGroups: [
-          { label: 'Energy flow / nutrient cycling or trophic dynamics', anyOfPatterns: ['energy', 'nutrient|cycle|trophic|ecosystem'] },
-          { label: 'Biogeochemical cycles or biodiversity/succession', anyOfPatterns: ['carbon|nitrogen|phosphorus|succession|carrying capacity'] },
+          { label: 'Energy flow across trophic levels', anyOfPatterns: ['energy'] },
+          { label: 'Nutrient cycling / ecosystem architecture', anyOfPatterns: ['nutrient|cycle|trophic|ecosystem'] },
+          { label: 'Biogeochemical cycles or succession/carrying capacity', anyOfPatterns: ['carbon|nitrogen|phosphorus|succession|carrying capacity'] },
         ],
       },
     },
@@ -1063,7 +1096,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'supporting_details_and_definitions',
       title: 'Preserving Exact Definitions, Quantitative Values & Subtopic Details',
       description: 'Verify Electrophysiology summary preserves resting potential (-70 mV), threshold (-55 mV), hyperpolarization (-80 mV), and 3 Na+ / 2 K+ pump stoichiometry.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Neuronal Electrophysiology',
         subjectArea: 'Biology',
@@ -1075,9 +1108,11 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedMode: 'comprehensive',
         requiredConceptGroups: [
           { label: 'Resting membrane potential definition & -70 mV', anyOfPatterns: ['-70\\s*mV'] },
-          { label: 'Threshold -55 mV & peak +30 mV or undershoot -80 mV', anyOfPatterns: ['-55\\s*mV', '-80\\s*mV|\\+30\\s*mV'] },
+          { label: 'Action potential threshold -55 mV', anyOfPatterns: ['-55\\s*mV'] },
+          { label: 'Repolarization/Hyperpolarization voltage (-80 mV or +30 mV)', anyOfPatterns: ['-80\\s*mV|\\+30\\s*mV'] },
           { label: '3 Na+ exported / 2 K+ imported', anyOfPatterns: ['3\\s*(?:sodium|na\\+)[\\s\\S]{0,60}2\\s*(?:potassium|k\\+)'] },
-          { label: 'Both Chemical & Electrical Synapses preserved', anyOfPatterns: ['chemical synapse', 'electrical synapse'] },
+          { label: 'Chemical Synapses preserved', anyOfPatterns: ['chemical synapse'] },
+          { label: 'Electrical Synapses preserved', anyOfPatterns: ['electrical synapse'] },
         ],
       },
     },
@@ -1087,7 +1122,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'concept_relationships',
       title: 'Preserving Cause-Effect & Cross-Concept Links',
       description: 'Verify cause-effect links in Ecology doc (e.g., fertilizer phosphorus -> algal blooms -> hypoxia; deforestation -> erosion/runoff).',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Biogeochemical Cycles & Watersheds',
         subjectArea: 'Environmental Science',
@@ -1098,8 +1133,10 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireCompleteProse: true,
         requiredConceptGroups: [
           { label: 'Ocean acidification (CO2 -> H2CO3 -> lower pH/carbonate)', anyOfPatterns: ['acidification|carbonic acid|bicarbonate'] },
-          { label: 'Eutrophication -> algal bloom -> hypoxia', anyOfPatterns: ['eutrophication|algal bloom', 'hypoxia|oxygen'] },
-          { label: 'Verhulst equation dN/dt = rN(1 - N/K)', anyOfPatterns: ['carrying capacity', 'verhulst|1\\s*-\\s*n/k'] },
+          { label: 'Eutrophication / algal blooms cause', anyOfPatterns: ['eutrophication|algal bloom'] },
+          { label: 'Dissolved oxygen depletion / hypoxia effect', anyOfPatterns: ['hypoxia|oxygen depletion|depletes dissolved oxygen'] },
+          { label: 'Environmental carrying capacity K', anyOfPatterns: ['carrying capacity'] },
+          { label: 'Verhulst logistic growth model', anyOfPatterns: ['verhulst|1\\s*-\\s*n/k'] },
         ],
       },
     },
@@ -1109,7 +1146,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'factual_accuracy_and_polarity',
       title: 'Advantages & Disadvantages Polarity Fidelity',
       description: 'Ensure Merge Sort and Quicksort advantages & disadvantages are both retained cleanly without polarity swap or mixing.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Comparison Sorting Algorithms',
         subjectArea: 'Computer Science',
@@ -1152,8 +1189,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       feature: 'summarizer',
       category: 'organization_and_prose_quality',
       title: 'Coherent Organized Markdown Structure & Zero Truncated Sentences',
-      description: 'Verify Pharmacology summary produces well-structured sections with zero broken trailing clauses or unbalanced brackets.',
-      verificationKind: 'automatically_verified',
+      description: 'Verify Pharmacology summary produces well-structured sections with all 4 ADME phases and zero broken trailing clauses.',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Pharmacokinetics ADME',
         subjectArea: 'Medicine',
@@ -1163,7 +1200,10 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       expected: {
         requireCompleteProse: true,
         requiredConceptGroups: [
-          { label: 'ADME phases complete', anyOfPatterns: ['absorption', 'distribution', 'metabolism', 'excretion'] },
+          { label: 'ADME phase: Absorption', anyOfPatterns: ['absorption'] },
+          { label: 'ADME phase: Distribution', anyOfPatterns: ['distribution'] },
+          { label: 'ADME phase: Metabolism', anyOfPatterns: ['metabolism'] },
+          { label: 'ADME phase: Excretion', anyOfPatterns: ['excretion'] },
           { label: 'Clearance formula t_1/2 = 0.693 * Vd / CL', anyOfPatterns: ['0\\.693'] },
         ],
       },
@@ -1174,7 +1214,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'long_document_handling',
       title: 'Multi-Chapter Long Document Early/Mid/Late Coverage (12 Sections)',
       description: 'Stress-test multi-section batching on 12-chapter Ecology textbook ensuring Section 1, mid sections (6-8), AND final Section 12 survive intact.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Comprehensive Ecosystem Ecology Textbook',
         subjectArea: 'Biology',
@@ -1188,7 +1228,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
           { label: 'Chapter 1: GPP/NPP or Lindeman 10%', anyOfPatterns: ['gross primary productivity|net primary productivity|lindeman|10 percent'] },
           { label: 'Mid Chapters (6-8): Carrying Capacity or Succession', anyOfPatterns: ['carrying capacity|verhulst|succession|competitive exclusion'] },
           { label: 'Chapter 11: Eddy Covariance Flux', anyOfPatterns: ['eddy covariance|net ecosystem exchange'] },
-          { label: 'Final Chapter 12: Permafrost & Methane (CH4)', anyOfPatterns: ['permafrost', 'methane|ch4'] },
+          { label: 'Final Chapter 12: Permafrost carbon pool', anyOfPatterns: ['permafrost'] },
+          { label: 'Final Chapter 12: Methane (CH4) warming feedback', anyOfPatterns: ['methane|ch4'] },
         ],
       },
     },
@@ -1197,8 +1238,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       feature: 'summarizer',
       category: 'cross_section_synthesis',
       title: 'Combining Scattered Related Information Across Non-Adjacent Pages',
-      description: 'Verify Microeconomics doc integrates Page 1 Demand Elasticity with Page 4 Monopoly Elasticity MR = P*(1 + 1/Ed).',
-      verificationKind: 'automatically_verified',
+      description: 'Verify Microeconomics doc integrates Page 1 Demand Elasticity with Page 4 Monopoly Elasticity MR = P*(1 + 1/Ed) and all 4 market structures.',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Microeconomics Elasticity & Market Structures',
         subjectArea: 'Economics',
@@ -1208,9 +1249,13 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       expected: {
         requireCompleteProse: true,
         requiredConceptGroups: [
-          { label: 'Price elasticity definition (|Ed| > 1 elastic)', anyOfPatterns: ['elastic', 'inelastic'] },
+          { label: 'Demand elasticity (elastic regime)', anyOfPatterns: ['\\belastic\\b'] },
+          { label: 'Demand elasticity (inelastic regime)', anyOfPatterns: ['inelastic'] },
           { label: 'Monopoly operates only where MR >= 0 / avoids inelastic region', anyOfPatterns: ['marginal revenue|inelastic portion|mr\\s*=\\s*p'] },
-          { label: '4-row Market Structures comparison preserved', anyOfPatterns: ['perfect competition', 'oligopoly', 'monopolistic competition', 'monopoly'] },
+          { label: 'Market structure: Perfect Competition', anyOfPatterns: ['perfect competition'] },
+          { label: 'Market structure: Monopolistic Competition', anyOfPatterns: ['monopolistic competition'] },
+          { label: 'Market structure: Oligopoly', anyOfPatterns: ['oligopoly'] },
+          { label: 'Market structure: Monopoly', anyOfPatterns: ['\\bmonopoly\\b'] },
         ],
       },
     },
@@ -1233,7 +1278,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedMinWords: 35,
         expectedMaxWords: 220,
         requiredConceptGroups: [
-          { label: 'DNA / replication / transcription / translation core theme', anyOfPatterns: ['dna', 'replication|transcription|m?rna'] },
+          { label: 'Covers DNA structure / heredity core', anyOfPatterns: ['dna'] },
+          { label: 'Covers replication / transcription / mRNA', anyOfPatterns: ['replication|transcription|m?rna'] },
         ],
       },
     },
@@ -1242,8 +1288,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       feature: 'summarizer',
       category: 'processes_and_tables_preservation',
       title: 'Full Ordered Sequence & Comparison Table Preservation',
-      description: 'Verify 5-step Nitrogen Cycle sequence & 4-row Sorting comparison table remain complete in detailed/comprehensive outputs.',
-      verificationKind: 'automatically_verified',
+      description: 'Verify 4-row Sorting comparison table rows remain complete in comprehensive summary.',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Sorting Structures & Benchmarks',
         subjectArea: 'Computer Science',
@@ -1254,8 +1300,9 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         requireCompleteProse: true,
         requiredConceptGroups: [
           { label: 'Insertion Sort row preserved', anyOfPatterns: ['insertion sort'] },
-          { label: 'Heap Sort O(1) auxiliary space row preserved', anyOfPatterns: ['heap sort'] },
-          { label: 'Merge Sort & Quicksort rows preserved', anyOfPatterns: ['merge sort', 'quicksort'] },
+          { label: 'Heap Sort row preserved', anyOfPatterns: ['heap sort'] },
+          { label: 'Merge Sort row preserved', anyOfPatterns: ['merge sort'] },
+          { label: 'Quicksort row preserved', anyOfPatterns: ['quicksort'] },
         ],
       },
     },
@@ -1265,7 +1312,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'end_to_end_extraction_pipeline',
       title: 'Upload Extraction (/api/materials/extract) -> Hybrid Summary Pipeline',
       description: 'Send raw multi-section .txt buffer via multipart upload to /api/materials/extract and feed extracted text into /api/summaries/extractive.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       summarizerInput: {
         title: 'Circuits & Kinetic Energy',
         subjectArea: 'Physics',
@@ -1276,8 +1323,10 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       expected: {
         requireCompleteProse: true,
         requiredConceptGroups: [
-          { label: 'Ohm law V = I * R', anyOfPatterns: ['ohm', 'v\\s*=\\s*i'] },
-          { label: 'Kinetic energy KE = 0.5 * m * v^2', anyOfPatterns: ['kinetic energy', '0\\.5\\s*\\*\\s*m|1/2'] },
+          { label: 'Ohm law concept & V = I * R', anyOfPatterns: ['ohm'] },
+          { label: 'Circuit equation V = I * R', anyOfPatterns: ['v\\s*=\\s*i'] },
+          { label: 'Translational Kinetic Energy concept', anyOfPatterns: ['kinetic energy'] },
+          { label: 'Kinetic energy equation 0.5 * m * v^2', anyOfPatterns: ['0\\.5\\s*\\*\\s*m|0\\.5mv|1/2'] },
         ],
       },
     },
@@ -1344,7 +1393,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'document_coverage',
       title: 'Multi-Section Learning Objective Coverage on 6-Section Genetics Doc',
       description: 'Ensure generated 8-question quiz spans multiple sections across DNA pairing, replication, transcription, translation, mutations, and Mendelian genetics.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       quizInput: {
         sourceMode: 'material',
         topicTitle: 'Molecular & Mendelian Genetics',
@@ -1360,8 +1409,9 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         checkNoLeakedKeys: true,
         maxDuplicatePairRatio: 0.1,
         requiredConceptGroups: [
-          { label: 'Covers DNA/Replication/Transcription concepts', anyOfPatterns: ['okazaki|helicase|primase|hydrogen bond|intron|exon'] },
-          { label: 'Covers Translation/Mutations/Mendelian concepts', anyOfPatterns: ['codon|frameshift|missense|nonsense|epistasis|segregation'] },
+          { label: 'Covers DNA pairing / replication mechanics', anyOfPatterns: ['okazaki|helicase|primase|hydrogen bond'] },
+          { label: 'Covers Transcription / pre-mRNA processing', anyOfPatterns: ['intron|exon|spliceosom|rna polymerase|poly-a|7-methylguanosine'] },
+          { label: 'Covers Translation / Mutations / Mendelian genetics', anyOfPatterns: ['codon|frameshift|missense|nonsense|epistasis|segregation'] },
         ],
       },
     },
@@ -1371,7 +1421,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'originality_and_comprehension',
       title: 'Question Originality (Avoiding Verbatim Sentence Copying)',
       description: 'Measure trigram/token copy overlap between generated stems and original sentences to detect mindless copy-paste Cloze/sentence copying.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       quizInput: {
         sourceMode: 'material',
         topicTitle: 'Cellular Respiration',
@@ -1419,7 +1469,7 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       category: 'difficulty_calibration',
       title: 'Difficulty Level Calibration (Easy vs Advanced Cognitive Profile)',
       description: 'Compare cognitive band / difficulty composition between easy and advanced generation on the same Electrophysiology document.',
-      verificationKind: 'automatically_verified',
+      verificationKind: 'heuristic_based',
       quizInput: {
         sourceMode: 'material',
         topicTitle: 'Electrophysiology Difficulty Calibration',
@@ -1441,8 +1491,8 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
       feature: 'quiz_maker',
       category: 'distractor_quality',
       title: 'Distractor Plausibility, Structural Balance & Anti-Boilerplate Check',
-      description: 'Audit every question options array for 4 unique grammatically complete options without "All of the above", extreme length skew, or dangling phrases.',
-      verificationKind: 'automatically_verified',
+      description: 'Audit every question options array for 4 unique grammatically complete options without "All of the above", fragments, random single-word distractors, or extreme length skew.',
+      verificationKind: 'heuristic_based',
       quizInput: {
         sourceMode: 'material',
         topicTitle: 'Sorting Algorithms Analysis',
@@ -1574,6 +1624,60 @@ export const BIE_BASELINE_DATASET_V1: BieDataset = {
         expectedMinQuestions: 5,
         expectedMaxQuestions: 5,
         checkNoLeakedKeys: true,
+      },
+    },
+    {
+      id: 'QZ-13',
+      feature: 'quiz_maker',
+      category: 'assessment_format_adherence',
+      title: 'Theory (Open-Ended) Question Format, Expected Answer & Marking Criteria',
+      description: 'Request 4 theory questions with marking criteria and verify sealed endpoint omits expectedAnswer/markingCriteria before grading.',
+      verificationKind: 'automatically_verified',
+      quizInput: {
+        sourceMode: 'material',
+        topicTitle: 'Cellular Respiration Theory Assessment',
+        sourceText: CELLULAR_RESPIRATION_DOC,
+        questionCount: 4,
+        format: 'theory',
+        difficulty: 'intermediate',
+        assessmentMode: 'exam',
+        verifyAnswerAndGradeEndpoints: false,
+      },
+      expected: {
+        expectedMinQuestions: 4,
+        expectedMaxQuestions: 4,
+        expectedQuestionFormat: 'theory',
+        checkNoLeakedKeys: true,
+        requiredConceptGroups: [
+          { label: 'Covers glycolysis or citric acid/oxidative phosphorylation', anyOfPatterns: ['glycolysis|citric acid|krebs|oxidative phosphorylation|atp'] },
+        ],
+      },
+    },
+    {
+      id: 'QZ-14',
+      feature: 'quiz_maker',
+      category: 'assessment_format_adherence',
+      title: 'Mixed Format (Objective + Theory) Assessment Integrity',
+      description: 'Request 6 mixed-format questions and verify both objective MCQs and open-ended theory items with marking criteria are generated cleanly.',
+      verificationKind: 'automatically_verified',
+      quizInput: {
+        sourceMode: 'material',
+        topicTitle: 'Neuronal Electrophysiology Mixed Exam',
+        sourceText: ELECTROPHYSIOLOGY_DOC,
+        questionCount: 6,
+        format: 'mixed',
+        difficulty: 'mixed',
+        assessmentMode: 'exam',
+        verifyAnswerAndGradeEndpoints: false,
+      },
+      expected: {
+        expectedMinQuestions: 6,
+        expectedMaxQuestions: 6,
+        expectedQuestionFormat: 'mixed',
+        checkNoLeakedKeys: true,
+        requiredConceptGroups: [
+          { label: 'Covers membrane potential or action potential thresholds', anyOfPatterns: ['membrane potential|threshold|depolarization|sodium|potassium|synapse'] },
+        ],
       },
     },
   ],

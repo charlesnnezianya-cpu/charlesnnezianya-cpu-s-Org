@@ -1825,6 +1825,163 @@ Unlike reversible Carnot cycles, real heat engines experience friction and irrev
     console.log('Test 12 [COS 102 Multi-Mode Hybrid, Section Batch Retry & Honest Failure Fallback]: PASS');
   }
 
+  // 13. Quiz Regeneration Loop (Recovering Rejected Generic/Tautological Batch), Format Adherence (Theory/Mixed) & Honest InsufficientSourceNote
+  {
+    const origFetch13 = globalThis.fetch;
+    const savedK13 = process.env.GROQ_API_KEY_1;
+    process.env.GROQ_API_KEY_1 = 'gsk_test_quiz_regen_key1_12345';
+    resetGroqRotationState();
+    clearGenerationCache();
+
+    let callSeq = 0;
+    globalThis.fetch = (async () => {
+      callSeq += 1;
+      if (callSeq === 1) {
+        // Attempt 1 mixes 1 valid question + 2 invalid questions (generic single-word "Available" + empty tautology "Both X and Y rely on Z.")
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    questions: [
+                      {
+                        type: 'objective',
+                        question: 'Which pigment initiates light absorption inside Photosystem II?',
+                        options: ['Chlorophyll a', 'Available', 'Multiple', 'Primary'],
+                        correctOptionIndex: 0,
+                        explanation: 'Both Photosystem II and pigments rely on light.',
+                        topicTag: 'Photosynthesis',
+                        cognitiveBand: 'knowledge',
+                        questionCategory: 'definition',
+                      },
+                      {
+                        type: 'objective',
+                        question: 'Why does ATP synthase require a proton gradient across the thylakoid membrane?',
+                        options: [
+                          'Chemiosmotic proton flow through the turbine drives ADP phosphorylation',
+                          'Dark carbon fixation directly breaks apart water molecules in stroma',
+                          'Chlorophyll fluorescence converts oxygen gas back into glucose sugar',
+                          'Ribulose bisphosphate releases photons during stomatal transpiration',
+                        ],
+                        correctOptionIndex: 0,
+                        explanation:
+                          'Protons diffuse down their electrochemical gradient through ATP synthase, because the rotational catalysis couples proton motive force to phosphorylating ADP into ATP rather than light emission.',
+                        topicTag: 'Light Reactions',
+                        cognitiveBand: 'analysis',
+                        questionCategory: 'cause_effect',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Attempt 2 supplies clean replacements so targetCount=4 is met without relaxing gates
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  questions: [
+                    {
+                      type: 'objective',
+                      question: 'Where does the Calvin cycle fix atmospheric carbon dioxide inside plant cells?',
+                      options: ['Chloroplast stroma', 'Thylakoid lumen', 'Mitochondrial cristae', 'Cytosolic ribosome'],
+                      correctOptionIndex: 0,
+                      explanation:
+                        'Carbon fixation occurs in the chloroplast stroma because soluble enzymes including RuBisCO and NADPH/ATP products accumulate outside the thylakoid membranes.',
+                      topicTag: 'Calvin Cycle',
+                      cognitiveBand: 'knowledge',
+                      questionCategory: 'conceptual',
+                    },
+                    {
+                      type: 'objective',
+                      question: 'Which direct electron donor replenishes the oxidized reaction center of Photosystem II?',
+                      options: ['Water photolysis', 'NADPH oxidation', 'Pyruvate reduction', 'Ribulose regeneration'],
+                      correctOptionIndex: 0,
+                      explanation:
+                        'Water photolysis splits H2O to replace electrons lost by P680 while releasing oxygen gas, whereas NADPH is formed downstream at Photosystem I.',
+                      topicTag: 'Photosystem II',
+                      cognitiveBand: 'comprehension',
+                      questionCategory: 'process',
+                    },
+                    {
+                      type: 'objective',
+                      question: 'Which enzyme catalyzes the initial carboxylation step attaching CO2 to RuBP?',
+                      options: ['RuBisCO enzyme', 'ATP synthase', 'Cytochrome b6f', 'PEP carboxykinase'],
+                      correctOptionIndex: 0,
+                      explanation:
+                        'RuBisCO catalyzes carbon fixation onto ribulose bisphosphate to generate two three-carbon phosphoglycerate molecules, whereas cytochrome b6f pumps protons in electron transport.',
+                      topicTag: 'Carbon Fixation',
+                      cognitiveBand: 'knowledge',
+                      questionCategory: 'definition',
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const regenResult = await generateHybridAssessmentQuestions({
+        sourceMode: 'topic',
+        sourceText: '',
+        topicTitle: 'Photosynthesis Bioenergetics',
+        questionCount: 4,
+        difficulty: 'intermediate',
+        format: 'objective',
+        assessmentMode: 'practice',
+      });
+      assert.equal(regenResult.questions.length, 4, 'Regeneration loop must recover exact requested count=4');
+      assert.ok(callSeq >= 2, `Expected bounded retry call to AI after validation dropped invalid items, ran ${callSeq}`);
+      assert.ok(
+        regenResult.questions.every((q) => !(q.options || []).includes('Available')),
+        'Rejected generic single-word option item must never appear in final output'
+      );
+
+      // Short document requesting 20 mixed questions triggers honest insufficientSourceNote without fabricating
+      delete process.env.GROQ_API_KEY_1;
+      resetGroqRotationState();
+      clearGenerationCache();
+      const shortSource =
+        'Glycolysis breaks down glucose into pyruvate in the cytoplasm. Mitochondria generate ATP through oxidative phosphorylation across the inner membrane.';
+      const shortMixed = await generateHybridAssessmentQuestions({
+        sourceMode: 'material',
+        sourceText: shortSource,
+        topicTitle: 'Cellular Respiration',
+        questionCount: 20,
+        difficulty: 'mixed',
+        format: 'mixed',
+        assessmentMode: 'exam',
+      });
+      assert.ok(shortMixed.questions.length >= 2 && shortMixed.questions.length < 10);
+      assert.ok(
+        typeof shortMixed.insufficientSourceNote === 'string' &&
+          shortMixed.insufficientSourceNote.includes('20'),
+        `Expected honest insufficientSourceNote explaining cap vs 20 requested, got ${shortMixed.insufficientSourceNote}`
+      );
+      assert.ok(shortMixed.questions.some((q) => q.type === 'theory'), 'Mixed format must emit theory question');
+      assert.ok(shortMixed.questions.some((q) => q.type === 'objective'), 'Mixed format must emit objective question');
+    } finally {
+      globalThis.fetch = origFetch13;
+      resetGroqRotationState();
+      clearGenerationCache();
+      if (savedK13 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = savedK13;
+    }
+    console.log('Test 13 [Bounded Quiz Regeneration Loop, Anti-Noise Filtering, Mixed Format & InsufficientSourceNote]: PASS');
+  }
+
   console.log('\nALL HYBRID ENGINE TESTS PASSED!');
 }
 

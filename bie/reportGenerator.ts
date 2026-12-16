@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  BieAuditedQuestionEvidence,
   BieCategorySummary,
   BieFailureCategory,
   BieFeatureId,
@@ -10,6 +11,8 @@ import type {
   BieVerificationKind,
   BieWeaknessFinding,
 } from './types.ts';
+
+export const BIE_EVALUATOR_VERSION = 'bie-evaluator-v2.0.0';
 
 const FEATURE_LABELS: Record<BieFeatureId, string> = {
   chatbot: 'AI Chatbot',
@@ -31,7 +34,6 @@ function deriveWeaknessesFromResults(results: BieTestResult[]): BieWeaknessFindi
   const blocked = results.filter((r) => r.status === 'blocked');
   const findings: BieWeaknessFinding[] = [];
 
-  // Group real observed failures by (feature, failureCategory)
   const grouped = new Map<string, BieTestResult[]>();
   for (const r of failed) {
     const cat = r.failureCategory || 'undetermined';
@@ -57,14 +59,13 @@ function deriveWeaknessesFromResults(results: BieTestResult[]): BieWeaknessFindi
       feature,
       title: `${FEATURE_LABELS[feature]}: ${category.replace(/_/g, ' ')} (${items.length} failed test${items.length === 1 ? '' : 's'})`,
       evidenceSummary: items
-        .map((i) => `${i.testId} (${i.title}): ${i.failureExplanation || 'Failed deterministic/rubric check'}`)
+        .map((i) => `${i.testId} (${i.title}): ${i.failureExplanation || 'Failed check'}`)
         .join(' | '),
       affectedTestIds: items.map((i) => i.testId),
       failureCategory: category,
     });
   }
 
-  // Also flag observed environment/infrastructure blockers if any tests were blocked
   if (blocked.length > 0) {
     findings.push({
       id: `BIE-W${idx++}`,
@@ -80,6 +81,17 @@ function deriveWeaknessesFromResults(results: BieTestResult[]): BieWeaknessFindi
   }
 
   return findings;
+}
+
+function avgOrNull(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return Number((values.reduce((s, v) => s + v, 0) / values.length).toFixed(2));
+}
+
+function passRateOrNull(items: BieTestResult[]): number | null {
+  if (items.length === 0) return null;
+  const passed = items.filter((r) => r.status === 'passed').length;
+  return Number(((passed / items.length) * 100).toFixed(2));
 }
 
 export function buildBieRunReport(params: {
@@ -114,6 +126,7 @@ export function buildBieRunReport(params: {
         ? Number((executed.reduce((s, r) => s + r.score, 0) / executed.length).toFixed(2))
         : 0;
     const autoItems = executed.filter((r) => r.verificationKind === 'automatically_verified');
+    const heurItems = executed.filter((r) => r.verificationKind === 'heuristic_based');
     const rubricItems = executed.filter((r) => r.verificationKind === 'rubric_based');
 
     const failureCategoryCounts: Partial<Record<BieFailureCategory, number>> = {};
@@ -132,14 +145,9 @@ export function buildBieRunReport(params: {
       blocked,
       notExecuted,
       averageScore: avgScore,
-      automaticAverageScore:
-        autoItems.length > 0
-          ? Number((autoItems.reduce((s, r) => s + r.score, 0) / autoItems.length).toFixed(2))
-          : null,
-      rubricAverageScore:
-        rubricItems.length > 0
-          ? Number((rubricItems.reduce((s, r) => s + r.score, 0) / rubricItems.length).toFixed(2))
-          : null,
+      automaticAverageScore: avgOrNull(autoItems.map((r) => r.score)),
+      heuristicAverageScore: avgOrNull(heurItems.map((r) => r.score)),
+      rubricAverageScore: avgOrNull(rubricItems.map((r) => r.score)),
       executedCount: executed.length,
       passRateExecuted: executed.length > 0 ? Number(((passed / executed.length) * 100).toFixed(2)) : 0,
       failureCategoryCounts,
@@ -159,6 +167,7 @@ export function buildBieRunReport(params: {
     const executed = items.filter((r) => r.status === 'passed' || r.status === 'failed');
     const verificationBreakdown: Record<BieVerificationKind, number> = {
       automatically_verified: 0,
+      heuristic_based: 0,
       rubric_based: 0,
       human_reviewed: 0,
       unverified: 0,
@@ -196,6 +205,7 @@ export function buildBieRunReport(params: {
 
   const verificationBreakdown: Record<BieVerificationKind, number> = {
     automatically_verified: 0,
+    heuristic_based: 0,
     rubric_based: 0,
     human_reviewed: 0,
     unverified: 0,
@@ -207,9 +217,13 @@ export function buildBieRunReport(params: {
 
   const executedAll = sanitizedResults.filter((r) => r.status === 'passed' || r.status === 'failed');
   const passedAll = sanitizedResults.filter((r) => r.status === 'passed').length;
+  const autoExecuted = executedAll.filter((r) => r.verificationKind === 'automatically_verified');
+  const heurExecuted = executedAll.filter((r) => r.verificationKind === 'heuristic_based');
+  const rubricExecuted = executedAll.filter((r) => r.verificationKind === 'rubric_based');
 
   return {
     runId: params.runId,
+    evaluatorVersion: BIE_EVALUATOR_VERSION,
     datasetVersion: params.datasetVersion,
     executedAt: params.executedAt,
     totalDurationMs: params.totalDurationMs,
@@ -226,6 +240,14 @@ export function buildBieRunReport(params: {
           : 0,
       overallPassRateExecuted:
         executedAll.length > 0 ? Number(((passedAll / executedAll.length) * 100).toFixed(2)) : 0,
+      automaticMeanScoreExecuted: avgOrNull(autoExecuted.map((r) => r.score)),
+      heuristicMeanScoreExecuted: avgOrNull(heurExecuted.map((r) => r.score)),
+      rubricMeanScoreExecuted: avgOrNull(rubricExecuted.map((r) => r.score)),
+      automaticPassRateExecuted: passRateOrNull(autoExecuted),
+      heuristicPassRateExecuted: passRateOrNull(heurExecuted),
+      rubricPassRateExecuted: passRateOrNull(rubricExecuted),
+      scoreSummaryDisclaimer:
+        'Blended aggregate score combines automatically verified invariants, heuristic pattern/quality checks, and weighted rubric scores; consult the separate layer scores rather than treating the blended mean as a single objective intelligence metric.',
       verificationBreakdown,
     },
     features,
@@ -237,13 +259,45 @@ export function buildBieRunReport(params: {
   };
 }
 
+function formatQuestionEvidenceBlock(q: BieAuditedQuestionEvidence): string[] {
+  const out: string[] = [];
+  const header = `#### Q${q.number} [${q.type}] [${q.cognitiveBand || 'n/a'} | ${q.questionCategory || 'n/a'} | Topic: ${q.topicTag || 'n/a'}]`;
+  out.push(header);
+  out.push(`- **Stem**: ${q.question}`);
+  if (q.type === 'objective' && q.options.length > 0) {
+    q.options.forEach((opt, i) => {
+      const letter = String.fromCharCode(65 + i);
+      const marker = i === q.correctOptionIndex ? ' **(CORRECT)**' : '';
+      out.push(`  - ${letter}. ${opt}${marker}`);
+    });
+  }
+  out.push(`- **Expected Answer**: ${q.expectedAnswer ?? '(none)'}`);
+  if (q.markingCriteria?.length) {
+    out.push(`- **Marking Criteria**: ${q.markingCriteria.join(' | ')}`);
+  }
+  out.push(`- **Explanation**: ${q.explanation ?? '(none)'}`);
+  const issueTags = [
+    ...(q.stemIssues || []).map((s) => `stem:${s}`),
+    ...(q.distractorIssues || []).map((d) => `distractor:${d}`),
+    ...(q.explanationIssues || []).map((e) => `explanation:${e}`),
+  ];
+  if (issueTags.length > 0) {
+    out.push(`- **Audit Flags**: \`${issueTags.join('`, `')}\``);
+  } else {
+    out.push(`- **Audit Flags**: None (passed stem, distractor & explanation checks)`);
+  }
+  out.push(``);
+  return out;
+}
+
 export function renderBieMarkdownReport(report: BieRunReport): string {
   const { totals, configuration } = report;
   const lines: string[] = [
-    `# Brainstine Intelligence Evaluation (BIE) — Baseline Report`,
+    `# Brainstine Intelligence Evaluation (BIE) — Evaluation Report`,
     ``,
     `## Run Metadata`,
     `- **Run ID**: \`${report.runId}\``,
+    `- **Evaluator Version**: \`${report.evaluatorVersion || BIE_EVALUATOR_VERSION}\``,
     `- **Dataset Version**: \`${report.datasetVersion}\``,
     `- **Executed At**: ${report.executedAt}`,
     `- **Total Duration**: ${(report.totalDurationMs / 1000).toFixed(2)}s`,
@@ -251,37 +305,33 @@ export function renderBieMarkdownReport(report: BieRunReport): string {
     `- **Configured Credentials**: Gemini=${configuration.credentialsConfigured.gemini}, GroqKeys=[${configuration.credentialsConfigured.groqKey1},${configuration.credentialsConfigured.groqKey2},${configuration.credentialsConfigured.groqKey3}], Supabase=${configuration.credentialsConfigured.supabaseUrl && configuration.credentialsConfigured.supabaseAnonKey}`,
     `- **Observed AI Providers**: ${configuration.providersObserved.join(', ') || 'None'}`,
     ``,
-    `## Executive Totals`,
-    `- **Total Tests**: ${totals.totalTests}`,
-    `- **Passed**: ${totals.passed}`,
-    `- **Failed**: ${totals.failed}`,
-    `- **Blocked**: ${totals.blocked}`,
-    `- **Not Executed**: ${totals.notExecuted}`,
-    `- **Executed Pass Rate**: ${totals.overallPassRateExecuted}% (${totals.passed}/${totals.passed + totals.failed})`,
-    `- **Executed Mean Score**: ${totals.overallAverageScoreExecuted} / 100`,
+    `## Executive Totals & Separated Verification Layers`,
+    `> **Methodology Note**: ${totals.scoreSummaryDisclaimer || 'Separate automatic, heuristic, and rubric layers below should be read independently.'}`,
     ``,
-    `### Verification Breakdown`,
-    `- **Automatically Verified**: ${totals.verificationBreakdown.automatically_verified}`,
-    `- **Rubric-Based**: ${totals.verificationBreakdown.rubric_based}`,
-    `- **Human-Reviewed**: ${totals.verificationBreakdown.human_reviewed}`,
-    `- **Unverified (Blocked / Not Executed)**: ${totals.verificationBreakdown.unverified}`,
+    `- **Total Tests**: ${totals.totalTests} | **Passed**: ${totals.passed} | **Failed**: ${totals.failed} | **Blocked**: ${totals.blocked}`,
+    `- **Executed Pass Rate (All Executed)**: ${totals.overallPassRateExecuted}% (${totals.passed}/${totals.passed + totals.failed})`,
+    `- **Blended Executed Mean (Informational Only)**: ${totals.overallAverageScoreExecuted} / 100`,
+    `- **Automatically Verified Layer**: Pass Rate=${totals.automaticPassRateExecuted ?? 'N/A'}% | Mean Score=${totals.automaticMeanScoreExecuted ?? 'N/A'} (count=${totals.verificationBreakdown.automatically_verified})`,
+    `- **Heuristic-Based Layer**: Pass Rate=${totals.heuristicPassRateExecuted ?? 'N/A'}% | Mean Score=${totals.heuristicMeanScoreExecuted ?? 'N/A'} (count=${totals.verificationBreakdown.heuristic_based})`,
+    `- **Rubric-Based Layer**: Pass Rate=${totals.rubricPassRateExecuted ?? 'N/A'}% | Mean Score=${totals.rubricMeanScoreExecuted ?? 'N/A'} (count=${totals.verificationBreakdown.rubric_based})`,
+    `- **Human-Reviewed**: ${totals.verificationBreakdown.human_reviewed} | **Unverified (Blocked/Not Executed)**: ${totals.verificationBreakdown.unverified}`,
     ``,
-    `## Feature-Level Baseline Scores`,
+    `## Feature-Level Scores (Separated by Verification Kind)`,
     ``,
-    `| Feature | Total | Passed | Failed | Blocked | Executed Pass Rate | Mean Score | Auto Score | Rubric Score |`,
-    `| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`,
+    `| Feature | Total | Passed | Failed | Blocked | Executed Pass Rate | Auto Score | Heuristic Score | Rubric Score | Blended Mean |`,
+    `| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`,
     ...report.features.map(
       (f) =>
-        `| ${f.label} | ${f.total} | ${f.passed} | ${f.failed} | ${f.blocked} | ${f.passRateExecuted}% | ${f.averageScore} | ${f.automaticAverageScore ?? 'N/A'} | ${f.rubricAverageScore ?? 'N/A'} |`
+        `| ${f.label} | ${f.total} | ${f.passed} | ${f.failed} | ${f.blocked} | ${f.passRateExecuted}% | ${f.automaticAverageScore ?? 'N/A'} | ${f.heuristicAverageScore ?? 'N/A'} | ${f.rubricAverageScore ?? 'N/A'} | ${f.averageScore} |`
     ),
     ``,
     `## Category-Level Breakdown`,
     ``,
-    `| Feature | Category | Passed / Executed (Blocked) | Mean Score | Verification |`,
+    `| Feature | Category | Passed / Executed (Blocked) | Mean Score | Verification Layers |`,
     `| --- | --- | --- | ---: | --- |`,
     ...report.categories.map(
       (c) =>
-        `| ${c.feature} | ${c.category} | ${c.passed}/${c.executedCount}${c.blocked > 0 ? ` (${c.blocked} blocked)` : ''} | ${c.averageScore} | auto=${c.verificationBreakdown.automatically_verified}, rubric=${c.verificationBreakdown.rubric_based}, unverified=${c.verificationBreakdown.unverified} |`
+        `| ${c.feature} | ${c.category} | ${c.passed}/${c.executedCount}${c.blocked > 0 ? ` (${c.blocked} blocked)` : ''} | ${c.averageScore} | auto=${c.verificationBreakdown.automatically_verified}, heuristic=${c.verificationBreakdown.heuristic_based ?? 0}, rubric=${c.verificationBreakdown.rubric_based}, unverified=${c.verificationBreakdown.unverified} |`
     ),
     ``,
     `## Failure Taxonomy Counts`,
@@ -318,34 +368,81 @@ export function renderBieMarkdownReport(report: BieRunReport): string {
     lines.push(`- None.`);
   } else {
     for (const r of notable) {
+      const ls = r.layerScores;
+      const layerText = ls
+        ? `auto=${ls.automaticScore ?? 'n/a'}, heuristic=${ls.heuristicScore ?? 'n/a'}, rubric=${ls.rubricScore ?? 'n/a'}`
+        : 'n/a';
       lines.push(
         `### ${r.testId} [${r.status.toUpperCase()}] — ${r.title}`,
-        `- **Feature / Category**: \`${r.feature}\` / \`${r.category}\` | **Score**: ${r.score}/100 | **Verification**: \`${r.verificationKind}\``,
+        `- **Feature / Category**: \`${r.feature}\` / \`${r.category}\` | **Score**: ${r.score}/100 (${layerText}) | **Verification**: \`${r.verificationKind}\``,
         `- **Endpoint**: \`${r.trace.endpoint}\` (HTTP ${r.trace.httpStatus ?? 'N/A'}, Provider: \`${r.trace.provider ?? 'none'}\`)`,
         `- **Expected**: ${r.expectedSummary}`,
         r.blockedReason
           ? `- **Blocked Reason**: ${r.blockedReason}`
           : `- **Failure Category**: \`${r.failureCategory}\`\n- **Failure Explanation**: ${r.failureExplanation}`,
-        `- **Actual Output Preview**:`,
-        `\`\`\``,
-        r.actualOutputPreview || '(empty)',
-        `\`\`\``,
-        ``
       );
+      if (r.actualStructuredOutputs?.quiz) {
+        const qo = r.actualStructuredOutputs.quiz;
+        lines.push(
+          `- **Structured Quiz Summary**: generated=${qo.generatedCount}/${qo.requestedCount}, format=${qo.requestedFormat}, distractorsClean=${qo.distractorPassCount}/${qo.generatedCount}, explanationsClean=${qo.explanationPassCount}/${qo.generatedCount}, insufficientNote=${qo.insufficientSourceNote ?? 'null'}`,
+          ``
+        );
+        for (const q of qo.questions) {
+          lines.push(...formatQuestionEvidenceBlock(q));
+        }
+      } else {
+        lines.push(
+          `- **Actual Output Preview**:`,
+          `\`\`\``,
+          r.actualOutputPreview || '(empty)',
+          `\`\`\``,
+          ``
+        );
+      }
     }
   }
 
-  lines.push(`## All Test Results Summary`, ``, `| ID | Feature | Category | Status | Score | Verification | Provider | Duration |`, `| --- | --- | --- | --- | ---: | --- | --- | ---: |`);
+  const quizResults = report.results.filter((r) => r.feature === 'quiz_maker' && r.actualStructuredOutputs?.quiz);
+  if (quizResults.length > 0) {
+    lines.push(`## Quiz & Exam Maker — Complete Structured Question Audit`, ``);
+    for (const qr of quizResults) {
+      const qo = qr.actualStructuredOutputs!.quiz!;
+      lines.push(
+        `### ${qr.testId} [${qr.status.toUpperCase()} | ${qr.score}/100 | ${qr.verificationKind}] — ${qr.title}`,
+        `- **Requested / Generated**: ${qo.requestedCount} -> ${qo.generatedCount} | **Distractors Clean**: ${qo.distractorPassCount}/${qo.generatedCount} | **Explanations Clean**: ${qo.explanationPassCount}/${qo.generatedCount} | **Provider**: \`${qr.trace.provider || 'n/a'}\``,
+        qo.insufficientSourceNote ? `- **Insufficient Source Note**: ${qo.insufficientSourceNote}` : `- **Insufficient Source Note**: None`,
+        ``
+      );
+      for (const q of qo.questions) {
+        lines.push(...formatQuestionEvidenceBlock(q));
+      }
+    }
+  }
+
+  lines.push(
+    `## All Test Results Summary`,
+    ``,
+    `| ID | Feature | Category | Status | Score | Layers (A/H/R) | Verification | Provider | Duration |`,
+    `| --- | --- | --- | --- | ---: | --- | --- | --- | ---: |`
+  );
   for (const r of report.results) {
+    const ls = r.layerScores;
+    const layerCol = ls
+      ? `${ls.automaticScore ?? '-'}/${ls.heuristicScore ?? '-'}/${ls.rubricScore ?? '-'}`
+      : '-';
     lines.push(
-      `| ${r.testId} | ${r.feature} | ${r.category} | ${r.status.toUpperCase()} | ${r.score} | ${r.verificationKind} | ${r.trace.provider || 'n/a'} | ${r.durationMs}ms |`
+      `| ${r.testId} | ${r.feature} | ${r.category} | ${r.status.toUpperCase()} | ${r.score} | ${layerCol} | ${r.verificationKind} | ${r.trace.provider || 'n/a'} | ${r.durationMs}ms |`
     );
   }
 
   return lines.join('\n');
 }
 
-export function writeBieReportsToDisk(report: BieRunReport, outputDir: string): {
+export function writeBieReportsToDisk(
+  report: BieRunReport,
+  outputDir: string,
+  options?: { reportName?: string }
+): {
   latestJsonPath: string;
   latestMarkdownPath: string;
   archivedJsonPath: string;
@@ -354,9 +451,25 @@ export function writeBieReportsToDisk(report: BieRunReport, outputDir: string): 
   const historyDir = path.join(outputDir, 'history');
   fs.mkdirSync(historyDir, { recursive: true });
 
-  const latestJsonPath = path.join(outputDir, 'baseline-report.json');
-  const latestMarkdownPath = path.join(outputDir, 'baseline-report.md');
+  const safeName = (options?.reportName || 'latest-report-v2')
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .replace(/\.json$|\.md$/i, '');
+
+  const latestJsonPath = path.join(outputDir, `${safeName}.json`);
+  const latestMarkdownPath = path.join(outputDir, `${safeName}.md`);
   const archivedJsonPath = path.join(historyDir, `${report.runId}.json`);
+
+  // Hard safeguard: NEVER overwrite the immutable original v1 baseline report files
+  const immutableJson = path.resolve(outputDir, 'baseline-report.json');
+  const immutableMd = path.resolve(outputDir, 'baseline-report.md');
+  if (
+    (path.resolve(latestJsonPath) === immutableJson && fs.existsSync(immutableJson)) ||
+    (path.resolve(latestMarkdownPath) === immutableMd && fs.existsSync(immutableMd))
+  ) {
+    throw new Error(
+      'Refusing to overwrite immutable original baseline-report.json / baseline-report.md. Pass a distinct --report-name.'
+    );
+  }
 
   const jsonBody = JSON.stringify(report, null, 2);
   const mdBody = renderBieMarkdownReport(report);

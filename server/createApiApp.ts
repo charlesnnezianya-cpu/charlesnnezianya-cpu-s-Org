@@ -2654,6 +2654,7 @@ export function createApiApp() {
         sourceMode,
         sourceText,
         topicTitle,
+        format,
         difficulty,
         questionCount,
         assessmentMode,
@@ -2698,7 +2699,8 @@ export function createApiApp() {
         });
       }
 
-      const validFormat: QuizFormat = 'objective';
+      const validFormat: QuizFormat =
+        format === 'theory' || format === 'mixed' ? format : 'objective';
       const validDifficulty: QuizDifficulty =
         difficulty === 'easy' ||
         difficulty === 'intermediate' ||
@@ -2712,7 +2714,7 @@ export function createApiApp() {
           ? questionCount
           : parseInt(String(questionCount || '10'), 10);
       const totalCount = Number.isFinite(rawCount)
-        ? Math.max(5, Math.min(70, rawCount))
+        ? Math.max(1, Math.min(70, rawCount))
         : 10;
 
       const resolvedAssessmentMode = assessmentMode === 'exam' ? 'exam' : 'practice';
@@ -2743,6 +2745,7 @@ export function createApiApp() {
         topicTitle: safeTitle,
         questionCount: totalCount,
         difficulty: validDifficulty,
+        format: validFormat,
         assessmentMode: resolvedAssessmentMode,
         useLibraryContext: resolvedUseLibrary,
         userId: caller.userId,
@@ -2773,9 +2776,10 @@ export function createApiApp() {
       });
 
       const insufficientSourceNote =
-        sanitizedQuestions.length < totalCount
+        hybridAssessment.insufficientSourceNote ??
+        (sanitizedQuestions.length < totalCount
           ? `Only ${sanitizedQuestions.length} of ${totalCount} requested questions could be reliably grounded in your study material without inventing facts.`
-          : null;
+          : null);
 
       const payload: GeneratedQuizPayload = {
         sessionId: session.sessionId,
@@ -2956,11 +2960,12 @@ export function createApiApp() {
   app.post('/api/quizzes/answer', async (req: Request, res: Response) => {
     try {
       const caller = await resolveQuizCaller(req);
-      const { sessionId, sessionToken, questionId, selectedOptionIndex } = (req.body || {}) as {
+      const { sessionId, sessionToken, questionId, selectedOptionIndex, textResponse } = (req.body || {}) as {
         sessionId?: string;
         sessionToken?: string | null;
         questionId?: string;
         selectedOptionIndex?: number;
+        textResponse?: string;
       };
 
       if (!sessionId || typeof sessionId !== 'string' || !questionId || typeof questionId !== 'string') {
@@ -2974,6 +2979,7 @@ export function createApiApp() {
         sessionToken: typeof sessionToken === 'string' ? sessionToken : null,
         questionId,
         selectedOptionIndex: Number(selectedOptionIndex),
+        textResponse: typeof textResponse === 'string' ? textResponse : undefined,
       });
 
       return res.json(checked);

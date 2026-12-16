@@ -22,6 +22,7 @@ import type {
   HybridArchitectureMeta,
   QuizCognitiveBand,
   QuizDifficulty,
+  QuizFormat,
   QuizQuestion,
   QuizQuestionCategory,
   QuizSourceMode,
@@ -29,6 +30,7 @@ import type {
 
 export interface QuizGenerationOptions {
   assessmentMode?: 'practice' | 'exam';
+  format?: QuizFormat;
   title?: string;
   subjectArea?: string;
   shuffle?: boolean;
@@ -150,7 +152,7 @@ function cleanAcademicProse(text: string, maxLen = 280): string {
     return isGrammaticallyCompleteOption(sanitized) ? sanitized : '';
   }
 
-  const sentences = sanitized.match(/[^.!?]+[.!?]+/g);
+  const sentences = sanitized.match(/(?:(?:\d+(?:\.\d+)*|[A-Za-z]\.(?:[A-Za-z]\.)?|e\.g\.|i\.e\.|vs\.|Fig\.|Eq\.|No\.)|[^.!?])+[.!?]+/g);
   if (sentences && sentences.length > 0) {
     const firstSent = sentences[0].trim().replace(/[.]+$/, '');
     if (firstSent.length >= 20 && firstSent.length <= effectiveMax && isGrammaticallyCompleteOption(firstSent)) {
@@ -187,8 +189,22 @@ function cleanAcademicProse(text: string, maxLen = 280): string {
   return '';
 }
 
+function cleanDisplaySectionTitle(rawTitle: string): string {
+  return stripSummarySourceAndPageRefs(rawTitle || '')
+    .replace(/^\s*(?:section|chapter|unit|module)\s+\d+(?:\.\d+)*[:.)\s-]+/i, '')
+    .replace(/^\s*\d+(?:\.\d+)*[.)]\s+(?=[A-Za-z])/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isBoilerplateExplanationText(text: string): boolean {
+  return /without a separate detailed explanation|named in the (?:source )?(?:document|material)|core subject principles|primary process|secondary mechanism/i.test(
+    text || ''
+  );
+}
+
 function cleanTopicLabel(rawTopic: string | null | undefined, fallbackSubject: string): string {
-  const base = stripSummarySourceAndPageRefs(rawTopic || '').trim();
+  const base = cleanDisplaySectionTitle(rawTopic || '').trim();
   if (
     !base ||
     /^(?:page\s*\d+|p\.\s*\d+|study material|core content|document summary)$/i.test(base) ||
@@ -272,15 +288,19 @@ function isCleanQuizOptionSurface(cleanOpt: string): boolean {
   const trimmed = cleanOpt.trim();
   const words = trimmed.split(/\s+/).filter(Boolean);
   if (words.length === 0) return false;
+  if (isBoilerplateExplanationText(trimmed)) return false;
   if (/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)$/i.test(trimmed)) return false;
+  const openBrackets = (trimmed.match(/\[/g) || []).length;
+  const closeBrackets = (trimmed.match(/\]/g) || []).length;
+  if (openBrackets !== closeBrackets) return false;
   // Reject dangling discourse starters / relative fragment headers masquerading as concepts
   if (/^(?:And|Or|But|Nor|Which|That|Where|When|Because|However|Moreover|Furthermore|Therefore|Thus|For example|E\.g\.|I\.e\.)\b/i.test(trimmed)) {
     return false;
   }
-  // Reject isolated generic verbs/adjectives that never stand alone as academic answer choices
+  // Reject isolated generic verbs/adjectives/participles that never stand alone as academic answer choices
   if (
     words.length === 1 &&
-    /^(?:efficient|simple|fast|complex|basic|general|common|various|several|requires|allows|provides|occurs|used|following|using|based|given|known|called|solving|finding|current|initial|desired|main|types|forms|steps|ways)$/i.test(
+    /^(?:efficient|simple|fast|complex|basic|general|common|various|several|requires|allows|provides|occurs|used|following|using|based|given|known|called|solving|finding|current|initial|desired|main|types|forms|steps|ways|available|multiple|divided|total|primary|secondary|oxidative|dynamic|natural|average|features|elements|sequence|combined|reduced|increased|decreased|higher|lower|different|major|minor|similar|distinct|additional|essential|associated|producing|oxidizing|converting|dividing|multiplying|analyzing|describing|explaining|greater|smaller|larger|direct|indirect|active|passive|present|absent|normal|abnormal|positive|negative|formed|produced|released|generated|converted|broken|maintained|controlled|regulated|important|necessary|specific|particular|related)$/i.test(
       words[0]
     )
   ) {
@@ -1240,7 +1260,7 @@ function independentlyVerifyCandidate(
 }
 
 const PRINCIPLE_VERB_REGEX =
-  /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,5}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize|operates?|communicates?|occurs?|follows?|consists?|comprises?|involves?|exhibits?|demonstrates?|provides?|serves?|acts?|is driven by|is maintained by|is mediated by|is governed by|is characterized by|is caused by|is|are)\s+(.{18,145})$/i;
+  /^([A-Z][A-Za-z0-9₀-₉()'/-]*(?:\s+[A-Za-z0-9₀-₉()'/-]+){0,5}?)\s+(enables|requires|maintains|depends on|regulates|controls|governs|determines|produces|equals?|includes?|causes?|leads?\s+to|results?\s+in|facilitates|prevents|reduces|increases|converts|transfers|stores|transmits|transmit|opens|open|closes|close|binds|bind|triggers|trigger|activates|activate|unblocks|unblock|drives|drive|underlies|underlie|generates|generate|mediates|mediate|releases|release|stimulates|stimulate|inhibits|inhibit|transports|transport|catalyzes|catalyze|synthesizes|synthesize|operates?|communicates?|occurs?|follows?|consists?|comprises?|involves?|exhibits?|demonstrates?|provides?|serves?|acts?|is driven by|is maintained by|is mediated by|is governed by|is characterized by|is caused by|is|are)\s+(.{18,145})$/i;
 
 function synthesizePrincipleQuestionFromUnit(
   unitText: string,
@@ -1327,6 +1347,14 @@ function buildCandidatesFromProfile(
     'single', 'common', 'general', 'shown', 'require', 'include', 'provides', 'often',
     'typically', 'primarily', 'mainly', 'usually', 'always', 'never', 'simple', 'complex',
     'efficient', 'effective', 'basic', 'specific', 'certain', 'important', 'following',
+    'available', 'multiple', 'divided', 'total', 'primary', 'secondary', 'oxidative',
+    'dynamic', 'natural', 'average', 'features', 'elements', 'sequence', 'different',
+    'higher', 'lower', 'greater', 'smaller', 'larger', 'final', 'direct', 'indirect',
+    'active', 'passive', 'present', 'absent', 'normal', 'abnormal', 'positive', 'negative',
+    'major', 'minor', 'similar', 'distinct', 'additional', 'essential', 'necessary',
+    'related', 'associated', 'combined', 'formed', 'produced', 'released', 'generated',
+    'converted', 'broken', 'reduced', 'increased', 'decreased', 'maintained', 'controlled',
+    'regulated', 'producing', 'oxidizing', 'converting', 'dividing', 'analyzing', 'describing',
   ]);
   const frequentDocNouns = Array.from(profile.globalTermFreq.entries())
     .filter(([w]) => w.length >= 5 && /^[a-z][a-z-]+$/.test(w) && !GENERIC_NON_ENTITY_WORDS.has(w))
@@ -1339,11 +1367,13 @@ function buildCandidatesFromProfile(
       ...profile.definitions.map((d) => d.term),
       ...profile.structureFunctions.map((sf) => sf.entity),
       ...profile.classifications.flatMap((c) => c.members),
-      ...profile.keyTerminology.filter((kt) => !GENERIC_NON_ENTITY_WORDS.has(kt.toLowerCase())),
-      ...profile.keyPhrases,
+      ...profile.keyTerminology.filter(
+        (kt) => !GENERIC_NON_ENTITY_WORDS.has(kt.toLowerCase().trim()) && isCleanQuizOptionSurface(kt)
+      ),
+      ...profile.keyPhrases.filter((kp) => isCleanQuizOptionSurface(kp)),
       ...frequentDocNouns,
     ])
-  ).filter((t) => t.length >= 3 && t.length <= 52);
+  ).filter((t) => t.length >= 3 && t.length <= 52 && isCleanQuizOptionSurface(t));
 
   const unitPredicateFallbacks: string[] = [];
   for (const u of profile.units.slice(0, 80)) {
@@ -1366,10 +1396,12 @@ function buildCandidatesFromProfile(
     new Set([
       ...profile.definitions.map((d) => ucFirst(cleanAcademicProse(d.rawDefinition, 260))),
       ...profile.classifications.flatMap((c) =>
-        c.types.map((t) => ucFirst(cleanAcademicProse(t.explanation, 260)))
+        c.types
+          .filter((t) => !isBoilerplateExplanationText(t.explanation))
+          .map((t) => ucFirst(cleanAcademicProse(t.explanation, 260)))
       ),
     ])
-  ).filter((d) => d.length >= 16);
+  ).filter((d) => d.length >= 16 && !isBoilerplateExplanationText(d));
 
   const allFunctionClauses = Array.from(
     new Set([
@@ -2190,11 +2222,18 @@ function buildCandidatesFromProfile(
     const clsTypes = cls.types || [];
     if (clsTypes.length >= 2) {
       clsTypes.forEach((clsType, idx) => {
-        const attrSummary = [clsType.explanation, ...(clsType.characteristics || []).slice(0, 1)]
+        if (isBoilerplateExplanationText(clsType.explanation)) return;
+        const cleanTypeExpl = cleanAcademicProse(clsType.explanation, 130);
+        const cleanChar = (clsType.characteristics || [])
+          .filter((c) => !isBoilerplateExplanationText(c))
+          .slice(0, 1)
+          .map((c) => cleanAcademicProse(c, 90))
+          .filter(Boolean);
+        const attrSummary = [cleanTypeExpl, ...cleanChar]
           .filter(Boolean)
           .join('; ')
           .trim();
-        if (attrSummary.length < 15) return;
+        if (attrSummary.length < 18 || isBoilerplateExplanationText(attrSummary)) return;
         const otherTypeNames = clsTypes.filter((_, j) => j !== idx).map((t) => t.name);
         const attrDistractors = pickDistractorsFromPools(
           clsType.name,
@@ -2211,11 +2250,11 @@ function buildCandidatesFromProfile(
             optionKind: 'entity_term',
             topicTag,
             pageNumber: cls.pageNumber,
-            question: `A student analyzes a sample within ${cls.category} characterized by: ${lcFirstPreserveAcronyms(cleanAcademicProse(attrSummary, 130))}. Which specific type is this?`,
+            question: `A student analyzes a case within ${cls.category} exhibiting ${lcFirstPreserveAcronyms(cleanAcademicProse(attrSummary, 130))}. Which specific classification fits this description?`,
             correctAnswer: clsType.name,
             distractors: attrDistractors,
             evidenceText: `${clsType.name}: ${attrSummary}`,
-            whyExplanation: `Within ${cls.category}, ${clsType.name} matches this profile: ${cleanAcademicProse(attrSummary, 150)}.`,
+            whyExplanation: `Because ${clsType.name} is characterized by ${lcFirstPreserveAcronyms(cleanAcademicProse(attrSummary, 150))}, it is the exact classification within ${cls.category}, whereas ${attrDistractors[0]} refers to a different subtype.`,
             factTokens: contentTokens(`${clsType.name} ${attrSummary}`),
             salience: cls.salience * 1.24,
             stemLeakGuard: clsType.name,
@@ -2325,7 +2364,7 @@ function buildCandidatesFromProfile(
               correctAnswer: cellAnswer,
               distractors: cellDistractors,
               evidenceText: `In ${tbl.title}, ${rowSubject} for ${colHeader} is: ${cellAnswer}.`,
-              whyExplanation: `${tbl.title} specifies "${cellAnswer}" for ${rowSubject} under ${colHeader}; the other options belong to contrasting criteria or entries.`,
+              whyExplanation: `${tbl.title} directly maps ${rowSubject} to "${cellAnswer}" for ${colHeader}, whereas the remaining choices belong to contrasting rows or criteria.`,
               factTokens: contentTokens(`${tbl.title} ${rowSubject} ${colHeader} ${cellAnswer}`),
               salience: isCriterionTableCol ? 1.44 : 1.28,
               stemLeakGuard: cellAnswer.length >= 5 ? cellAnswer : undefined,
@@ -2380,16 +2419,20 @@ function buildCandidatesFromProfile(
     }
   }
 
-  const allExampleItems = profile.examples.map((e) => ucFirst(cleanAcademicProse(e.example, 130)));
+  const allExampleItems = profile.examples
+    .filter((e) => !isBoilerplateExplanationText(e.example))
+    .map((e) => ucFirst(cleanAcademicProse(e.example, 130)));
   for (const ex of profile.examples) {
+    if (isBoilerplateExplanationText(ex.example)) continue;
     const cleanEx = ucFirst(cleanAcademicProse(ex.example, 130));
-    if (cleanEx.length < 18) continue;
+    const cleanExTitle = cleanDisplaySectionTitle(ex.title) || cleanTopicLabel(ex.sectionHeading, profile.subjectArea);
+    if (cleanEx.length < 18 || cleanExTitle.length < 3 || /^\d+$/.test(cleanExTitle)) continue;
     const topicTag = cleanTopicLabel(ex.sectionHeading, profile.subjectArea);
     const exDistractors = pickDistractorsFromPools(
       cleanEx,
       [allExampleItems, allDefinitionClauses, allFunctionClauses],
       3,
-      ex.title
+      cleanExTitle
     );
     if (exDistractors.length === 3) {
       candidates.push({
@@ -2399,11 +2442,11 @@ function buildCandidatesFromProfile(
         optionKind: 'example_clause',
         topicTag,
         pageNumber: ex.pageNumber,
-        question: `Which concrete scenario best exemplifies ${ex.title}?`,
+        question: `Which concrete scenario best exemplifies ${cleanExTitle}?`,
         correctAnswer: cleanEx,
         distractors: exDistractors,
         evidenceText: ex.example,
-        whyExplanation: `${cleanEx} illustrates ${ex.title} in practice.`,
+        whyExplanation: `Because ${lcFirstPreserveAcronyms(cleanEx)} demonstrates the mechanism of ${cleanExTitle} in practice, it fits directly, whereas the other options describe unrelated processes.`,
         factTokens: contentTokens(ex.example),
         salience: ex.salience * 1.12,
       });
@@ -2445,41 +2488,9 @@ function buildCandidatesFromProfile(
         correctAnswer: cleanPcExpl,
         distractors: pcDistractors,
         evidenceText: pc.explanation,
-        whyExplanation: `${pc.concept} behaves as described: ${lcFirstPreserveAcronyms(cleanPcExpl)}.`,
+        whyExplanation: `${pc.concept} operates in this way because ${lcFirstPreserveAcronyms(cleanPcExpl)}, whereas the other choices describe distinct behaviors.`,
         factTokens: contentTokens(pc.explanation),
         salience: pc.salience * 1.2,
-      });
-    }
-  }
-
-  for (const rel of profile.sectionRelationships) {
-    if (!rel.sharedConcepts || rel.sharedConcepts.length === 0) continue;
-    const sharedConcept = ucFirst(cleanAcademicProse(rel.sharedConcepts[0], 55));
-    if (sharedConcept.length < 4) continue;
-    const topicTag = cleanTopicLabel(rel.fromSection, profile.subjectArea);
-    const distractorConcepts = pickDistractorsFromPools(
-      sharedConcept,
-      [allEntityNames, subjectPeers, frequentDocNouns],
-      3,
-      sharedConcept,
-      `${rel.fromSection} ${rel.toSection}`
-    );
-    if (distractorConcepts.length === 3) {
-      candidates.push({
-        idKey: `rel:${rel.fromSection.toLowerCase()}:${rel.toSection.toLowerCase()}`,
-        questionCategory: 'analytical',
-        cognitiveBand: 'analysis',
-        optionKind: 'entity_term',
-        topicTag,
-        pageNumber: null,
-        question: `Which overarching concept serves as a shared analytical bridge between "${rel.fromSection}" and "${rel.toSection}"?`,
-        correctAnswer: sharedConcept,
-        distractors: distractorConcepts,
-        evidenceText: rel.connectionNote,
-        whyExplanation: `Both ${rel.fromSection} and ${rel.toSection} rely on ${rel.sharedConcepts.slice(0, 3).join(', ')}.`,
-        factTokens: contentTokens(`${rel.fromSection} ${rel.toSection} ${rel.sharedConcepts.join(' ')}`),
-        salience: 1.15,
-        stemLeakGuard: sharedConcept,
       });
     }
   }
@@ -2803,19 +2814,28 @@ function buildRichAcademicExplanation(
   cand: QuizCandidate,
   subjectArea: string
 ): string {
-  const coreWhy = cand.whyExplanation.replace(/[.]+$/, '');
+  const coreWhy = cleanDisplaySectionTitle(cand.whyExplanation.replace(/[.]+$/, ''))
+    .replace(/\b(?:illustrates|explains|exemplifies)\s+\d+\.?$/i, '')
+    .trim();
+  const hasConnective = /\b(?:because|since|therefore|thus|whereas|while|although|unlike|by contrast|rather than|allows|enables|prevents|causes|leads to|results in|occurs when|operates by|differs)\b/i.test(
+    coreWhy
+  );
   let contrast = cand.contrastHint || '';
   if (!contrast) {
     if (cand.optionKind === 'entity_term') {
-      contrast = `By contrast, ${cand.distractors[0]} and ${cand.distractors[1]} play distinct roles in ${cand.topicTag || subjectArea} rather than fulfilling this specific requirement.`;
+      contrast = `Unlike ${cand.distractors[0]} and ${cand.distractors[1]}, ${cand.correctAnswer} directly accounts for this concept within ${cand.topicTag || subjectArea}.`;
     } else if (cand.optionKind === 'step_clause') {
-      contrast = 'The remaining choices describe steps that occur at different points in the sequence.';
+      contrast = 'The remaining choices describe actions that occur at different stages of the sequence.';
     } else if (cand.optionKind === 'formula_expr' || cand.optionKind === 'proportionality_phrase') {
       contrast = 'The alternative choices misrepresent the mathematical scaling, exponent, or operator relationship.';
     } else if (cand.optionKind === 'causal_clause') {
-      contrast = 'The incorrect choices reflect unrelated or secondary effects rather than the primary mechanism.';
+      contrast = 'The incorrect choices reflect unrelated or secondary effects rather than the primary causal mechanism.';
     } else if (cand.optionKind === 'table_cell') {
-      contrast = 'The remaining values belong to different entries in the dataset.';
+      if (!hasConnective) {
+        contrast = 'The remaining values belong to contrasting rows or criteria in the dataset, whereas only this choice matches the specified cell.';
+      }
+    } else if (!hasConnective) {
+      contrast = `This holds because ${cand.topicTag || subjectArea} establishes that specific relationship, whereas the incorrect options describe distinct mechanisms.`;
     }
   }
   const combined = contrast ? `${coreWhy}. ${contrast}` : `${coreWhy}.`;
@@ -2925,8 +2945,104 @@ export function shuffleAssessmentQuestions<
   }));
 }
 
+function buildDeterministicMarkingCriteria(cand: QuizCandidate): string[] {
+  const criteria: string[] = [];
+  const pushUnique = (raw: string) => {
+    const clean = stripSummarySourceAndPageRefs(raw)
+      .replace(/\s+/g, ' ')
+      .replace(/[;,\s]+$/, '')
+      .trim();
+    if (clean.length < 8) return;
+    if (criteria.some((existing) => existing.toLowerCase() === clean.toLowerCase())) return;
+    criteria.push(ucFirst(clean));
+  };
+
+  if (cand.optionKind === 'entity_term') {
+    pushUnique(`Correctly identifies ${cand.correctAnswer}`);
+  } else {
+    pushUnique(cleanAcademicProse(cand.correctAnswer, 140));
+  }
+
+  const evidenceClauses = stripSummarySourceAndPageRefs(cand.evidenceText || cand.whyExplanation || '')
+    .split(/(?<=[.!?])\s+|;\s+/)
+    .map((s) => s.replace(/[.]+$/, '').trim())
+    .filter((s) => s.length >= 18 && !isBoilerplateExplanationText(s));
+  for (const clause of evidenceClauses) {
+    if (criteria.length >= 3) break;
+    pushUnique(clause);
+  }
+
+  if (criteria.length < 2 && cand.distractors.length > 0) {
+    pushUnique(`Distinguishes ${cand.correctAnswer} from unrelated alternatives such as ${cand.distractors[0]}`);
+  }
+  if (criteria.length < 2 && cand.whyExplanation) {
+    pushUnique(cleanAcademicProse(cand.whyExplanation, 140));
+  }
+
+  return criteria.slice(0, 4);
+}
+
+function buildTheoryPromptFromCandidate(cand: QuizCandidate): string {
+  const topic = cleanDisplaySectionTitle(cand.topicTag) || cand.topicTag || 'this topic';
+  if (cand.mathVerification) {
+    return `${cand.question.replace(/\s*Which option.*$/i, '').trim()} Show the formula substitution and final value with units.`;
+  }
+  if (cand.classificationMeta?.isExcept) {
+    return `List and explain the key classifications or components within ${cand.classificationMeta.category} covered in ${topic}, and clarify how they differ.`;
+  }
+  if (cand.optionKind === 'entity_term') {
+    const cleanDefOrRole = cleanAcademicProse(cand.evidenceText || cand.whyExplanation, 160);
+    if (cleanDefOrRole.length >= 24) {
+      return `In ${topic}, identify the core concept related to ${cand.correctAnswer}, explain how it works, and describe its academic significance.`;
+    }
+    return `Explain the role and distinguishing mechanism of ${cand.correctAnswer} within ${topic}.`;
+  }
+  if (cand.questionCategory === 'comparison') {
+    return `${cand.question.replace(/\s*which statement.*$/i, 'compare their key differences using evidence from the material.').trim()}`;
+  }
+  const stemWithoutChoiceCue = cand.question
+    .replace(/\bWhich\s+(?:statement|description|mechanism|characteristic|concrete scenario|option|value|entry)\b/i, 'Explain what')
+    .replace(/\bWhat\b/i, 'Explain what')
+    .replace(/\?$/, '')
+    .trim();
+  return `${stemWithoutChoiceCue}. Support your explanation with specific reasoning from ${topic}.`;
+}
+
+function convertCandidateToTheoryQuestion(
+  cand: QuizCandidate,
+  subjectArea: string,
+  qNum: number
+): QuizQuestion {
+  const modelCore = cleanAcademicProse(cand.whyExplanation || cand.correctAnswer, 260);
+  const evidenceClause = cleanAcademicProse(cand.evidenceText || '', 220);
+  const expectedAnswer =
+    evidenceClause &&
+    evidenceClause.length >= 24 &&
+    evidenceClause.toLowerCase() !== modelCore.toLowerCase() &&
+    !modelCore.toLowerCase().includes(evidenceClause.toLowerCase().slice(0, 24))
+      ? `${cand.correctAnswer}. ${modelCore}. ${evidenceClause}.`
+      : `${cand.correctAnswer}. ${modelCore}.`;
+  const markingCriteria = buildDeterministicMarkingCriteria(cand);
+  const maxMarks = cand.cognitiveBand === 'analysis' || cand.cognitiveBand === 'application' ? 4 : 3;
+
+  return {
+    id: `q-${qNum}`,
+    number: qNum,
+    type: 'theory',
+    question: stripSummarySourceAndPageRefs(buildTheoryPromptFromCandidate(cand)),
+    options: [],
+    expectedAnswer: stripSummarySourceAndPageRefs(expectedAnswer).replace(/\.\.+/g, '.').trim(),
+    markingCriteria: markingCriteria.length >= 2 ? markingCriteria : [cand.correctAnswer, modelCore],
+    maxMarks,
+    explanation: buildRichAcademicExplanation(cand, subjectArea),
+    topicTag: cand.topicTag,
+    cognitiveBand: cand.cognitiveBand,
+    questionCategory: cand.questionCategory,
+  };
+}
+
 /**
- * Generates grounded, independently verified academic multiple-choice questions
+ * Generates grounded, independently verified academic questions
  * from extracted document intelligence and reconstructed knowledge hierarchy
  * (100% deterministic, zero external AI dependencies).
  */
@@ -2950,6 +3066,8 @@ export function generateGroundedQuizQuestions(
 
   const hierarchy = reconstructKnowledgeHierarchy(profile);
   const assessmentMode = options?.assessmentMode === 'exam' ? 'exam' : 'practice';
+  const format: QuizFormat =
+    options?.format === 'theory' || options?.format === 'mixed' ? options.format : 'objective';
   const candidates = buildCandidatesFromProfile(profile, hierarchy);
   const chosen = selectCandidatesBlueprint(
     candidates,
@@ -2962,8 +3080,30 @@ export function generateGroundedQuizQuestions(
     }
   );
 
+  const theoryIndices = new Set<number>();
+  if (format === 'theory') {
+    chosen.forEach((_, idx) => theoryIndices.add(idx));
+  } else if (format === 'mixed' && chosen.length >= 2) {
+    const targetTheory = Math.max(1, Math.min(chosen.length - 1, Math.round(chosen.length * 0.35)));
+    const rankedForTheory = chosen
+      .map((c, idx) => ({
+        idx,
+        score:
+          (c.cognitiveBand === 'analysis' ? 4 : c.cognitiveBand === 'application' ? 3 : 1) +
+          (c.questionCategory === 'comparison' || c.questionCategory === 'cause_effect' ? 2 : 0),
+      }))
+      .sort((a, b) => b.score - a.score);
+    for (const item of rankedForTheory.slice(0, targetTheory)) {
+      theoryIndices.add(item.idx);
+    }
+  }
+
   const mapped: QuizQuestion[] = chosen.map((cand, index) => {
     const qNum = index + 1;
+    if (theoryIndices.has(index)) {
+      return convertCandidateToTheoryQuestion(cand, profile.subjectArea, qNum);
+    }
+
     const opts = [cand.correctAnswer, ...cand.distractors.slice(0, 3)];
     const targetIdx =
       deterministicHashInt(`${cand.question}|${cand.correctAnswer}|${options?.variationSeed || ''}`) % 4;
@@ -3045,6 +3185,7 @@ export async function generateHybridAssessmentQuestions(params: {
   topicTitle: string;
   questionCount: number;
   difficulty: QuizDifficulty;
+  format?: QuizFormat;
   assessmentMode: 'practice' | 'exam';
   useLibraryContext?: boolean;
   userId?: string;
@@ -3055,6 +3196,7 @@ export async function generateHybridAssessmentQuestions(params: {
   subjectArea: string;
   blueprint: AssessmentBlueprint;
   hybridArchitecture: HybridArchitectureMeta;
+  insufficientSourceNote?: string | null;
 }> {
   return executeHybridAssessmentGeneration({
     ...params,

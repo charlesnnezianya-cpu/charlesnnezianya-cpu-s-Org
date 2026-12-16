@@ -2,6 +2,7 @@ export type BieFeatureId = 'chatbot' | 'tutor' | 'summarizer' | 'quiz_maker';
 
 export type BieVerificationKind =
   | 'automatically_verified'
+  | 'heuristic_based'
   | 'rubric_based'
   | 'human_reviewed'
   | 'unverified';
@@ -42,10 +43,21 @@ export interface BieRubricResult {
   evidence: string;
 }
 
+export interface BieLogicalAssertion {
+  label: string;
+  /** At least one regex pattern from each inner array is required (AND of ORs) */
+  requiredGroups: string[][];
+  /** Patterns that contradict sound reasoning if present */
+  contradictionPatterns?: string[];
+}
+
 export interface BieExpectedCriteria {
   // Deterministic math / exact match
   expectedNumbers?: Array<{ label: string; value: number; tolerance?: number }>;
-  requiredConceptGroups?: Array<{ label: string; anyOfPatterns: string[] }>;
+  /** Single-concept checks: every entry is independently required; anyOfPatterns holds synonymous variants for that single concept */
+  requiredConceptGroups?: Array<{ label: string; anyOfPatterns: string[]; allOfPatterns?: string[] }>;
+  /** Logical/causal assertions requiring multiple linked claims and zero self-contradictions */
+  requiredLogicalAssertions?: BieLogicalAssertion[];
   forbiddenPatterns?: Array<{ label: string; pattern: string }>;
   expectedIntent?: string;
   expectedKnowledgeSource?: string | string[];
@@ -57,6 +69,7 @@ export interface BieExpectedCriteria {
   expectedMinWords?: number;
   expectedMinQuestions?: number;
   expectedMaxQuestions?: number;
+  expectedQuestionFormat?: 'objective' | 'theory' | 'mixed';
   maxCopyOverlapRatio?: number;
   maxDuplicatePairRatio?: number;
   checkDiagramValid?: boolean;
@@ -117,6 +130,7 @@ export interface BieQuizInput {
   topicTitle: string;
   sourceText?: string;
   questionCount: number;
+  format?: 'objective' | 'theory' | 'mixed';
   difficulty: 'easy' | 'intermediate' | 'advanced' | 'mixed';
   assessmentMode: 'practice' | 'exam';
   timeLimitMinutes?: number | null;
@@ -156,19 +170,62 @@ export interface BieExecutionTrace {
   diagnostics?: Record<string, unknown>;
 }
 
+export interface BieAuditedQuestionEvidence {
+  id: string;
+  number: number;
+  type: 'objective' | 'theory';
+  question: string;
+  options: string[];
+  correctOptionIndex?: number;
+  expectedAnswer?: string;
+  markingCriteria?: string[];
+  explanation?: string;
+  topicTag?: string;
+  cognitiveBand?: string;
+  questionCategory?: string;
+  maxMarks?: number;
+  distractorIssues?: string[];
+  explanationIssues?: string[];
+  stemIssues?: string[];
+}
+
+export interface BieQuizStructuredOutput {
+  requestedCount: number;
+  generatedCount: number;
+  requestedFormat: 'objective' | 'theory' | 'mixed';
+  leakedKeyFields: string[];
+  insufficientSourceNote: string | null;
+  gradingScoreCheckPassed?: boolean;
+  blueprint?: unknown;
+  distractorPassCount: number;
+  explanationPassCount: number;
+  questions: BieAuditedQuestionEvidence[];
+}
+
+export interface BieLayerScores {
+  automaticScore: number | null;
+  heuristicScore: number | null;
+  rubricScore: number | null;
+}
+
 export interface BieTestResult {
   testId: string;
   feature: BieFeatureId;
   category: string;
   title: string;
   status: BieTestStatus;
-  score: number; // 0..100
+  score: number; // 0..100 overall test score; see layerScores for exact separation
   verificationKind: BieVerificationKind;
+  layerScores?: BieLayerScores;
   failureCategory: BieFailureCategory | null;
   failureExplanation: string | null;
   expectedSummary: string;
   actualOutputPreview: string;
   actualStructuredMetrics?: Record<string, unknown>;
+  actualStructuredOutputs?: {
+    quiz?: BieQuizStructuredOutput;
+    fullReply?: string;
+  };
   rubricResults?: BieRubricResult[];
   checksPassed: string[];
   checksFailed: string[];
@@ -185,7 +242,7 @@ export interface BieCategorySummary {
   failed: number;
   blocked: number;
   notExecuted: number;
-  averageScore: number; // Over executed (passed + failed) tests; null/0 if none
+  averageScore: number; // Over executed (passed + failed) tests; 0 if none
   executedCount: number;
   verificationBreakdown: Record<BieVerificationKind, number>;
 }
@@ -200,6 +257,7 @@ export interface BieFeatureSummary {
   notExecuted: number;
   averageScore: number;
   automaticAverageScore: number | null;
+  heuristicAverageScore: number | null;
   rubricAverageScore: number | null;
   executedCount: number;
   passRateExecuted: number; // 0..100
@@ -233,6 +291,7 @@ export interface BieWeaknessFinding {
 
 export interface BieRunReport {
   runId: string;
+  evaluatorVersion?: string;
   datasetVersion: string;
   executedAt: string;
   totalDurationMs: number;
@@ -245,6 +304,13 @@ export interface BieRunReport {
     notExecuted: number;
     overallAverageScoreExecuted: number;
     overallPassRateExecuted: number;
+    automaticMeanScoreExecuted?: number | null;
+    heuristicMeanScoreExecuted?: number | null;
+    rubricMeanScoreExecuted?: number | null;
+    automaticPassRateExecuted?: number | null;
+    heuristicPassRateExecuted?: number | null;
+    rubricPassRateExecuted?: number | null;
+    scoreSummaryDisclaimer?: string;
     verificationBreakdown: Record<BieVerificationKind, number>;
   };
   features: BieFeatureSummary[];
@@ -261,11 +327,20 @@ export interface BieBaselineComparison {
   datasetVersionMatch: boolean;
   overallScoreDelta: number;
   overallPassRateDelta: number;
+  automaticMeanDelta?: number | null;
+  heuristicMeanDelta?: number | null;
+  rubricMeanDelta?: number | null;
   featureDeltas: Array<{
     feature: BieFeatureId;
     baselineScore: number;
     candidateScore: number;
     scoreDelta: number;
+    baselineAutoScore?: number | null;
+    candidateAutoScore?: number | null;
+    baselineHeuristicScore?: number | null;
+    candidateHeuristicScore?: number | null;
+    baselineRubricScore?: number | null;
+    candidateRubricScore?: number | null;
     baselinePassed: number;
     candidatePassed: number;
   }>;
