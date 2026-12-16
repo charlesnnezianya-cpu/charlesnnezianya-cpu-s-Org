@@ -315,11 +315,15 @@ export function scoreConversationalResponse(params: {
 
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
-      const anyMatched = grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(reply));
-      const allMatched = grp.allOfPatterns
-        ? grp.allOfPatterns.every((pat) => new RegExp(pat, 'i').test(reply))
+      const hasAny = Array.isArray(grp.anyOfPatterns) && grp.anyOfPatterns.length > 0;
+      const hasAll = Array.isArray(grp.allOfPatterns) && grp.allOfPatterns.length > 0;
+      const anyMatched = hasAny
+        ? grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(reply))
         : true;
-      const matched = anyMatched && allMatched;
+      const allMatched = hasAll
+        ? grp.allOfPatterns!.every((pat) => new RegExp(pat, 'i').test(reply))
+        : true;
+      const matched = (hasAny || hasAll) ? (anyMatched && allMatched) : false;
       if (matched) recordHeur(true, `Concept covered: ${grp.label}`);
       else {
         recordHeur(false, `Missing required concept: ${grp.label}`);
@@ -604,7 +608,15 @@ export function scoreSummarizerOutput(params: {
 
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
-      const matched = grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(fullText));
+      const hasAny = Array.isArray(grp.anyOfPatterns) && grp.anyOfPatterns.length > 0;
+      const hasAll = Array.isArray(grp.allOfPatterns) && grp.allOfPatterns.length > 0;
+      const anyMatched = hasAny
+        ? grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(fullText))
+        : true;
+      const allMatched = hasAll
+        ? grp.allOfPatterns!.every((pat) => new RegExp(pat, 'i').test(fullText))
+        : true;
+      const matched = (hasAny || hasAll) ? (anyMatched && allMatched) : false;
       if (matched) recordHeur(true, `Preserved key knowledge: ${grp.label}`);
       else {
         recordHeur(false, `Omitted expected document knowledge: ${grp.label}`);
@@ -691,6 +703,32 @@ function hasUnbalancedBrackets(str: string): boolean {
   return paren !== 0 || bracket !== 0;
 }
 
+const CROSS_DOMAIN_INTRUSION_RULES: Array<{
+  domain: string;
+  stemMatch: RegExp;
+  unrelatedDistractorMatch: RegExp;
+  unrelatedDomain: string;
+}> = [
+  {
+    domain: 'biology_or_biochemistry',
+    stemMatch: /\b(atp|respiration|glycolysis|mitochondri|pyruvate|krebs|citric acid|enzyme|substrate|km|vmax|action potential|neuron|synap|depolariz|hyperpolariz|dendrite|axon|trophic|ecosystem|biomass|photosynth|dna|rna|transcription|translation|membrane|phospho)\b/i,
+    unrelatedDistractorMatch: /\b(treaty of versailles|league of nations|french revolution|cold war|magna carta|tcp handshake|tcp\/ip|binary search tree|quicksort|merge sort|bubble sort|sql injection|relational database|price elasticity of demand|marginal revenue|gross domestic product|gdp)\b/i,
+    unrelatedDomain: 'history_cs_or_econ',
+  },
+  {
+    domain: 'computer_science_algorithms',
+    stemMatch: /\b(algorithm|quicksort|merge sort|sorting|binary search|time complexity|space complexity|big-o|o\(n|linked list|stack|queue|binary tree|graph traversal|hash table|divide-and-conquer)\b/i,
+    unrelatedDistractorMatch: /\b(mitochondrial matrix|atp synthase|cellular respiration|action potential|sodium-potassium pump|myelin sheath|krebs cycle|glycolysis|trophic level|treaty of versailles|french revolution)\b/i,
+    unrelatedDomain: 'biology_or_history',
+  },
+  {
+    domain: 'economics_or_commerce',
+    stemMatch: /\b(elasticity|marginal revenue|marginal cost|monopoly|monopolistic|deadweight loss|supply and demand|consumer surplus|producer surplus)\b/i,
+    unrelatedDistractorMatch: /\b(mitochondrial matrix|action potential|sodium-potassium pump|atp synthase|quicksort|binary search tree|tcp handshake)\b/i,
+    unrelatedDomain: 'biology_or_cs',
+  },
+];
+
 /**
  * Deeply evaluates option/distractor quality for a single objective question:
  * - Requires 4 distinct non-empty options
@@ -698,6 +736,7 @@ function hasUnbalancedBrackets(str: string): boolean {
  * - Rejects truncated/dangling fragments, unclosed brackets, ellipsis, cut-off tokens ("Available and Oxida...")
  * - Rejects isolated generic non-concept single words ("Divided", "Total")
  * - Rejects severe length parity outliers when mixing short labels with full clauses
+ * - Rejects structurally valid but academically unrelated cross-domain intrusions
  */
 export function auditQuizQuestionDistractors(q: AuditedGradedQuestion): string[] {
   const issues: string[] = [];
@@ -715,6 +754,8 @@ export function auditQuizQuestionDistractors(q: AuditedGradedQuestion): string[]
   if (new Set(opts.map((o) => o.toLowerCase())).size !== 4) {
     issues.push('duplicate_options');
   }
+
+  const combinedContext = `${q.question || ''} ${q.topicTag || ''}`;
 
   for (let i = 0; i < opts.length; i++) {
     const opt = opts[i];
@@ -736,6 +777,13 @@ export function auditQuizQuestionDistractors(q: AuditedGradedQuestion): string[]
     // Truncated mid-word / stray fragment like "Available and Oxida"
     if (/\b(?:and|or)\s+(?:oxida|generat|regul|produc|synth|transp|decarb|phospho)\b/i.test(opt)) {
       issues.push(`truncated_phrase:${opt}`);
+    }
+
+    // Check for structurally valid but academically unrelated cross-domain intrusions
+    for (const rule of CROSS_DOMAIN_INTRUSION_RULES) {
+      if (rule.stemMatch.test(combinedContext) && rule.unrelatedDistractorMatch.test(opt)) {
+        issues.push(`academically_unrelated_distractor:${opt}`);
+      }
     }
   }
 
@@ -763,6 +811,13 @@ export function auditQuizQuestionDistractors(q: AuditedGradedQuestion): string[]
  * Deeply evaluates whether a question's explanation is non-tautological, free of deterministic boilerplate,
  * syntactically complete, and explains causal/mechanistic reasoning (or worked calculation) rather than
  * simply restating the answer.
+ *
+ * NOTE: The presence of connective words like "because", "therefore", or "whereas" indicates causal syntax,
+ * but DOES NOT prove academic truth. This function checks for:
+ * - Empty pseudo-causal tautology ("because this is the correct answer")
+ * - Distractor affirmation (explanation claims a distractor is the correct choice)
+ * - Correct answer refutation (explanation claims the expected answer is incorrect)
+ * - Internally contradictory claims across connectives ("decreases Vmax while Vmax is unchanged")
  */
 export function auditQuizQuestionExplanation(q: AuditedGradedQuestion): string[] {
   const issues: string[] = [];
@@ -788,6 +843,56 @@ export function auditQuizQuestionExplanation(q: AuditedGradedQuestion): string[]
     /^this question (?:tests|evaluates|assesses|requires|examines|asks)\b/i.test(ex)
   ) {
     issues.push('deterministic_boilerplate_explanation');
+  }
+
+  // 1. Pseudo-causal tautologies: connective words present, but circular/meta claim only
+  const hasPseudoCausalTautology =
+    /\b(?:because|since|therefore|thus|hence|consequently)\s+(?:it\s+is\s+|this\s+is\s+|that\s+is\s+)?(?:the\s+)?(?:correct|right|accurate|proper|true|best)\s+(?:answer|choice|option|selection|statement)\b/i.test(ex) ||
+    /\b(?:whereas|while)\s+(?:the\s+)?(?:other|alternative)\s+(?:choices|options)\s+are\s+(?:incorrect|wrong|false|not\s+true)\b/i.test(ex);
+  if (hasPseudoCausalTautology) {
+    issues.push('pseudo_causal_tautology');
+  }
+
+  // 2. Distractor affirmation: explanation asserts a distractor is the correct answer
+  if (q.type === 'objective' && Array.isArray(q.options) && typeof q.correctOptionIndex === 'number') {
+    const distractors = q.options.filter((_, idx) => idx !== q.correctOptionIndex && typeof _ === 'string' && _.trim().length > 0);
+    for (const d of distractors) {
+      if (d.length >= 4) {
+        const dEsc = d.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const distractorAffirmRe = new RegExp(
+          `(?:the\\s+correct\\s+(?:answer|option|choice)\\s+is\\s+(?:option\\s+[a-d][:.]?\\s*)?["']?${dEsc}["']?|` +
+          `\\b(?:therefore|thus|consequently),?\\s*(?:option\\s+[a-d][:.]?\\s*)?["']?${dEsc}["']?\\s+is\\s+(?:the\\s+)?(?:correct|right|accurate)\\b|` +
+          `["']?${dEsc}["']?\\s+is\\s+(?:the\\s+)?correct\\s+(?:answer|choice|option))`,
+          'i'
+        );
+        if (distractorAffirmRe.test(ex)) {
+          issues.push(`contradictory_distractor_affirmation:${d}`);
+        }
+      }
+    }
+  }
+
+  // 3. Correct answer refutation: explanation asserts expected answer is incorrect
+  if (ans.length >= 4) {
+    const ansEsc = ans.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const answerRefuteRe = new RegExp(
+      `(?:["']?${ansEsc}["']?\\s+is\\s+(?:incorrect|wrong|false|invalid|flawed|erroneous)\\b|` +
+      `\\b(?:incorrectly|falsely|mistakenly)\\s+(?:states|claims|assumes)\\s+that\\s+["']?${ansEsc}["']?)`,
+      'i'
+    );
+    if (answerRefuteRe.test(ex)) {
+      issues.push(`contradictory_correct_answer_refutation:${ans}`);
+    }
+  }
+
+  // 4. Internally contradictory assertions across connectives on the same parameter
+  const contradictoryPolarity =
+    /\b(decreas(?:e|es|ed|ing)?|lowers?|diminish(?:es|ed|ing)?)\s+([a-z0-9_-]{2,20})\b[\s\S]{1,120}\b(increas(?:e|es|ed|ing)?|raises?|elevat(?:es|ed|ing)?)\s+\2\b/i.test(ex) ||
+    /\b(increas(?:e|es|ed|ing)?|raises?|elevat(?:es|ed|ing)?)\s+([a-z0-9_-]{2,20})\b[\s\S]{1,120}\b(decreas(?:e|es|ed|ing)?|lowers?|diminish(?:es|ed|ing)?)\s+\2\b/i.test(ex) ||
+    /\b(?:unchanged|constant)\s+([a-z0-9_-]{2,20})\b[\s\S]{1,120}\b(decreas(?:e|es|ed|ing)?|increas(?:e|es|ed|ing)?|alters?)\s+\1\b/i.test(ex) ||
+    /\b(decreas(?:e|es|ed|ing)?|increas(?:e|es|ed|ing)?|alters?)\s+([a-z0-9_-]{2,20})\b[\s\S]{1,120}\b(?:\2\s+(?:remains?|is)\s+(?:constant|unchanged)|(?:unchanged|constant)\s+\2)\b/i.test(ex);
+  if (contradictoryPolarity) {
+    issues.push('internally_contradictory_reasoning');
   }
 
   // Strip wrapper phrases before comparing novel informational value against stem + answer
@@ -980,7 +1085,7 @@ export function scoreQuizOutput(params: {
   const distractorPassCount = Math.max(0, count - distractorFailQuestions);
 
   if (distractorFailQuestions === 0) {
-    recordHeur(true, `All ${count} questions passed deep distractor quality & parity checks`);
+    recordHeur(true, `All ${count} questions passed distractor syntactic validity & relevance heuristics`);
   } else {
     const sampleIssues = auditedQuestions
       .filter((aq) => aq.distractorIssues?.length)
@@ -1082,7 +1187,16 @@ export function scoreQuizOutput(params: {
     .join('\n');
   if (exp.requiredConceptGroups) {
     for (const grp of exp.requiredConceptGroups) {
-      if (grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(allQuizText))) {
+      const hasAny = Array.isArray(grp.anyOfPatterns) && grp.anyOfPatterns.length > 0;
+      const hasAll = Array.isArray(grp.allOfPatterns) && grp.allOfPatterns.length > 0;
+      const anyMatched = hasAny
+        ? grp.anyOfPatterns.some((pat) => new RegExp(pat, 'i').test(allQuizText))
+        : true;
+      const allMatched = hasAll
+        ? grp.allOfPatterns!.every((pat) => new RegExp(pat, 'i').test(allQuizText))
+        : true;
+      const matched = (hasAny || hasAll) ? (anyMatched && allMatched) : false;
+      if (matched) {
         recordHeur(true, `Quiz covers concept group: ${grp.label}`);
       } else {
         recordHeur(false, `Quiz omitted expected concept group: ${grp.label}`);
@@ -1123,7 +1237,11 @@ export function scoreQuizOutput(params: {
             i === 'verbatim_answer_restatement' ||
             i === 'missing_causal_or_mechanistic_connective' ||
             i === 'deterministic_boilerplate_explanation' ||
-            i === 'explanation_too_short'
+            i === 'explanation_too_short' ||
+            i === 'pseudo_causal_tautology' ||
+            i.startsWith('contradictory_distractor_affirmation') ||
+            i.startsWith('contradictory_correct_answer_refutation') ||
+            i === 'internally_contradictory_reasoning'
         )
     ).length;
 
@@ -1137,13 +1255,17 @@ export function scoreQuizOutput(params: {
     rubricResults = exp.rubric.map((crit) => {
       const ratio = crit.id === 'non_tautological' ? nonTautologicalCount / count : cleanProseCount / count;
       const passed = ratio >= 0.7;
+      const evidence =
+        crit.id === 'non_tautological'
+          ? `${nonTautologicalCount}/${count} explanations satisfied criterion (heuristic: causal syntax & novelty, does not guarantee academic truth)`
+          : `${cleanProseCount}/${count} explanations satisfied criterion`;
       return {
         criterionId: crit.id,
         label: crit.label,
         weight: crit.weight,
         score: Number(ratio.toFixed(2)),
         passed,
-        evidence: `${crit.id === 'non_tautological' ? nonTautologicalCount : cleanProseCount}/${count} explanations satisfied criterion`,
+        evidence,
       };
     });
     const weightedSum = rubricResults.reduce((acc, r) => acc + r.weight * r.score, 0);

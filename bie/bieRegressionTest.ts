@@ -10,6 +10,7 @@ import {
   auditQuizQuestionStem,
   scoreConversationalResponse,
   scoreQuizOutput,
+  scoreSummarizerOutput,
 } from './scoring.ts';
 import type { BieTestCase } from './types.ts';
 
@@ -49,6 +50,104 @@ function runBieRegressionTests() {
   });
   assert.equal(completeOutcome.passed, true, 'Covering all required facts should pass');
   assert.equal(completeOutcome.layerScores.heuristicScore, 100);
+
+  // 1b. scoreSummarizerOutput enforces allOfPatterns while preserving synonymous alternatives
+  const summarizerAllOfTest: BieTestCase = {
+    id: 'REG-SUM-ALLOF-01',
+    feature: 'summarizer',
+    category: 'cellular_respiration',
+    title: 'Summarizer requires all independent facts under allOfPatterns',
+    description: 'Regression check',
+    verificationKind: 'heuristic_based',
+    expected: {
+      requiredConceptGroups: [
+        {
+          label: 'Requires both cytosolic glycolysis and mitochondrial matrix pathways',
+          anyOfPatterns: ['cytosol|cytoplasm'],
+          allOfPatterns: ['cytosol|cytoplasm', 'mitochondrial matrix'],
+        },
+      ],
+    },
+  };
+  const sumPartial = scoreSummarizerOutput({
+    test: summarizerAllOfTest,
+    httpStatus: 200,
+    summary: {
+      topicOverview: 'Overview of aerobic respiration across cellular compartments.',
+      markdown: 'Glycolysis occurs in the cytosol and yields net 2 ATP per glucose molecule.',
+      wordCount: 80,
+    },
+  });
+  assert.equal(sumPartial.passed, false, 'Summarizer must fail when second allOfPatterns fact is omitted');
+  assert.ok(sumPartial.checksFailed.some((f) => f.includes('Omitted expected document knowledge')));
+
+  const sumComplete = scoreSummarizerOutput({
+    test: summarizerAllOfTest,
+    httpStatus: 200,
+    summary: {
+      topicOverview: 'Overview of aerobic respiration across cellular compartments.',
+      markdown:
+        'Glycolysis occurs in the cytoplasm, while the citric acid cycle operates in the mitochondrial matrix.',
+      wordCount: 120,
+    },
+  });
+  assert.equal(sumComplete.passed, true, 'Summarizer must pass when all allOfPatterns facts are satisfied');
+
+  // 1c. scoreQuizOutput enforces allOfPatterns across stems, options, and explanations
+  const quizAllOfTest: BieTestCase = {
+    id: 'REG-QUIZ-ALLOF-01',
+    feature: 'quiz_maker',
+    category: 'biochemistry',
+    title: 'Quiz requires all independent facts under allOfPatterns',
+    description: 'Regression check',
+    verificationKind: 'heuristic_based',
+    expected: {
+      expectedMinQuestions: 1,
+      expectedMaxQuestions: 1,
+      requiredConceptGroups: [
+        {
+          label: 'Requires both ATP synthase and chemiosmotic proton gradient',
+          anyOfPatterns: ['atp synthase'],
+          allOfPatterns: ['atp synthase', 'proton gradient|chemiosmosis'],
+        },
+      ],
+    },
+  };
+  const quizPartial = scoreQuizOutput({
+    test: quizAllOfTest,
+    httpStatus: 200,
+    sealedQuestions: [{ id: 'q1', type: 'objective', question: 'Q', options: ['A', 'B', 'C', 'D'] }],
+    gradedQuestions: [
+      {
+        id: 'q1',
+        type: 'objective',
+        question: 'Which enzyme synthesizes ATP during oxidative phosphorylation?',
+        options: ['ATP synthase complex', 'Hexokinase', 'Pyruvate dehydrogenase', 'Phosphofructokinase'],
+        correctOptionIndex: 0,
+        expectedAnswer: 'ATP synthase complex',
+        explanation: 'Because ATP synthase harnesses energy to phosphorylate ADP.',
+      },
+    ],
+  });
+  assert.equal(quizPartial.passed, false, 'Quiz must fail when proton gradient allOfPatterns fact is omitted');
+
+  const quizComplete = scoreQuizOutput({
+    test: quizAllOfTest,
+    httpStatus: 200,
+    sealedQuestions: [{ id: 'q1', type: 'objective', question: 'Q', options: ['A', 'B', 'C', 'D'] }],
+    gradedQuestions: [
+      {
+        id: 'q1',
+        type: 'objective',
+        question: 'Which enzyme synthesizes ATP during oxidative phosphorylation?',
+        options: ['ATP synthase complex', 'Hexokinase', 'Pyruvate dehydrogenase', 'Phosphofructokinase'],
+        correctOptionIndex: 0,
+        expectedAnswer: 'ATP synthase complex',
+        explanation: 'Because ATP synthase harnesses the transmembrane proton gradient via chemiosmosis to phosphorylate ADP.',
+      },
+    ],
+  });
+  assert.equal(quizComplete.passed, true, 'Quiz must pass when all allOfPatterns facts are satisfied');
 
   // 2. logicalAssertions rejects mutually contradictory statements
   const contradictionTest: BieTestCase = {
@@ -95,6 +194,53 @@ function runBieRegressionTests() {
   assert.ok(badDistractors.some((i) => i.startsWith('boilerplate_option')), 'Detects boilerplate placeholder option');
   assert.ok(badDistractors.some((i) => i.includes('all_none_of_the_above') || i.startsWith('boilerplate_option')), 'Detects boilerplate/All-none option');
 
+  // 3b. Structurally valid but academically unrelated distractors (cross-domain intrusions)
+  const unrelatedBioDistractors = auditQuizQuestionDistractors({
+    id: 'q-unrelated-bio',
+    type: 'objective',
+    question: 'What is the primary function of ATP synthase in cellular respiration?',
+    options: [
+      'Synthesizes ATP from ADP driven by a transmembrane proton gradient',
+      'The Treaty of Versailles established the League of Nations',
+      'Quicksort partitions the array around a chosen pivot element',
+      'Catalyzes substrate-level phosphorylation in the cytosol',
+    ],
+    correctOptionIndex: 0,
+    expectedAnswer: 'Synthesizes ATP from ADP driven by a transmembrane proton gradient',
+    topicTag: 'Cellular Respiration and Bioenergetics',
+  });
+  assert.ok(
+    unrelatedBioDistractors.some((i) => i.includes('The Treaty of Versailles')),
+    'Must reject history intrusion in biology quiz'
+  );
+  assert.ok(
+    unrelatedBioDistractors.some((i) => i.includes('Quicksort partitions')),
+    'Must reject computer science intrusion in biology quiz'
+  );
+
+  const unrelatedCsDistractors = auditQuizQuestionDistractors({
+    id: 'q-unrelated-cs',
+    type: 'objective',
+    question: 'What is the average-case time complexity of Merge Sort?',
+    options: [
+      'Theta(N log N) divide-and-conquer runtime',
+      'Action potential depolarizes the neuronal membrane to +30 mV',
+      'Mitochondrial matrix synthesizes cellular ATP',
+      'O(N^2) quadratic runtime on unsorted arrays',
+    ],
+    correctOptionIndex: 0,
+    expectedAnswer: 'Theta(N log N) divide-and-conquer runtime',
+    topicTag: 'Sorting Algorithms and Complexity',
+  });
+  assert.ok(
+    unrelatedCsDistractors.some((i) => i.includes('Action potential')),
+    'Must reject electrophysiology intrusion in CS quiz'
+  );
+  assert.ok(
+    unrelatedCsDistractors.some((i) => i.includes('Mitochondrial matrix')),
+    'Must reject cellular respiration intrusion in CS quiz'
+  );
+
   const badExpl = auditQuizQuestionExplanation({
     id: 'q-expl-bad',
     type: 'objective',
@@ -105,6 +251,64 @@ function runBieRegressionTests() {
     explanation: 'The correct answer is DNA double helix.',
   });
   assert.ok(badExpl.includes('verbatim_answer_restatement'), 'Detects tautological answer restatement');
+
+  // 3c. Connective words present ("because", "whereas", "therefore") but academically incorrect reasoning
+  const pseudoCausalTautology = auditQuizQuestionExplanation({
+    id: 'q-expl-pseudo',
+    type: 'objective',
+    question: 'Why does glycolysis produce a net yield of 2 ATP?',
+    options: ['Consumes 2 ATP and produces 4 ATP', 'Produces 8 ATP', 'Zero net ATP', 'Uses aerobic ETC'],
+    correctOptionIndex: 0,
+    expectedAnswer: 'Consumes 2 ATP and produces 4 ATP',
+    explanation: 'Because this is the correct answer and therefore the accurate choice whereas other options are wrong.',
+  });
+  assert.ok(
+    pseudoCausalTautology.includes('pseudo_causal_tautology'),
+    'Connectives present but circular tautology must be flagged'
+  );
+
+  const distractorAffirmation = auditQuizQuestionExplanation({
+    id: 'q-expl-affirm',
+    type: 'objective',
+    question: 'Which enzyme synthesizes RNA primers during replication?',
+    options: ['DNA primase', 'DNA helicase', 'DNA ligase', 'RNA polymerase II'],
+    correctOptionIndex: 0,
+    expectedAnswer: 'DNA primase',
+    explanation: 'Because DNA helicase separates the double strands, the correct answer is DNA helicase.',
+  });
+  assert.ok(
+    distractorAffirmation.some((i) => i.startsWith('contradictory_distractor_affirmation:DNA helicase')),
+    'Must flag explanation affirming a distractor as the correct answer'
+  );
+
+  const answerRefutation = auditQuizQuestionExplanation({
+    id: 'q-expl-refute',
+    type: 'objective',
+    question: 'How does competitive inhibition alter apparent Km?',
+    options: ['apparent Km increases', 'apparent Km decreases', 'Vmax drops to zero', 'no kinetic change'],
+    correctOptionIndex: 0,
+    expectedAnswer: 'apparent Km increases',
+    explanation: 'Because the inhibitor binds active sites, apparent Km increases is incorrect whereas option B is correct.',
+  });
+  assert.ok(
+    answerRefutation.some((i) => i.startsWith('contradictory_correct_answer_refutation')),
+    'Must flag explanation claiming expected answer is incorrect'
+  );
+
+  const internalContradiction = auditQuizQuestionExplanation({
+    id: 'q-expl-contradiction',
+    type: 'objective',
+    question: 'How do competitive inhibitors affect enzyme velocity parameters?',
+    options: ['Increases apparent Km while Vmax remains unchanged', 'Lowers Vmax', 'Lowers Km', 'Inactivates enzyme'],
+    correctOptionIndex: 0,
+    expectedAnswer: 'Increases apparent Km while Vmax remains unchanged',
+    explanation:
+      'Because competitive inhibitors decrease Vmax whereas Vmax remains unchanged at high saturating substrate concentrations.',
+  });
+  assert.ok(
+    internalContradiction.includes('internally_contradictory_reasoning'),
+    'Must flag internally contradictory polarities on the same parameter'
+  );
 
   const metaExpl = auditQuizQuestionExplanation({
     id: 'q-expl-meta',
@@ -191,6 +395,29 @@ function runBieRegressionTests() {
     gradingScoreCheckPassed: true,
   });
   assert.equal(mixedPass.passed, true, `Mixed quiz audit should pass: ${mixedPass.checksFailed.join('; ')}`);
+  // Explicitly verify the distinction between automatic invariants and heuristic checks
+  assert.ok(
+    mixedPass.checksPassed.some((c) => c.startsWith('[Auto] Answer keys & marking criteria properly sealed')),
+    'Evaluator genuinely verifies answer key non-leakage automatically'
+  );
+  assert.ok(
+    mixedPass.checksPassed.some((c) => c.startsWith('[Auto] Question count=2 within expected bounds')),
+    'Evaluator genuinely verifies question count automatically'
+  );
+  assert.ok(
+    mixedPass.checksPassed.some((c) => c.startsWith('[Auto] Format adherence mixed')),
+    'Evaluator genuinely verifies mixed format automatically'
+  );
+  assert.ok(
+    mixedPass.checksPassed.some((c) => c.startsWith('[Auto] All 2 answer keys align consistently')),
+    'Evaluator genuinely verifies key-to-option alignment automatically'
+  );
+  assert.ok(
+    mixedPass.checksPassed.some((c) => c.startsWith('[Heuristic] All 2 questions passed distractor syntactic validity')),
+    'Evaluator classifies distractor quality checks as heuristic rather than absolute proof'
+  );
+  assert.equal(mixedPass.layerScores.automaticScore, 100, 'Automatic score reflects verified structural invariants');
+  assert.equal(mixedPass.layerScores.heuristicScore, 100, 'Heuristic score reflects heuristic pattern checks');
 
   // 5. Immutable baseline guard & report delta comparison
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bie-reg-'));

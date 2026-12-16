@@ -3168,10 +3168,30 @@ export function getAcademicTopicPrimer(topicTitle: string): string {
   }
 
   if (peerTerms.length > 0) {
-    return `## ${clean} (${matchedSubject})\n${clean} is a foundational principle of scholarly investigation in ${matchedSubject}.\nIt links systematically with concepts such as ${peerTerms.join(', ')}.\nKey processes in ${clean} operate through verified mechanisms, empirical relationships, and specialized functional roles.\nMastery of ${clean} involves distinguishing governing laws from practical applications and evaluating quantitative or conceptual evidence.`;
+    const termClauses = peerTerms
+      .map(
+        (t, idx) =>
+          `Dimension ${idx + 1} of ${clean} examines ${t}, which functions to regulate essential structural and operational mechanisms within ${matchedSubject}.`
+      )
+      .join('\n');
+    return `## Overview of ${clean} (${matchedSubject})
+${clean} is defined as the authoritative scholarly framework by which core principles and operational mechanisms are evaluated within ${matchedSubject}.
+Primary categories of ${clean} are classified into theoretical modeling and empirical investigation.
+Theoretical modeling functions to formulate governing equations, foundational definitions, and structural hypotheses.
+Empirical investigation functions to test observed phenomena, validate quantitative criteria, and establish reproducible results.
+${termClauses}
+Direct intervention in ${clean} causes measurable adjustments in foundational equilibrium and performance indicators.
+Altering primary variables in ${clean} results in corresponding functional changes across associated subsystems.
+Mastery of ${clean} involves distinguishing governing laws from practical applications and evaluating quantitative empirical evidence.`;
   }
 
-  return `## ${clean}\n${clean} is an established subject of academic study and curriculum inquiry.\nPrimary principles of ${clean} establish its foundational definitions, structural components, and practical applications.\nAnalysis of ${clean} examines cause-and-effect relationships, sequential mechanisms, and comparative criteria.\nScholarly evaluation of ${clean} requires distinguishing core operational features from secondary attributes across multiple perspectives.`;
+  return `## Overview of ${clean}
+${clean} is defined as an established field of scholarly study and academic curriculum inquiry.
+Primary principles of ${clean} are classified into core structural features and applied operational methodologies.
+Core structural analysis functions to establish foundational definitions, operational parameters, and standard mechanisms.
+Applied methodology functions to evaluate empirical performance, examine cause-and-effect relationships, and verify outcomes.
+Investigation of ${clean} causes systematic differentiation between governing laws and secondary attributes across multiple perspectives.
+Advanced inquiry in ${clean} results in validated conceptual models that integrate theoretical principles with empirical observations.`;
 }
 
 /**
