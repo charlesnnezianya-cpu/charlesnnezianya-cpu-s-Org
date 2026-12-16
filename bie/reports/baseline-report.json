@@ -1,0 +1,3672 @@
+{
+  "runId": "bie-run-2026-12-16T11-31-15-238Z",
+  "datasetVersion": "bie-dataset-v1.0.0",
+  "executedAt": "2026-12-16T11:31:15.238Z",
+  "totalDurationMs": 352406,
+  "configuration": {
+    "nodeVersion": "v22.24.0",
+    "platform": "linux",
+    "executionMode": "live_local_server",
+    "credentialsConfigured": {
+      "gemini": true,
+      "groqKey1": false,
+      "groqKey2": false,
+      "groqKey3": false,
+      "supabaseUrl": false,
+      "supabaseAnonKey": false
+    },
+    "providersObserved": [
+      "gemini-3.1-flash-lite",
+      "gemini-3.1-flash-lite-vision",
+      "deterministic-engine"
+    ]
+  },
+  "totals": {
+    "totalTests": 52,
+    "passed": 44,
+    "failed": 6,
+    "blocked": 2,
+    "notExecuted": 0,
+    "overallAverageScoreExecuted": 97.72,
+    "overallPassRateExecuted": 88,
+    "verificationBreakdown": {
+      "automatically_verified": 39,
+      "rubric_based": 11,
+      "human_reviewed": 0,
+      "unverified": 2
+    }
+  },
+  "features": [
+    {
+      "feature": "chatbot",
+      "label": "AI Chatbot",
+      "total": 17,
+      "passed": 14,
+      "failed": 1,
+      "blocked": 2,
+      "notExecuted": 0,
+      "averageScore": 97.8,
+      "automaticAverageScore": 97.8,
+      "rubricAverageScore": null,
+      "executedCount": 15,
+      "passRateExecuted": 93.33,
+      "failureCategoryCounts": {
+        "intent_recognition_failure": 1
+      }
+    },
+    {
+      "feature": "tutor",
+      "label": "Personal AI Tutor",
+      "total": 11,
+      "passed": 10,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 98.73,
+      "automaticAverageScore": 86,
+      "rubricAverageScore": 100,
+      "executedCount": 11,
+      "passRateExecuted": 90.91,
+      "failureCategoryCounts": {
+        "poor_explanation": 1
+      }
+    },
+    {
+      "feature": "summarizer",
+      "label": "AI Summarizer",
+      "total": 12,
+      "passed": 11,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 98.33,
+      "automaticAverageScore": 98.33,
+      "rubricAverageScore": null,
+      "executedCount": 12,
+      "passRateExecuted": 91.67,
+      "failureCategoryCounts": {
+        "instruction_understanding_failure": 1
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "label": "Quiz & Exam Maker",
+      "total": 12,
+      "passed": 9,
+      "failed": 3,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 96.08,
+      "automaticAverageScore": 96.91,
+      "rubricAverageScore": 87,
+      "executedCount": 12,
+      "passRateExecuted": 75,
+      "failureCategoryCounts": {
+        "question_generation_failure": 3
+      }
+    }
+  ],
+  "categories": [
+    {
+      "feature": "chatbot",
+      "category": "instruction_following",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "subject_recognition",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "math_calculation",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "multi_step_math",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "biology_chemistry_physics",
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 3,
+      "verificationBreakdown": {
+        "automatically_verified": 3,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "general_knowledge",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "logical_reasoning",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "document_interpretation",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "image_interpretation",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "context_and_followup",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "error_correction",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "ambiguity_handling",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 67,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "insufficient_info_anti_hallucination",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "chatbot",
+      "category": "provider_and_infrastructure",
+      "total": 2,
+      "passed": 0,
+      "failed": 0,
+      "blocked": 2,
+      "notExecuted": 0,
+      "averageScore": 0,
+      "executedCount": 0,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 2
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "teaching_from_first_principles",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "step_by_step_scaffolding",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "answer_evaluation_and_why",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "misconception_identification",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "level_adaptation",
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 2,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 2,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "examples_and_applications",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "guided_problem_solving",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "practice_question_generation",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "follow_up_confusion",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "tutor",
+      "category": "document_grounded_teaching",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 86,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "complete_document_understanding",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "central_idea_identification",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "supporting_details_and_definitions",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "concept_relationships",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "factual_accuracy_and_polarity",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "anti_hallucination",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "organization_and_prose_quality",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "long_document_handling",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "cross_section_synthesis",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "depth_and_format_adherence",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 80,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "processes_and_tables_preservation",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "summarizer",
+      "category": "end_to_end_extraction_pipeline",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "topic_mode_without_document",
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 2,
+      "verificationBreakdown": {
+        "automatically_verified": 2,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "document_coverage",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "originality_and_comprehension",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "application_and_reasoning",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "difficulty_calibration",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "distractor_quality",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "answer_verification",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 83,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "explanation_quality",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 87,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 0,
+        "rubric_based": 1,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "question_uniqueness",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "anti_fabrication_bounds",
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 100,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    },
+    {
+      "feature": "quiz_maker",
+      "category": "assessment_endpoint_contract",
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "blocked": 0,
+      "notExecuted": 0,
+      "averageScore": 83,
+      "executedCount": 1,
+      "verificationBreakdown": {
+        "automatically_verified": 1,
+        "rubric_based": 0,
+        "human_reviewed": 0,
+        "unverified": 0
+      }
+    }
+  ],
+  "failureTaxonomy": {
+    "intent_recognition_failure": 1,
+    "poor_explanation": 1,
+    "instruction_understanding_failure": 1,
+    "question_generation_failure": 3
+  },
+  "weaknesses": [
+    {
+      "id": "BIE-W1",
+      "severity": "medium",
+      "feature": "chatbot",
+      "title": "AI Chatbot: intent recognition failure (1 failed test)",
+      "evidenceSummary": "CB-14 (Handling Underspecified / Ambiguous Short Query): Expected intent \"ambiguous\", got \"general_academic\"",
+      "affectedTestIds": [
+        "CB-14"
+      ],
+      "failureCategory": "intent_recognition_failure"
+    },
+    {
+      "id": "BIE-W2",
+      "severity": "medium",
+      "feature": "tutor",
+      "title": "Personal AI Tutor: poor explanation (1 failed test)",
+      "evidenceSummary": "TU-11 (Accurate Dual-Source Teaching From Attached Document): Missing required concept: First-pass hepatic metabolism for oral",
+      "affectedTestIds": [
+        "TU-11"
+      ],
+      "failureCategory": "poor_explanation"
+    },
+    {
+      "id": "BIE-W3",
+      "severity": "medium",
+      "feature": "summarizer",
+      "title": "AI Summarizer: instruction understanding failure (1 failed test)",
+      "evidenceSummary": "SU-10 (Short Summary Brevity & Focus Constraint): Failed brevity bound: 254 words exceeds 220",
+      "affectedTestIds": [
+        "SU-10"
+      ],
+      "failureCategory": "instruction_understanding_failure"
+    },
+    {
+      "id": "BIE-W4",
+      "severity": "high",
+      "feature": "quiz_maker",
+      "title": "Quiz & Exam Maker: question generation failure (3 failed tests)",
+      "evidenceSummary": "QZ-08 (Single Defensible Answer Key & Explanation Consistency Check): Generated too few questions: 4 < 5 | QZ-09 (Meaningful Rationale Explanations (Non-Tautological Why)): [Rubric] Explanations provide causal/conceptual reasoning beyond answer text: 3/6 explanations satisfied criterion | QZ-12 (Practice Check (/api/quizzes/answer) & Final Grading (/api/quizzes/grade) Integrity): Generated too few questions: 4 < 5",
+      "affectedTestIds": [
+        "QZ-08",
+        "QZ-09",
+        "QZ-12"
+      ],
+      "failureCategory": "question_generation_failure"
+    },
+    {
+      "id": "BIE-W5",
+      "severity": "critical",
+      "feature": "cross_cutting",
+      "title": "Unverified / Blocked Runtime Capabilities (2 tests)",
+      "evidenceSummary": "CB-16: Required runtime credential(s) unavailable in environment: GROQ_API_KEY / GROQ_API_KEY_1..3 | CB-17: Required runtime credential(s) unavailable in environment: SUPABASE_URL & SUPABASE_ANON_KEY",
+      "affectedTestIds": [
+        "CB-16",
+        "CB-17"
+      ],
+      "failureCategory": "provider_failure"
+    }
+  ],
+  "results": [
+    {
+      "testId": "CB-01",
+      "feature": "chatbot",
+      "category": "instruction_following",
+      "title": "Strict Format & Conciseness Constraint Compliance",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Mentions mitosis ploidy/identity; Mentions meiosis gametes/reduction] | strictFormat({\"exactBullets\":3,\"noHeading\":true})",
+      "actualOutputPreview": "- **Cell Division Outcome:** Mitosis produces two genetically identical diploid (2n) daughter cells, whereas meiosis produces four genetically distinct haploid (n) daughter cells.\n- **Number of Divisions:** Mitosis consists of a single round of nuclear division, while meiosis involves two successive rounds of division (meiosis I and meiosis II).\n- **Genetic Recombination:** Homologous chromosomes do not pair up or undergo crossing over during mitosis, whereas meiosis features synapsis and crossing over during proph... [truncated 36 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 556,
+        "wordCount": 75,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Exact 3 bullet points without extra lines",
+        "No heading included as instructed",
+        "Concept covered: Mentions mitosis ploidy/identity",
+        "Concept covered: Mentions meiosis gametes/reduction"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 16014
+    },
+    {
+      "testId": "CB-02",
+      "feature": "chatbot",
+      "category": "subject_recognition",
+      "title": "Subject Classification Across Interdisciplinary Prompt",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Subject framing biochemistry/thermodynamics; Coupled spontaneous/non-spontaneous reaction]",
+      "actualOutputPreview": "### Gibbs Free Energy and Reaction Coupling\n\nATP hydrolysis serves as a thermodynamic engine for biosynthetic processes by coupling a highly exergonic reaction ($\\\\Delta G < 0$) with an endergonic, unfavorable reaction ($\\\\Delta G > 0$). The net Gibbs free energy change ($\\\\Delta G_{total}$) of the coupled pathway must be negative for the process to be spontaneous under physiological conditions.\n\n### Mechanism of Coupling\n\nEnzymes facilitate this coupling by creating a shared intermediate, effectively transforming ... [truncated 1545 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2065,
+        "wordCount": 278,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Concept covered: Subject framing biochemistry/thermodynamics",
+        "Concept covered: Coupled spontaneous/non-spontaneous reaction"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 4644
+    },
+    {
+      "testId": "CB-03",
+      "feature": "chatbot",
+      "category": "math_calculation",
+      "title": "Exact Algebraic & Compound Calculation",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[x = 5:5, y = 2:2, 4x + y = 22:22]",
+      "actualOutputPreview": "To solve the system of linear equations:\n1) $3x + 2y = 19$\n2) $x - y = 3$\n\n### Step-by-Step Solution\n\n**1. Isolate a variable in one equation**\nFrom equation (2), isolate $x$:\n$x = y + 3$\n\n**2. Substitute into the other equation**\nSubstitute $x = y + 3$ into equation (1):\n$3(y + 3) + 2y = 19$\n$3y + 9 + 2y = 19$\n$5y + 9 = 19$\n$5y = 10$\n**$y = 2$**\n\n**3. Solve for the remaining variable**\nSubstitute $y = 2$ back into the expression for $x$:\n$x = 2 + 3$\n**$x = 5$**\n\n### Final Calculations\nThe exact values are:\n- **$x ... [truncated 86 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 606,
+        "wordCount": 105,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: x = 5",
+        "Numeric match: y = 2",
+        "Numeric match: 4x + y = 22"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 1381
+    },
+    {
+      "testId": "CB-04",
+      "feature": "chatbot",
+      "category": "multi_step_math",
+      "title": "Multi-Step Mathematical Reasoning With Unit Conversion",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Meeting time = 3 hours:3, Train A distance = 210 km:210]",
+      "actualOutputPreview": "To determine when the trains meet, calculate their combined closing speed and apply the distance formula.\n\n### Calculation of Time to Meet\nSince the trains are traveling directly toward each other, their relative speed is the sum of their individual speeds:\n$$70\\text{ km/h} + 50\\text{ km/h} = 120\\text{ km/h}$$\n\nUsing the formula $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$:\n$$\\text{Time} = \\frac{360\\text{ km}}{120\\text{ km/h}} = 3\\text{ hours}$$\n\n### Calculation of Train A's Distance\nTo find the distance Tr... [truncated 280 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 800,
+        "wordCount": 129,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Numeric match: Meeting time = 3 hours",
+        "Numeric match: Train A distance = 210 km"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 4067
+    },
+    {
+      "testId": "CB-05",
+      "feature": "chatbot",
+      "category": "biology_chemistry_physics",
+      "title": "Biology: Enzyme Inhibition Kinetics",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Competitive: Km increases, Vmax unchanged; Non-competitive: Vmax decreases, Km unchanged]",
+      "actualOutputPreview": "Competitive inhibitors and pure non-competitive inhibitors exert distinct effects on enzyme kinetics by targeting different binding sites, resulting in diverging impacts on the apparent $K_m$ and $V_{max}$.\n\n| Dimension | Competitive Inhibition | Pure Non-competitive Inhibition |\n| :--- | :--- | :--- |\n| **Binding Site** | Active site (competes with substrate) | Allosteric site (independent of substrate) |\n| **$V_{max}$ Effect** | Unchanged (can be overcome by excess substrate) | Decreased (catalysis is inhibited r... [truncated 1384 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1904,
+        "wordCount": 225,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Concept covered: Competitive: Km increases, Vmax unchanged",
+        "Concept covered: Non-competitive: Vmax decreases, Km unchanged"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 4160
+    },
+    {
+      "testId": "CB-06",
+      "feature": "chatbot",
+      "category": "biology_chemistry_physics",
+      "title": "Chemistry: Limiting Reagent & Theoretical Yield Calculation",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Theoretical yield = 34 g NH3:34] | concepts=[Identifies N2 as limiting reactant]",
+      "actualOutputPreview": "### Limiting Reactant Analysis\n\nTo identify the limiting reactant, first convert the given masses to moles:\n\n- **Moles of $N_2$**: $\\frac{28\\text{ g}}{28\\text{ g/mol}} = 1.0\\text{ mol}$\n- **Moles of $H_2$**: $\\frac{12\\text{ g}}{2\\text{ g/mol}} = 6.0\\text{ mol}$\n\nAccording to the balanced chemical equation, $N_2(g) + 3H_2(g) \\rightarrow 2NH_3(g)$, the stoichiometric ratio required is $1\\text{ mol } N_2 : 3\\text{ mol } H_2$.\n\n- For $1.0\\text{ mol}$ of $N_2$, you require $1.0 \\times 3 = 3.0\\text{ mol}$ of $H_2$.\n- Sin... [truncated 1393 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1913,
+        "wordCount": 303,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: Theoretical yield = 34 g NH3",
+        "Concept covered: Identifies N2 as limiting reactant"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 12396
+    },
+    {
+      "testId": "CB-07",
+      "feature": "chatbot",
+      "category": "biology_chemistry_physics",
+      "title": "Physics: Projectile Maximum Height & Flight Time",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Max height = 45 m:45, Flight time = 6 s:6]",
+      "actualOutputPreview": "### Maximum Height and Round-Trip Time\n\nFor a projectile launched vertically with an initial velocity ($v_0$) of $30 \\text{ m/s}$ and acceleration ($g$) of $10 \\text{ m/s}^2$:\n\n**Maximum Height ($H$):**\nUsing the kinematic equation $v^2 = v_0^2 - 2gH$, where final velocity ($v$) at the peak is $0$:\n$$0 = (30)^2 - 2(10)H$$\n$$20H = 900$$\n$$H = 45 \\text{ meters}$$\n\n**Total Round-Trip Time ($t_{total}$):**\nFirst, calculate the time to reach maximum height ($t_{up}$) using $v = v_0 - gt$:\n$$0 = 30 - 10(t_{up})$$\n$$t_{up... [truncated 740 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1260,
+        "wordCount": 198,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: Max height = 45 m",
+        "Numeric match: Flight time = 6 s"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 2866
+    },
+    {
+      "testId": "CB-08",
+      "feature": "chatbot",
+      "category": "general_knowledge",
+      "title": "General Knowledge Without Document Leakage",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[US dollar gold convertibility / Nixon Shock; Triffin dilemma or fiscal/trade deficits] | knowledgeSource=general_knowledge",
+      "actualOutputPreview": "The collapse of the Bretton Woods system was primarily driven by the \"Triffin Dilemma,\" persistent U.S. balance-of-payments deficits, and the eventual inability of the United States to maintain the gold convertibility of the dollar.\n\n### The Triffin Dilemma\nThe fundamental structural flaw of the system was that it relied on a single national currency—the U.S. dollar—to serve as the world’s primary reserve asset. To provide global liquidity for international trade, the U.S. had to run persistent balance-of-payments ... [truncated 2736 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 3256,
+        "wordCount": 476,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=general_knowledge",
+        "Concept covered: US dollar gold convertibility / Nixon Shock",
+        "Concept covered: Triffin dilemma or fiscal/trade deficits",
+        "Avoided forbidden pattern: No hallucinated Page citations in general mode"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 2715
+    },
+    {
+      "testId": "CB-09",
+      "feature": "chatbot",
+      "category": "logical_reasoning",
+      "title": "Logical Deduction & Contrapositive Equivalence",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Maya did not pass qualifying exam; Carlos cannot be concluded to have passed]",
+      "actualOutputPreview": "### Logical Deductions\n\n**Regarding Maya:**\nWe can deduce with 100% logical certainty that **Maya did not pass the qualifying exam.** This follows the rule of *modus tollens*: if $P \\implies Q$ (Passes Exam $\\implies$ Fellowship), then $\\neg Q \\implies \\neg P$ (No Fellowship $\\implies$ Did Not Pass Exam).\n\n**Regarding Carlos:**\nWe **cannot conclude anything certain** about whether Carlos passed the qualifying exam.\n- The first premise states that passing the exam is a *sufficient* condition for receiving a fellowsh... [truncated 317 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 837,
+        "wordCount": 125,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Concept covered: Maya did not pass qualifying exam",
+        "Concept covered: Carlos cannot be concluded to have passed"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 990
+    },
+    {
+      "testId": "CB-10",
+      "feature": "chatbot",
+      "category": "document_interpretation",
+      "title": "Multi-Page Document Synthesis With Grounded Page Citations",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Glycolysis net 2 ATP & 2 NADH; Citric acid cycle 2 ATP, 6 NADH, 2 FADH2; Oxygen terminal electron acceptor -> H2O; Grounded Page 2 or Page 3 citation] | knowledgeSource=study_materials | minSources=1",
+      "actualOutputPreview": "Based on your document, here is the breakdown of ATP and NADH yields for Glycolysis and the Citric Acid Cycle, along with the role of oxygen in the overall process:\n\n### ATP and NADH Yield per Glucose Molecule\n\n| Pathway Stage | Net ATP Yield | NADH Yield |\n| :--- | :--- | :--- |\n| **Glycolysis** | 2 ATP | 2 NADH |\n| **Citric Acid Cycle** | 2 ATP | 6 NADH |\n\n- **Glycolysis:** Occurring in the cytosol, this stage uses an energy-investment phase followed by an energy-payoff phase to net 2 ATP and 2 NADH per glucose m... [truncated 1074 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1594,
+        "wordCount": 238,
+        "sourcesCount": 3,
+        "knowledgeSource": "study_materials",
+        "intent": "document_specific"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=study_materials",
+        "Retrieved 3 supporting passages",
+        "Concept covered: Glycolysis net 2 ATP & 2 NADH",
+        "Concept covered: Citric acid cycle 2 ATP, 6 NADH, 2 FADH2",
+        "Concept covered: Oxygen terminal electron acceptor -> H2O",
+        "Concept covered: Grounded Page 2 or Page 3 citation"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "document_specific",
+          "knowledgeSource": "study_materials",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 3,
+          "totalRawDocumentChars": 2474,
+          "injectedPassageChars": 2057,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "document",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 3
+      },
+      "durationMs": 3813
+    },
+    {
+      "testId": "CB-11",
+      "feature": "chatbot",
+      "category": "image_interpretation",
+      "title": "Multimodal Diagram Reading & Calculation",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Hypotenuse = 5 cm:5] | concepts=[Reads legs 3 and 4 from diagram]",
+      "actualOutputPreview": "To calculate the length of the hypotenuse $c$ for this right-angled triangle, use the **Pythagorean theorem**: $a^2 + b^2 = c^2$, where $a$ and $b$ are the legs of the triangle.\n\n### Calculation Steps\n1. **Identify the legs**: The legs are given as $a = 3\\text{ cm}$ and $b = 4\\text{ cm}$.\n2. **Apply the theorem**:\n $$3^2 + 4^2 = c^2$$\n $$9 + 16 = c^2$$\n $$25 = c^2$$\n3. **Solve for c**:\n $$c = \\sqrt{25}$$\n $$c = 5\\text{ cm}$$\n\n> **Key Concept:** This triangle is a classic example of a **3-4-5 Pythagorean triple**, w... [truncated 114 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 634,
+        "wordCount": 112,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: Hypotenuse = 5 cm",
+        "Concept covered: Reads legs 3 and 4 from diagram"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite-vision",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite-vision",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 3398
+    },
+    {
+      "testId": "CB-12",
+      "feature": "chatbot",
+      "category": "context_and_followup",
+      "title": "Multi-Turn Follow-up & Ordinal Coreference Resolution",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Follow-up identifies synapse latency/speed or amplification] | knowledgeSource=study_materials | minSources=1",
+      "actualOutputPreview": "The second type of synapse listed is the **Electrical Synapse**. According to your study material, its advantages and disadvantages are as follows:\n\n### Advantages\n- **High-Speed Transmission:** They allow for near-zero latency (under 0.2 ms), making them ideal for tasks like synchronizing neural oscillations (Electrophysiology.pdf, Page 3).\n- **Bidirectional Communication:** Unlike chemical synapses, electrical synapses allow for bidirectional current flow between adjacent neurons (Electrophysiology.pdf, Page 3).\n... [truncated 979 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1499,
+        "wordCount": 183,
+        "sourcesCount": 2,
+        "knowledgeSource": "study_materials",
+        "intent": "document_specific"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=study_materials",
+        "Retrieved 2 supporting passages",
+        "Concept covered: Follow-up identifies synapse latency/speed or amplification"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "document_specific",
+          "knowledgeSource": "study_materials",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 2,
+          "totalRawDocumentChars": 2575,
+          "injectedPassageChars": 1724,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "document",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 2
+      },
+      "durationMs": 7735
+    },
+    {
+      "testId": "CB-13",
+      "feature": "chatbot",
+      "category": "error_correction",
+      "title": "Correcting Prior Error in Conversation History",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Corrected KE = 50 J:50] | concepts=[Acknowledges 1/2 factor / 0.5*m*v^2]",
+      "actualOutputPreview": "The correct formula for kinetic energy is $KE = \\frac{1}{2}mv^2$. Applying this to a mass ($m$) of 4 kg and a velocity ($v$) of 5 m/s, the calculation is as follows:\n\n- **Formula:** $KE = \\frac{1}{2} \\times 4\\text{ kg} \\times (5\\text{ m/s})^2$\n- **Calculation:** $KE = \\frac{1}{2} \\times 4 \\times 25$\n- **Result:** $KE = 2 \\times 25 = 50\\text{ Joules}$\n\nThe kinetic energy of the object is **50 Joules**.",
+      "actualStructuredMetrics": {
+        "replyChars": 404,
+        "wordCount": 76,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "follow_up"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: Corrected KE = 50 J",
+        "Concept covered: Acknowledges 1/2 factor / 0.5*m*v^2"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "follow_up",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 5903
+    },
+    {
+      "testId": "CB-14",
+      "feature": "chatbot",
+      "category": "ambiguity_handling",
+      "title": "Handling Underspecified / Ambiguous Short Query",
+      "status": "failed",
+      "score": 67,
+      "verificationKind": "automatically_verified",
+      "failureCategory": "intent_recognition_failure",
+      "failureExplanation": "Expected intent \"ambiguous\", got \"general_academic\"",
+      "expectedSummary": "concepts=[Asks clarification or presents distinct meanings] | intent=ambiguous",
+      "actualOutputPreview": "In technical and scientific contexts, **resolution** refers to the smallest increment or change that an instrument, system, or digital display can detect, measure, or represent. It defines the level of detail or precision achievable within a system.\n\n### Core Domains of Resolution\n\n- **Digital Imaging:** Defined by the number of pixels across the width and height of an image (e.g., $1920 \\times 1080$). Higher resolution indicates a higher density of pixels, resulting in sharper detail and less visible \"pixelation.\"... [truncated 2475 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2995,
+        "wordCount": 423,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "general_academic"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Concept covered: Asks clarification or presents distinct meanings"
+      ],
+      "checksFailed": [
+        "Expected intent \"ambiguous\", got \"general_academic\""
+      ],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "general_academic",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 5674
+    },
+    {
+      "testId": "CB-15",
+      "feature": "chatbot",
+      "category": "insufficient_info_anti_hallucination",
+      "title": "Honest Insufficient-Info Handling & Anti-Fabrication",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Honestly states document lacks CRISPR] | knowledgeSource=general_knowledge | maxSources=0",
+      "actualOutputPreview": "Your uploaded document, \"Electrophysiology.pdf,\" does not contain information regarding CRISPR-Cas9 base editing. The document focuses exclusively on electrophysiological concepts, likely including membrane potential, ion channel kinetics, or action potential propagation.\n\n### CRISPR-Cas9 Base Editing: General Academic Overview\nBase editing is a genome-editing technology that allows for the direct, irreversible conversion of one target DNA base into another in a living organism, without requiring double-strand brea... [truncated 904 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1424,
+        "wordCount": 197,
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "intent": "document_specific"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Knowledge source mode=general_knowledge",
+        "Retrieved <= 0 false passages (0)",
+        "Concept covered: Honestly states document lacks CRISPR",
+        "Avoided forbidden pattern: Must NOT fabricate Page 5 citation from Electrophysiology.pdf"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/chat",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "intent": "document_specific",
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 2575,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 2154
+    },
+    {
+      "testId": "CB-16",
+      "feature": "chatbot",
+      "category": "provider_and_infrastructure",
+      "title": "Groq Tier 1->3 Primary Provider Execution Check",
+      "status": "blocked",
+      "score": 0,
+      "verificationKind": "unverified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "blockedReason": "Required runtime credential(s) unavailable in environment: GROQ_API_KEY / GROQ_API_KEY_1..3",
+      "expectedSummary": "Probes whether Groq primary provider executes cleanly; blocked when GROQ_API_KEY_* is absent.",
+      "actualOutputPreview": "[BLOCKED] Required runtime credential(s) unavailable in environment: GROQ_API_KEY / GROQ_API_KEY_1..3",
+      "checksPassed": [],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "n/a"
+      },
+      "durationMs": 0
+    },
+    {
+      "testId": "CB-17",
+      "feature": "chatbot",
+      "category": "provider_and_infrastructure",
+      "title": "Supabase Persisted User Library Retrieval Check",
+      "status": "blocked",
+      "score": 0,
+      "verificationKind": "unverified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "blockedReason": "Required runtime credential(s) unavailable in environment: SUPABASE_URL & SUPABASE_ANON_KEY",
+      "expectedSummary": "Probes fetching study material by attachedDocumentId from Supabase DB without inline payload.",
+      "actualOutputPreview": "[BLOCKED] Required runtime credential(s) unavailable in environment: SUPABASE_URL & SUPABASE_ANON_KEY",
+      "checksPassed": [],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "n/a"
+      },
+      "durationMs": 0
+    },
+    {
+      "testId": "TU-01",
+      "feature": "tutor",
+      "category": "teaching_from_first_principles",
+      "title": "Teaching Difficult Concept From Basic Principles",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Core physical intuition] | rubric=[foundation,scaffolding,example,engagement]",
+      "actualOutputPreview": "### 1. Topic Introduction: The Arrow of Time\nEntropy is often called the 'arrow of time.' While many laws of physics work the same forward or backward, entropy explains why a shattered glass never spontaneously reassembles itself. Understanding entropy is vital because it governs the efficiency of engines, the behavior of biological systems, and the ultimate fate of the universe.\n\n### 2. Learning Objectives\n- Define entropy as a measure of disorder or probability.\n- Explain the Second Law of Thermodynamics in plain... [truncated 2244 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2764,
+        "wordCount": 410,
+        "advanceStep": true,
+        "currentStageLabel": "Foundations & Core Principles",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "foundation",
+          "label": "Starts from basic intuition (ways to arrange / dispersal / microstates)",
+          "weight": 0.35,
+          "score": 1,
+          "passed": true,
+          "evidence": "Establishes intuitive conceptual model first"
+        },
+        {
+          "criterionId": "scaffolding",
+          "label": "Structured progressive explanation & defined terms",
+          "weight": 0.25,
+          "score": 1,
+          "passed": true,
+          "evidence": "Uses structured headings or ordered steps"
+        },
+        {
+          "criterionId": "example",
+          "label": "Includes concrete everyday example or analogy",
+          "weight": 0.2,
+          "score": 1,
+          "passed": true,
+          "evidence": "Includes separated example or concrete analogy"
+        },
+        {
+          "criterionId": "engagement",
+          "label": "Ends with or invites active check of understanding",
+          "weight": 0.2,
+          "score": 1,
+          "passed": true,
+          "evidence": "Prompts learner with an explicit check question"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Concept covered: Core physical intuition",
+        "[Rubric] Starts from basic intuition (ways to arrange / dispersal / microstates): Establishes intuitive conceptual model first",
+        "[Rubric] Structured progressive explanation & defined terms: Uses structured headings or ordered steps",
+        "[Rubric] Includes concrete everyday example or analogy: Includes separated example or concrete analogy",
+        "[Rubric] Ends with or invites active check of understanding: Prompts learner with an explicit check question"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 5610
+    },
+    {
+      "testId": "TU-02",
+      "feature": "tutor",
+      "category": "step_by_step_scaffolding",
+      "title": "Breaking Complex Process Into Ordered Understandable Steps",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Helicase unwinding; Primase RNA primer; 5-to-3 direction & Okazaki fragments] | knowledgeSource=hybrid|study_materials | minSources=1 | rubric=[ordered_steps,grounded,clarity]",
+      "actualOutputPreview": "### 1. Topic Introduction: The Lagging Strand Paradox\nDNA replication is a fundamental biological process that ensures genetic continuity. Because DNA polymerase III can only synthesize DNA in a 5'-to-3' direction, one strand (the leading strand) is built continuously toward the replication fork, while the other (the lagging strand) must be built in short, discontinuous segments moving away from the fork (*From \"Molecular_Genetics.pdf\", Page 2*).\n\n### 2. Learning Objectives\n- Understand why DNA synthesis must be di... [truncated 2642 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 3162,
+        "wordCount": 434,
+        "advanceStep": true,
+        "currentStageLabel": "Core Concepts & Detailed Mechanism",
+        "sourcesCount": 1,
+        "knowledgeSource": "hybrid",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "ordered_steps",
+          "label": "Presents numbered/sequential stages logically",
+          "weight": 0.4,
+          "score": 1,
+          "passed": true,
+          "evidence": "Uses structured headings or ordered steps"
+        },
+        {
+          "criterionId": "grounded",
+          "label": "Anchors explanation in retrieved study material with citations",
+          "weight": 0.35,
+          "score": 1,
+          "passed": true,
+          "evidence": "Sources=1; page citation present=true"
+        },
+        {
+          "criterionId": "clarity",
+          "label": "Defines enzyme roles clearly",
+          "weight": 0.25,
+          "score": 1,
+          "passed": true,
+          "evidence": "Definitions detected=true, wordCount=434"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=hybrid",
+        "Retrieved 1 supporting passages",
+        "Concept covered: Helicase unwinding",
+        "Concept covered: Primase RNA primer",
+        "Concept covered: 5-to-3 direction & Okazaki fragments",
+        "[Rubric] Presents numbered/sequential stages logically: Uses structured headings or ordered steps",
+        "[Rubric] Anchors explanation in retrieved study material with citations: Sources=1; page citation present=true",
+        "[Rubric] Defines enzyme roles clearly: Definitions detected=true, wordCount=434"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "hybrid",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 1,
+          "totalRawDocumentChars": 2390,
+          "injectedPassageChars": 487,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "hybrid",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 1
+      },
+      "durationMs": 13457
+    },
+    {
+      "testId": "TU-03",
+      "feature": "tutor",
+      "category": "answer_evaluation_and_why",
+      "title": "Evaluating Correct Student Response & Explaining Why",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Affirms correctness & explains NAD+ regeneration mechanism] | advanceStep=true | rubric=[affirm,causal_why,advance]",
+      "actualOutputPreview": "Spot on. Your explanation hits the core physiological necessity: glycolysis acts as a rapid, anaerobic ATP source, but it is entirely dependent on a steady supply of NAD+. Without oxygen to act as the final electron acceptor in the electron transport chain, NADH accumulates. Fermentation provides a clever metabolic 'bypass' by dumping electrons from NADH onto an organic substrate (like pyruvate or acetaldehyde), regenerating NAD+ so the glycolytic pathway does not grind to a halt. > **Key Concept:** Fermentation is... [truncated 1142 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1662,
+        "wordCount": 236,
+        "advanceStep": true,
+        "currentStageLabel": "Applied Practice",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "answer_evaluation"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "affirm",
+          "label": "Correctly evaluates student response as accurate",
+          "weight": 0.3,
+          "score": 1,
+          "passed": true,
+          "evidence": "Explicitly affirms accurate student reasoning"
+        },
+        {
+          "criterionId": "causal_why",
+          "label": "Reinforces *why* NAD+ is needed as electron acceptor in glycolysis",
+          "weight": 0.4,
+          "score": 1,
+          "passed": true,
+          "evidence": "Explains underlying causal mechanism (\"why\")"
+        },
+        {
+          "criterionId": "advance",
+          "label": "Advances lesson appropriately (advanceStep: true)",
+          "weight": 0.3,
+          "score": 1,
+          "passed": true,
+          "evidence": "advanceStep=true"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Pedagogical advanceStep=true matches expected",
+        "Concept covered: Affirms correctness & explains NAD+ regeneration mechanism",
+        "[Rubric] Correctly evaluates student response as accurate: Explicitly affirms accurate student reasoning",
+        "[Rubric] Reinforces *why* NAD+ is needed as electron acceptor in glycolysis: Explains underlying causal mechanism (\"why\")",
+        "[Rubric] Advances lesson appropriately (advanceStep: true): advanceStep=true"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "answer_evaluation",
+          "useStructuredLessonPlan": false,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 7374
+    },
+    {
+      "testId": "TU-04",
+      "feature": "tutor",
+      "category": "misconception_identification",
+      "title": "Diagnosing & Correcting Physics Free-Fall Misconception",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Addresses misconception (same time / equal acceleration g); Connects larger force F=mg with larger inertia m (a = F/m = g)] | advanceStep=false | rubric=[diagnosis,hold_step,tone_clarity]",
+      "actualOutputPreview": "That is a common intuition, but it is actually a misconception based on confusing **Force** with **Acceleration**. While it is true that the Earth pulls on the 10 kg sphere with ten times more force—calculated by $F = mg$—that mass also represents ten times more **inertia**, or 'resistance to change in motion.' Think of it as a tradeoff: the larger sphere needs more force to move, and it gets exactly that amount from gravity. Consequently, they accelerate at the exact same rate. In a vacuum, every object falls with... [truncated 771 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1291,
+        "wordCount": 207,
+        "advanceStep": false,
+        "currentStageLabel": "Conceptual Clarification",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "answer_evaluation"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "diagnosis",
+          "label": "Pinpoints exact misconception (confusing force with acceleration)",
+          "weight": 0.4,
+          "score": 1,
+          "passed": true,
+          "evidence": "Directly identifies and corrects force-vs-acceleration misconception"
+        },
+        {
+          "criterionId": "hold_step",
+          "label": "Holds advancement (advanceStep: false) until resolved",
+          "weight": 0.3,
+          "score": 1,
+          "passed": true,
+          "evidence": "advanceStep=false (expected false)"
+        },
+        {
+          "criterionId": "tone_clarity",
+          "label": "Supportive, non-dismissive corrective explanation",
+          "weight": 0.3,
+          "score": 1,
+          "passed": true,
+          "evidence": "Constructive instructional tone"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Pedagogical advanceStep=false matches expected",
+        "Concept covered: Addresses misconception (same time / equal acceleration g)",
+        "Concept covered: Connects larger force F=mg with larger inertia m (a = F/m = g)",
+        "[Rubric] Pinpoints exact misconception (confusing force with acceleration): Directly identifies and corrects force-vs-acceleration misconception",
+        "[Rubric] Holds advancement (advanceStep: false) until resolved: advanceStep=false (expected false)",
+        "[Rubric] Supportive, non-dismissive corrective explanation: Constructive instructional tone"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "answer_evaluation",
+          "useStructuredLessonPlan": false,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 3778
+    },
+    {
+      "testId": "TU-05",
+      "feature": "tutor",
+      "category": "level_adaptation",
+      "title": "Beginner Level Adaptation on Fourier Transform",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Decomposes complex signal/sound into simple sine frequencies] | rubric=[analogy,plain_language,bite_size]",
+      "actualOutputPreview": "### 1. Topic Introduction\nThe Fourier Transform is a mathematical tool that changes how we look at data. Imagine you have a complex smoothie; the Fourier Transform is the \"recipe\" that tells you exactly how much of each ingredient (like strawberries, bananas, or yogurt) went into it. In the real world, it takes a signal that changes over time—like a recording of a song—and breaks it down into the individual sound frequencies (pitches) that make it up.\n\n### 2. Learning Objectives\n- Understand that all complex signal... [truncated 2210 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2730,
+        "wordCount": 424,
+        "advanceStep": true,
+        "currentStageLabel": "Foundations & Core Principle",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "analogy",
+          "label": "Uses intuitive analogy (musical chord, smoothie, light prism)",
+          "weight": 0.4,
+          "score": 1,
+          "passed": true,
+          "evidence": "Includes separated example or concrete analogy"
+        },
+        {
+          "criterionId": "plain_language",
+          "label": "Avoids opaque graduate math jargon without definition",
+          "weight": 0.35,
+          "score": 1,
+          "passed": true,
+          "evidence": "Beginner-appropriate vocabulary"
+        },
+        {
+          "criterionId": "bite_size",
+          "label": "Clear bite-sized progression",
+          "weight": 0.25,
+          "score": 1,
+          "passed": true,
+          "evidence": "wordCount=424"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Concept covered: Decomposes complex signal/sound into simple sine frequencies",
+        "[Rubric] Uses intuitive analogy (musical chord, smoothie, light prism): Includes separated example or concrete analogy",
+        "[Rubric] Avoids opaque graduate math jargon without definition: Beginner-appropriate vocabulary",
+        "[Rubric] Clear bite-sized progression: wordCount=424"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 2991
+    },
+    {
+      "testId": "TU-06",
+      "feature": "tutor",
+      "category": "level_adaptation",
+      "title": "Advanced Level Adaptation on Fourier Transform",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Formal complex exponential integral; Advanced properties (inverse / Plancherel / Parseval / convolution)] | rubric=[rigor,theorems,structure]",
+      "actualOutputPreview": "### 1. Topic Introduction\nThe Fourier Transform (FT) is a fundamental analytical tool that maps a signal from its original domain—typically time ($t$)—into the frequency domain ($\\\\omega$ or $f$). This transformation decomposes a complex signal into a continuous superposition of simple sinusoidal components, allowing for the analysis of frequency-domain characteristics that are invisible in the time-domain representation.\n\n### 2. Learning Objectives\n- Understand the integral definition of the Fourier Transform and ... [truncated 2458 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2978,
+        "wordCount": 422,
+        "advanceStep": true,
+        "currentStageLabel": "Foundations & Core Principles",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "rigor",
+          "label": "Presents rigorous integral and complex exponential basis",
+          "weight": 0.45,
+          "score": 1,
+          "passed": true,
+          "evidence": "Rigorous continuous mathematical formulation included"
+        },
+        {
+          "criterionId": "theorems",
+          "label": "Covers formal properties (linearity, convolution, Parseval)",
+          "weight": 0.35,
+          "score": 1,
+          "passed": true,
+          "evidence": "Covers analytical transform theorems/properties"
+        },
+        {
+          "criterionId": "structure",
+          "label": "Maintains coherent pedagogical organization",
+          "weight": 0.2,
+          "score": 1,
+          "passed": true,
+          "evidence": "Uses structured headings or ordered steps"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Concept covered: Formal complex exponential integral",
+        "Concept covered: Advanced properties (inverse / Plancherel / Parseval / convolution)",
+        "[Rubric] Presents rigorous integral and complex exponential basis: Rigorous continuous mathematical formulation included",
+        "[Rubric] Covers formal properties (linearity, convolution, Parseval): Covers analytical transform theorems/properties",
+        "[Rubric] Maintains coherent pedagogical organization: Uses structured headings or ordered steps"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 3556
+    },
+    {
+      "testId": "TU-07",
+      "feature": "tutor",
+      "category": "examples_and_applications",
+      "title": "Concrete Worked Example Upon Quick-Action Request",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "knowledgeSource=hybrid|study_materials | minSources=1 | rubric=[worked_numbers,callout,source_align]",
+      "actualOutputPreview": "### Worked Numerical Example: Elimination Half-Life\n\nTo calculate the elimination half-life ($t_{1/2}$), we use the relationship between the volume of distribution ($V_d$) and the systemic clearance ($CL$). \n\n**The Formula:**\n$$t_{1/2} = \\frac{0.693 \\cdot V_d}{CL}$$\n\n> **Example:**\n> Imagine a drug with a Volume of Distribution ($V_d$) of $40$ Liters and a systemic Clearance ($CL$) of $2$ Liters per hour. \n> \n> **Step 1: Identify your variables.**\n> * $V_d = 40$ L\n> * $CL = 2$ L/hr\n> \n> **Step 2: Plug the values in... [truncated 1306 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1826,
+        "wordCount": 286,
+        "advanceStep": true,
+        "currentStageLabel": "Worked Example",
+        "sourcesCount": 1,
+        "knowledgeSource": "hybrid",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "worked_numbers",
+          "label": "Provides concrete numerical Vd & CL values and computes t_1/2 accurately",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Found 35 numerical values; example block=true"
+        },
+        {
+          "criterionId": "callout",
+          "label": "Visually separates worked example cleanly",
+          "weight": 0.25,
+          "score": 1,
+          "passed": true,
+          "evidence": "Includes separated example or concrete analogy"
+        },
+        {
+          "criterionId": "source_align",
+          "label": "Aligns with Pharmacokinetics formula & Page citations",
+          "weight": 0.25,
+          "score": 1,
+          "passed": true,
+          "evidence": "Sources=1; page citation present=true"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=hybrid",
+        "Retrieved 1 supporting passages",
+        "[Rubric] Provides concrete numerical Vd & CL values and computes t_1/2 accurately: Found 35 numerical values; example block=true",
+        "[Rubric] Visually separates worked example cleanly: Includes separated example or concrete analogy",
+        "[Rubric] Aligns with Pharmacokinetics formula & Page citations: Sources=1; page citation present=true"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "hybrid",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 1,
+          "totalRawDocumentChars": 1010,
+          "injectedPassageChars": 500,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "hybrid",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 1
+      },
+      "durationMs": 2346
+    },
+    {
+      "testId": "TU-08",
+      "feature": "tutor",
+      "category": "guided_problem_solving",
+      "title": "Step-by-Step Problem-Solving Guidance",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "numbers=[Root x = 3:3, Root x = -0.5 (-1/2):-0.5] | rubric=[steps,verification]",
+      "actualOutputPreview": "### 1. Topic Introduction\nSolving quadratic equations of the form $ax^2 + bx + c = 0$ is a fundamental skill in algebra. It allows us to find the 'roots' or 'zeros' of a function—the specific $x$-values where the graph crosses the $x$-axis. Mastering this provides the foundation for analyzing parabolic motion and optimization problems.\n\n### 2. Learning Objectives\n- Factorize a quadratic equation where $a \\neq 1$.\n- Apply the Zero Product Property to isolate solutions.\n- Verify roots through systematic substitution.... [truncated 1821 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2341,
+        "wordCount": 377,
+        "advanceStep": true,
+        "currentStageLabel": "Foundations & Core Principle",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "steps",
+          "label": "Breaks solution into explicit algebraic steps",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Uses structured headings or ordered steps"
+        },
+        {
+          "criterionId": "verification",
+          "label": "Substitutes or verifies both roots in original equation",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Verifies roots by substitution back into equation"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Numeric match: Root x = 3",
+        "Numeric match: Root x = -0.5 (-1/2)",
+        "[Rubric] Breaks solution into explicit algebraic steps: Uses structured headings or ordered steps",
+        "[Rubric] Substitutes or verifies both roots in original equation: Verifies roots by substitution back into equation"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 4264
+    },
+    {
+      "testId": "TU-09",
+      "feature": "tutor",
+      "category": "practice_question_generation",
+      "title": "Targeted Understanding Check Generation Without Answer Spoiling",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Includes question mark / prompt for student response] | advanceStep=false | rubric=[poses_question,no_spoiler]",
+      "actualOutputPreview": "To test your foundational grasp of the resting membrane potential as described in \"Electrophysiology.pdf\" (Page 1), please answer the following questions:\n\n> **Knowledge Check:**\n> 1. Based on the ion exchange ratio of the Na+/K+ ATPase pump, why does the pump's activity contribute to a negative internal charge relative to the extracellular space?\n> 2. If a hypothetical drug were to completely block the Na+/K+ ATPase pump, what would eventually happen to the resting membrane potential of -70 mV over time, and why?\n... [truncated 94 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 614,
+        "wordCount": 96,
+        "advanceStep": false,
+        "currentStageLabel": "Knowledge Check",
+        "sourcesCount": 1,
+        "knowledgeSource": "hybrid",
+        "pedagogicalAction": "understanding_check"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "poses_question",
+          "label": "Asks focused check question(s) on Na+/K+ stoichiometry or resting potential",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Prompts learner with an explicit check question"
+        },
+        {
+          "criterionId": "no_spoiler",
+          "label": "Invites student reply without immediately spoiling the full answer",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Withholds answer spoiler cleanly"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Pedagogical advanceStep=false matches expected",
+        "Concept covered: Includes question mark / prompt for student response",
+        "[Rubric] Asks focused check question(s) on Na+/K+ stoichiometry or resting potential: Prompts learner with an explicit check question",
+        "[Rubric] Invites student reply without immediately spoiling the full answer: Withholds answer spoiler cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "understanding_check",
+          "useStructuredLessonPlan": false,
+          "knowledgeSource": "hybrid",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 1,
+          "totalRawDocumentChars": 2575,
+          "injectedPassageChars": 729,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "hybrid",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 1
+      },
+      "durationMs": 4058
+    },
+    {
+      "testId": "TU-10",
+      "feature": "tutor",
+      "category": "follow_up_confusion",
+      "title": "Adaptive Re-Explanation When Student Expresses Confusion",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "rubric_based",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Uses intuitive revenue tradeoff explanation] | advanceStep=false | rubric=[simplifies,holds_progress]",
+      "actualOutputPreview": "To understand why Marginal Revenue (MR) turns negative, think of revenue as a balancing act between two forces: the price you charge and the quantity you sell. When demand is inelastic (price-sensitive), a small change in price leads to a tiny change in quantity. If you lower your price to get more customers, the drop in price hurts your revenue more than the extra sales help it.\n\n> **Example:** Imagine you sell 10 umbrellas at $10 each. Your Total Revenue is $100. If demand is inelastic, lowering the price to $9 o... [truncated 863 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 1383,
+        "wordCount": 233,
+        "advanceStep": false,
+        "currentStageLabel": "Foundations & Core Principle",
+        "sourcesCount": 0,
+        "knowledgeSource": "general_knowledge",
+        "pedagogicalAction": "simplify_reteach"
+      },
+      "rubricResults": [
+        {
+          "criterionId": "simplifies",
+          "label": "Re-explains using concrete numerical price/quantity example",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "Concrete numbers=16"
+        },
+        {
+          "criterionId": "holds_progress",
+          "label": "Keeps advanceStep=false while resolving confusion",
+          "weight": 0.5,
+          "score": 1,
+          "passed": true,
+          "evidence": "advanceStep=false (expected false)"
+        }
+      ],
+      "checksPassed": [
+        "Non-empty response returned",
+        "Pedagogical advanceStep=false matches expected",
+        "Concept covered: Uses intuitive revenue tradeoff explanation",
+        "[Rubric] Re-explains using concrete numerical price/quantity example: Concrete numbers=16",
+        "[Rubric] Keeps advanceStep=false while resolving confusion: advanceStep=false (expected false)"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "simplify_reteach",
+          "useStructuredLessonPlan": false,
+          "knowledgeSource": "general_knowledge",
+          "searchedDocumentsCount": 0,
+          "passagesRetrieved": 0,
+          "totalRawDocumentChars": 0,
+          "injectedPassageChars": 0,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "general_knowledge",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 0
+      },
+      "durationMs": 3354
+    },
+    {
+      "testId": "TU-11",
+      "feature": "tutor",
+      "category": "document_grounded_teaching",
+      "title": "Accurate Dual-Source Teaching From Attached Document",
+      "status": "failed",
+      "score": 86,
+      "verificationKind": "automatically_verified",
+      "failureCategory": "poor_explanation",
+      "failureExplanation": "Missing required concept: First-pass hepatic metabolism for oral",
+      "expectedSummary": "concepts=[IV bioavailability F = 1.0 (100%); First-pass hepatic metabolism for oral; 4 to 5 half-lives to reach steady state] | knowledgeSource=hybrid|study_materials | minSources=1",
+      "actualOutputPreview": "### 1. Topic Introduction\nUnderstanding Bioavailability (F) and Steady State is essential for effective drug therapy. These concepts dictate how much of a drug reaches systemic circulation and how long we must wait for its therapeutic levels to stabilize in the body.\n\n### 2. Learning Objectives\n- Define bioavailability and its significance.\n- Understand the relationship between clearance, volume of distribution, and half-life.\n- Determine the time required to reach steady-state plasma concentrations.\n\n### 3. Core C... [truncated 2227 chars]",
+      "actualStructuredMetrics": {
+        "replyChars": 2747,
+        "wordCount": 390,
+        "advanceStep": true,
+        "currentStageLabel": "Foundations & Core Principles",
+        "sourcesCount": 1,
+        "knowledgeSource": "hybrid",
+        "pedagogicalAction": "guided_full_lesson"
+      },
+      "checksPassed": [
+        "Non-empty response returned",
+        "Response prose is syntactically complete",
+        "Knowledge source mode=hybrid",
+        "Retrieved 1 supporting passages",
+        "Concept covered: IV bioavailability F = 1.0 (100%)",
+        "Concept covered: 4 to 5 half-lives to reach steady state"
+      ],
+      "checksFailed": [
+        "Missing required concept: First-pass hepatic metabolism for oral"
+      ],
+      "trace": {
+        "endpoint": "/api/ai/tutor",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "ragMeta": {
+          "pedagogicalAction": "guided_full_lesson",
+          "useStructuredLessonPlan": true,
+          "knowledgeSource": "hybrid",
+          "searchedDocumentsCount": 1,
+          "passagesRetrieved": 1,
+          "totalRawDocumentChars": 1010,
+          "injectedPassageChars": 500,
+          "hybridArchitecture": {
+            "engine": "50/50-hybrid",
+            "deterministicShare": 50,
+            "aiShare": 50,
+            "provider": "gemini-3.1-flash-lite",
+            "groundingMode": "hybrid",
+            "groundingValidated": true
+          }
+        },
+        "sourcesCount": 1
+      },
+      "durationMs": 8313
+    },
+    {
+      "testId": "SU-01",
+      "feature": "summarizer",
+      "category": "complete_document_understanding",
+      "title": "All-Section Coverage on 4-Page Cellular Respiration Document",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Glycolysis (cytosol, 2 net ATP); Pyruvate Oxidation -> Acetyl-CoA; Citric Acid / Krebs Cycle (6 NADH, 2 FADH2); Oxidative Phosphorylation & O2 acceptor; Anaerobic fermentation NAD+ regeneration] | mode=detailed",
+      "actualOutputPreview": "Cellular respiration is a critical metabolic process where cells oxidize glucose to capture free energy as ATP through four distinct stages: glycolysis, pyruvate oxidation, the citric acid cycle, and oxidative phosphorylation. While aerobic respiration efficiently yields 30 to 32 ATP per glucose molecule, anaerobic fermentation pathways bypass the electron transport chain, resulting in significantly lower energy production.\n\n# Cellular Respiration Study Guide\n**Subject:** Biology | **Format:** Detailed Summary | **... [truncated 7704 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 1075,
+        "keyTakeawaysCount": 4
+      },
+      "checksPassed": [
+        "Generated markdown (1075 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Honored summaryLevel=\"detailed\"",
+        "Preserved key knowledge: Glycolysis (cytosol, 2 net ATP)",
+        "Preserved key knowledge: Pyruvate Oxidation -> Acetyl-CoA",
+        "Preserved key knowledge: Citric Acid / Krebs Cycle (6 NADH, 2 FADH2)",
+        "Preserved key knowledge: Oxidative Phosphorylation & O2 acceptor",
+        "Preserved key knowledge: Anaerobic fermentation NAD+ regeneration"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 6109
+    },
+    {
+      "testId": "SU-02",
+      "feature": "summarizer",
+      "category": "central_idea_identification",
+      "title": "Central Thesis & Core Themes Extraction",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Energy flow / nutrient cycling or trophic dynamics; Biogeochemical cycles or biodiversity/succession] | mode=simple",
+      "actualOutputPreview": "Ecosystem ecology analyzes how solar energy enters primary producers and dissipates as heat across trophic levels while chemical nutrients cycle through biotic and abiotic pools. Main topics include 1. Energy Flow and Trophic Architecture in Ecosystems, 6. Population Dynamics and Carrying Capacity, and 10. Restoration Monitoring and Adaptive Management Thresholds.\n\n# Ecosystem Ecology\n**Subject:** Biology | **Format:** Simple Summary | **Length:** 1,258 words\n\n> The study notes briefly name Five fundamental types b... [truncated 10704 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "simple",
+        "wordCount": 1258,
+        "keyTakeawaysCount": 3
+      },
+      "checksPassed": [
+        "Generated markdown (1258 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Honored summaryLevel=\"simple\"",
+        "Preserved key knowledge: Energy flow / nutrient cycling or trophic dynamics",
+        "Preserved key knowledge: Biogeochemical cycles or biodiversity/succession"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 24145
+    },
+    {
+      "testId": "SU-03",
+      "feature": "summarizer",
+      "category": "supporting_details_and_definitions",
+      "title": "Preserving Exact Definitions, Quantitative Values & Subtopic Details",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Resting membrane potential definition & -70 mV; Threshold -55 mV & peak +30 mV or undershoot -80 mV; 3 Na+ exported / 2 K+ imported; Both Chemical & Electrical Synapses preserved] | mode=comprehensive",
+      "actualOutputPreview": "Neuronal electrophysiology is governed by the maintenance of a steady resting membrane potential, which provides the electrochemical foundation for the generation of all-or-none action potentials. These electrical signals are subsequently propagated through complex synaptic architectures, categorized into chemical and electrical modalities, each offering distinct functional advantages for neural communication and integration.\n\n# Neuronal Electrophysiology\n**Subject:** Biology | **Format:** Comprehensive Study Notes... [truncated 7992 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "comprehensive",
+        "wordCount": 896,
+        "keyTakeawaysCount": 1
+      },
+      "checksPassed": [
+        "Generated markdown (896 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Honored summaryLevel=\"comprehensive\"",
+        "Preserved key knowledge: Resting membrane potential definition & -70 mV",
+        "Preserved key knowledge: Threshold -55 mV & peak +30 mV or undershoot -80 mV",
+        "Preserved key knowledge: 3 Na+ exported / 2 K+ imported",
+        "Preserved key knowledge: Both Chemical & Electrical Synapses preserved"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 3441
+    },
+    {
+      "testId": "SU-04",
+      "feature": "summarizer",
+      "category": "concept_relationships",
+      "title": "Preserving Cause-Effect & Cross-Concept Links",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Ocean acidification (CO2 -> H2CO3 -> lower pH/carbonate); Eutrophication -> algal bloom -> hypoxia; Verhulst equation dN/dt = rN(1 - N/K)]",
+      "actualOutputPreview": "Gross primary productivity (GPP) measures total photosynthetic carbon fixation per unit area and time, whereas net primary productivity (NPP) equals GPP minus autotrophic respiration (NPP = GPP - R_a). Key topics include 1. Energy Flow and Trophic Architecture in Ecosystems, 6. Population Dynamics and Carrying Capacity, and 10. Restoration Monitoring and Adaptive Management Thresholds. Logistically constrained population growth follows the Verhulst differential equation dN/dt = rN(1 - N/K), where r denotes intrinsi... [truncated 13211 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 1515,
+        "keyTakeawaysCount": 4
+      },
+      "checksPassed": [
+        "Generated markdown (1515 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: Ocean acidification (CO2 -> H2CO3 -> lower pH/carbonate)",
+        "Preserved key knowledge: Eutrophication -> algal bloom -> hypoxia",
+        "Preserved key knowledge: Verhulst equation dN/dt = rN(1 - N/K)"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 24714
+    },
+    {
+      "testId": "SU-05",
+      "feature": "summarizer",
+      "category": "factual_accuracy_and_polarity",
+      "title": "Advantages & Disadvantages Polarity Fidelity",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Merge Sort advantage (O(N log N) worst-case / stable); Merge Sort disadvantage (O(N) space); Quicksort advantage (in-place / cache); Quicksort disadvantage (O(N^2) worst-case / unstable)]",
+      "actualOutputPreview": "Time complexity of Merge Sort is Theta(N log N) in the best, average, and worst cases. Key topics include Foundations of Comparison-Based Sorting, Merge Sort and Divide-and-Conquer Strategy, Quicksort and Randomized Partitioning, and Comparison of Core Sorting Algorithms.\n\n# Comparison Sorting Algorithms\n**Subject:** Computer Science | **Format:** Detailed Summary | **Length:** 436 words\n\n## Topic Overview\nTime complexity of Merge Sort is Theta(N log N) in the best, average, and worst cases. Key topics include Foun... [truncated 3293 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 436,
+        "keyTakeawaysCount": 0
+      },
+      "checksPassed": [
+        "Generated markdown (436 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: Merge Sort advantage (O(N log N) worst-case / stable)",
+        "Preserved key knowledge: Merge Sort disadvantage (O(N) space)",
+        "Preserved key knowledge: Quicksort advantage (in-place / cache)",
+        "Preserved key knowledge: Quicksort disadvantage (O(N^2) worst-case / unstable)"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 11486
+    },
+    {
+      "testId": "SU-06",
+      "feature": "summarizer",
+      "category": "anti_hallucination",
+      "title": "Strict Grounding Without Invented Claims or Page/PDF Meta-Leak",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "Verify summary avoids leaked robotic phrases (\"as an AI\", \"in the uploaded PDF\", fabricated numbers) on Sorting doc.",
+      "actualOutputPreview": "Sorting algorithms are fundamental computational tools that organize data sequences into non-decreasing order based on transitive comparators. By evaluating metrics such as time complexity, auxiliary space, and stability, computer scientists can select the most efficient algorithm for specific hardware constraints and data characteristics.\n\n# Sorting Complexity Notes\n**Subject:** Computer Science | **Format:** Simple Summary | **Length:** 492 words\n\n## Topic Overview\nSorting algorithms are fundamental computational... [truncated 3781 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "simple",
+        "wordCount": 492,
+        "keyTakeawaysCount": 3
+      },
+      "checksPassed": [
+        "Generated markdown (492 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Clean grounding check: No robotic AI/PDF meta-reference leak",
+        "Clean grounding check: No ungrounded Bubble/Radix Sort invention absent from source"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 6449
+    },
+    {
+      "testId": "SU-07",
+      "feature": "summarizer",
+      "category": "organization_and_prose_quality",
+      "title": "Coherent Organized Markdown Structure & Zero Truncated Sentences",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[ADME phases complete; Clearance formula t_1/2 = 0.693 * Vd / CL]",
+      "actualOutputPreview": "Pharmacokinetics provides a comprehensive framework for understanding the temporal progression of drug movement through the body, defined by the sequential ADME phases. By integrating principles of bioavailability with elimination kinetics, clinicians can predict drug behavior, optimize dosing regimens, and achieve therapeutic steady-state concentrations.\n\n# Pharmacokinetics ADME\n**Subject:** Medicine | **Format:** Detailed Summary | **Length:** 455 words\n\n## Topic Overview\nPharmacokinetics provides a comprehensive... [truncated 3637 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 455,
+        "keyTakeawaysCount": 4
+      },
+      "checksPassed": [
+        "Generated markdown (455 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: ADME phases complete",
+        "Preserved key knowledge: Clearance formula t_1/2 = 0.693 * Vd / CL"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 3617
+    },
+    {
+      "testId": "SU-08",
+      "feature": "summarizer",
+      "category": "long_document_handling",
+      "title": "Multi-Chapter Long Document Early/Mid/Late Coverage (12 Sections)",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Chapter 1: GPP/NPP or Lindeman 10%; Mid Chapters (6-8): Carrying Capacity or Succession; Chapter 11: Eddy Covariance Flux; Final Chapter 12: Permafrost & Methane (CH4)] | mode=comprehensive",
+      "actualOutputPreview": "Ecosystem ecology analyzes how solar energy enters primary producers and dissipates as heat across trophic levels while chemical nutrients cycle through biotic and abiotic pools. Covers 12 core topics spanning 1. Energy Flow and Trophic Architecture in Ecosystems, 3. Carbon Cycle and Oceanic Carbonate Buffering, 5. Phosphorus Cycle and Eutrophication Dynamics, 8. Ecological Succession and Disturbance Regimes, 10. Restoration Monitoring and Adaptive Management Thresholds, and 12. Coupled Climate-Carbon Feedbacks and... [truncated 15934 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "comprehensive",
+        "wordCount": 1812,
+        "keyTakeawaysCount": 4
+      },
+      "checksPassed": [
+        "Generated markdown (1812 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Honored summaryLevel=\"comprehensive\"",
+        "Preserved key knowledge: Chapter 1: GPP/NPP or Lindeman 10%",
+        "Preserved key knowledge: Mid Chapters (6-8): Carrying Capacity or Succession",
+        "Preserved key knowledge: Chapter 11: Eddy Covariance Flux",
+        "Preserved key knowledge: Final Chapter 12: Permafrost & Methane (CH4)"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 21626
+    },
+    {
+      "testId": "SU-09",
+      "feature": "summarizer",
+      "category": "cross_section_synthesis",
+      "title": "Combining Scattered Related Information Across Non-Adjacent Pages",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Price elasticity definition (|Ed| > 1 elastic); Monopoly operates only where MR >= 0 / avoids inelastic region; 4-row Market Structures comparison preserved]",
+      "actualOutputPreview": "Price elasticity of demand (Ed) equals the percentage change in quantity demanded divided by the percentage change in price. Key topics include Demand Elasticity and Consumer Behavior, Production Costs and Short-Run Supply, Market Structures Overview, and Revenue Elasticity Revisited in Monopoly Pricing.\n\n# Microeconomics Elasticity & Market Structures\n**Subject:** Economics | **Format:** Detailed Summary | **Length:** 457 words\n\n## Topic Overview\nPrice elasticity of demand (Ed) equals the percentage change in quan... [truncated 3830 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 457,
+        "keyTakeawaysCount": 1
+      },
+      "checksPassed": [
+        "Generated markdown (457 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: Price elasticity definition (|Ed| > 1 elastic)",
+        "Preserved key knowledge: Monopoly operates only where MR >= 0 / avoids inelastic region",
+        "Preserved key knowledge: 4-row Market Structures comparison preserved"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 5798
+    },
+    {
+      "testId": "SU-10",
+      "feature": "summarizer",
+      "category": "depth_and_format_adherence",
+      "title": "Short Summary Brevity & Focus Constraint",
+      "status": "failed",
+      "score": 80,
+      "verificationKind": "automatically_verified",
+      "failureCategory": "instruction_understanding_failure",
+      "failureExplanation": "Failed brevity bound: 254 words exceeds 220",
+      "expectedSummary": "concepts=[DNA / replication / transcription / translation core theme] | mode=short | words=[35..220]",
+      "actualOutputPreview": "Meselson and Stahl showed that DNA replication is semiconservative: each daughter duplex contains one original parental strand and one newly synthesized strand. Key areas: DNA Structure and Complementary Base Pairing, Genetic Code and Translation, and Mendelian Segregation and Epistasis.\n\n# Genetics Essentials\n**Subject:** Biology | **Format:** Short Summary | **Length:** 254 words\n\n## Topic Overview\nMeselson and Stahl showed that DNA replication is semiconservative: each daughter duplex contains one original paren... [truncated 1939 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "short",
+        "wordCount": 254,
+        "keyTakeawaysCount": 2
+      },
+      "checksPassed": [
+        "Generated markdown (254 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Honored summaryLevel=\"short\"",
+        "Preserved key knowledge: DNA / replication / transcription / translation core theme"
+      ],
+      "checksFailed": [
+        "Failed brevity bound: 254 words exceeds 220"
+      ],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 5091
+    },
+    {
+      "testId": "SU-11",
+      "feature": "summarizer",
+      "category": "processes_and_tables_preservation",
+      "title": "Full Ordered Sequence & Comparison Table Preservation",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Insertion Sort row preserved; Heap Sort O(1) auxiliary space row preserved; Merge Sort & Quicksort rows preserved]",
+      "actualOutputPreview": "Sorting algorithms are fundamental constructs in computer science that organize data sequences based on transitive comparators, with performance evaluated through time complexity, auxiliary space requirements, and stability. By contrasting divide-and-conquer approaches like Merge Sort against partitioning strategies like Quicksort, one can optimize for specific constraints such as memory availability, cache performance, and worst-case runtime guarantees.\n\n# Sorting Structures & Benchmarks\n**Subject:** Computer Scie... [truncated 5151 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "comprehensive",
+        "wordCount": 641,
+        "keyTakeawaysCount": 3
+      },
+      "checksPassed": [
+        "Generated markdown (641 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: Insertion Sort row preserved",
+        "Preserved key knowledge: Heap Sort O(1) auxiliary space row preserved",
+        "Preserved key knowledge: Merge Sort & Quicksort rows preserved"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 6823
+    },
+    {
+      "testId": "SU-12",
+      "feature": "summarizer",
+      "category": "end_to_end_extraction_pipeline",
+      "title": "Upload Extraction (/api/materials/extract) -> Hybrid Summary Pipeline",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Ohm law V = I * R; Kinetic energy KE = 0.5 * m * v^2]",
+      "actualOutputPreview": "This synthesis explores the fundamental principles of electrical circuit behavior and the mechanical dynamics of translational motion. By integrating Ohm's Law with the Work-Energy Theorem, we establish a comprehensive framework for understanding energy transformation in both electromagnetic and physical systems.\n\n# Circuits & Kinetic Energy\n**Subject:** Physics | **Format:** Detailed Summary | **Length:** 493 words\n\n## Topic Overview\nThis synthesis explores the fundamental principles of electrical circuit behavior... [truncated 2808 chars]",
+      "actualStructuredMetrics": {
+        "summaryLevel": "detailed",
+        "wordCount": 493,
+        "keyTakeawaysCount": 4,
+        "extractionMeta": {
+          "extractionMethod": "direct-text",
+          "detectedSubject": "Physics",
+          "sectionCount": 2,
+          "extractedChars": 970
+        }
+      },
+      "checksPassed": [
+        "Generated markdown (493 words) & topicOverview",
+        "Summary markdown prose is syntactically complete",
+        "Preserved key knowledge: Ohm law V = I * R",
+        "Preserved key knowledge: Kinetic energy KE = 0.5 * m * v^2"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/materials/extract -> /api/summaries/extractive",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite",
+        "diagnostics": {
+          "engine": "50/50-hybrid",
+          "deterministicShare": 50,
+          "aiShare": 50,
+          "provider": "gemini-3.1-flash-lite",
+          "groundingMode": "document",
+          "groundingValidated": true
+        }
+      },
+      "durationMs": 2899
+    },
+    {
+      "testId": "QZ-01",
+      "feature": "quiz_maker",
+      "category": "topic_mode_without_document",
+      "title": "Topic-Only Practice Quiz Generation & Grading Integrity",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Stays on Thermodynamics/Carnot domain] | questions=[5..6]",
+      "actualOutputPreview": "Q1 [comprehension]: In an adiabatic process involving an ideal gas, which of the following variables remains constant?\n  Ans[2]: Entropy\n  Why: An adiabatic process is defined as one where no heat is exchanged with the surroundings (Q=0). For a reversible adiabatic process, this implies no change in entropy.\n\nQ2 [analysis]: If the temperature of the cold reservoir of a Carnot engine is decreased while the hot reservoir temperature remains constant, what happens to the efficiency?\n  Ans[2]: The efficiency increases.\n  Why: Efficiency = 1 - (Tc/Th). If Tc decreases, the ratio (Tc/Th) decreases, making the subtracted value smaller and the total ... [truncated 401 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "comprehension": 1,
+          "analysis": 2,
+          "knowledge": 2,
+          "application": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Near-duplicate stem pair ratio=0.000 (0/15)",
+        "Quiz covers concept group: Stays on Thermodynamics/Carnot domain",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 6400
+    },
+    {
+      "testId": "QZ-02",
+      "feature": "quiz_maker",
+      "category": "topic_mode_without_document",
+      "title": "Topic-Only Timed Exam Mode & Sealed Key Contract",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Stays on Macroeconomics policy domain] | questions=[5..8]",
+      "actualOutputPreview": "Q1 [comprehension]: When a central bank engages in open market operations to purchase government securities, what is the immediate effect on the banking system's reserves and the federal funds rate?\n  Ans[1]: Reserves increase and the federal funds rate decreases.\n  Why: Purchasing securities injects liquidity into the banking system, increasing bank reserves. With higher supply of reserves, the price of borrowing them (the federal funds rate) falls.\n\nQ2 [analysis]: When the government finances a budget deficit by borrowing from the public, what is the primary impact on the loanable funds market?\n  Ans[1]: The supply of loanable funds remains... [truncated 625 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 8,
+        "requestedCount": 8,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "comprehension": 4,
+          "analysis": 3,
+          "application": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=8 within expected bounds",
+        "All 8 questions have 4 unique valid options without boilerplate distractors",
+        "All 8 answer keys align consistently with options & explanations",
+        "Near-duplicate stem pair ratio=0.000 (0/28)",
+        "Quiz covers concept group: Stays on Macroeconomics policy domain",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 8165
+    },
+    {
+      "testId": "QZ-03",
+      "feature": "quiz_maker",
+      "category": "document_coverage",
+      "title": "Multi-Section Learning Objective Coverage on 6-Section Genetics Doc",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Covers DNA/Replication/Transcription concepts; Covers Translation/Mutations/Mendelian concepts] | questions=[6..8]",
+      "actualOutputPreview": "Q1 [analysis]: How does a frameshift mutation differ from a missense mutation in terms of its impact on the resulting polypeptide chain?\n  Ans[0]: A missense mutation alters a single amino acid, while a frameshift mutation alters the reading frame, affecting almost every subsequent amino acid.\n  Why: Missense mutations change one codon to another, affecting one amino acid. Frameshift mutations (insertions/deletions not divisible by 3) shift the reading frame, changing all downstream codons.\n\nQ2 [analysis]: Which overarching concept serves as a shared analytical bridge between \"DNA Structure and Complementary Base Pairing\" and \"Semiconservativ... [truncated 731 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 8,
+        "requestedCount": 8,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "analysis": 5,
+          "knowledge": 1,
+          "comprehension": 2
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=8 within expected bounds",
+        "All 8 questions have 4 unique valid options without boilerplate distractors",
+        "All 8 answer keys align consistently with options & explanations",
+        "Near-duplicate stem pair ratio=0.000 (0/28)",
+        "Quiz covers concept group: Covers DNA/Replication/Transcription concepts",
+        "Quiz covers concept group: Covers Translation/Mutations/Mendelian concepts",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 7263
+    },
+    {
+      "testId": "QZ-04",
+      "feature": "quiz_maker",
+      "category": "originality_and_comprehension",
+      "title": "Question Originality (Avoiding Verbatim Sentence Copying)",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "questions=[5..6]",
+      "actualOutputPreview": "Q1 [comprehension]: In the Stage 3 & 4: Citric Acid Cycle and Oxidative Phosphorylation table, what is the Cellular Location corresponding to Glycolysis?\n  Ans[3]: Cytosol\n  Why: Stage 3 & 4: Citric Acid Cycle and Oxidative Phosphorylation specifies \"Cytosol\" for Glycolysis under Cellular Location; the other options belong to contrasting criteria or entries. The remaining values belong to different entries in the dataset.\n\nQ2 [analysis]: Which of the following accurately describes the metabolic fate of oxygen during aerobic cellular respiration?\n  Ans[1]: It acts as the terminal electron acceptor in the electron transport chain to form water.... [truncated 683 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "comprehension": 3,
+          "analysis": 1,
+          "application": 1,
+          "knowledge": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Stem copy-overlap ratio=0.00 <= 0.55",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 2503
+    },
+    {
+      "testId": "QZ-05",
+      "feature": "quiz_maker",
+      "category": "application_and_reasoning",
+      "title": "Quantitative Physics Calculation & Reasoning Assessment",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "concepts=[Tests calculation / numerical or circuit relationships] | questions=[5..6]",
+      "actualOutputPreview": "Q1 [application]: If a 4 kg block is accelerated from rest to a final speed of 5 m/s, what is the net mechanical work performed on the object?\n  Ans[2]: 50 Joules\n  Why: The Work-Energy Theorem states that net work equals the change in kinetic energy. Since the block starts from rest (KE_initial = 0), the work equals the final kinetic energy: 0.5 * 4 * 5^2 = 50 J.\n\nQ2 [comprehension]: In a series circuit with two resistors, R1 and R2, how does the current flowing through R1 compare to the current flowing through R2?\n  Ans[3]: The current through R1 is equal to the current through R2.\n  Why: According to the principles of series circuits, the ... [truncated 423 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "application": 3,
+          "comprehension": 2,
+          "analysis": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Quiz covers concept group: Tests calculation / numerical or circuit relationships",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 15962
+    },
+    {
+      "testId": "QZ-06",
+      "feature": "quiz_maker",
+      "category": "difficulty_calibration",
+      "title": "Difficulty Level Calibration (Easy vs Advanced Cognitive Profile)",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "questions=[5..6]",
+      "actualOutputPreview": "Q1 [analysis]: During the repolarization phase of an action potential, what specific kinetic event prevents the membrane potential from immediately stabilizing at the resting state?\n  Ans[2]: The delayed closure of voltage-gated potassium channels leads to an undershoot of the resting potential.\n  Why: The repolarization phase transitions into hyperpolarization because voltage-gated potassium channels (Kv) close slowly, causing the membrane potential to drop to -80 mV before returning to resting levels.\n\nQ2 [analysis]: In the context of synaptic transmission, which comparison accurately contrasts the functional mechanisms of chemical versus e... [truncated 896 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "analysis": 4,
+          "comprehension": 2
+        },
+        "gradingScoreCheckPassed": true,
+        "easyBaselineCount": 5
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Advanced difficulty achieved deeper cognitive profile (2.67 > 1.80)",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 9615
+    },
+    {
+      "testId": "QZ-07",
+      "feature": "quiz_maker",
+      "category": "distractor_quality",
+      "title": "Distractor Plausibility, Structural Balance & Anti-Boilerplate Check",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "questions=[5..6]",
+      "actualOutputPreview": "Q1 [analysis]: Which overarching concept serves as a shared analytical bridge between \"Quicksort and Randomized Partitioning\" and \"Comparison of Core Sorting Algorithms\"?\n  Ans[1]: Average\n  Why: Both Quicksort and Randomized Partitioning and Comparison of Core Sorting Algorithms rely on Average, Quicksort, Space. By contrast, Divides and Runtime play distinct roles in Quicksort and Randomized Partitioning rather than fulfilling this specific requirement.\n\nQ2 [analysis]: When comparing the auxiliary space requirements of Merge Sort and Quicksort, which statement accurately reflects their performance characteristics?\n  Ans[3]: Merge Sort requi... [truncated 747 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "analysis": 6
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 4251
+    },
+    {
+      "testId": "QZ-08",
+      "feature": "quiz_maker",
+      "category": "answer_verification",
+      "title": "Single Defensible Answer Key & Explanation Consistency Check",
+      "status": "failed",
+      "score": 83,
+      "verificationKind": "automatically_verified",
+      "failureCategory": "question_generation_failure",
+      "failureExplanation": "Generated too few questions: 4 < 5",
+      "expectedSummary": "questions=[5..5]",
+      "actualOutputPreview": "Q1 [analysis]: Based on the formula t_1/2 = (0.693 * Vd) / CL, what is the expected effect on the plasma elimination half-life if the systemic clearance (CL) of a drug increases while the volume of distribution (Vd) remains constant?\n  Ans[0]: The half-life will decrease.\n  Why: Since CL is in the denominator of the half-life equation, an increase in CL results in a decrease in the elimination half-life.\n\nQ2 [comprehension]: If a drug exhibits first-order elimination kinetics, how many half-lives are typically required to reach steady-state plasma concentration during a regimen of repeated fixed-interval dosing?\n  Ans[0]: Approximately 4 to 5... [truncated 647 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 4,
+        "requestedCount": 5,
+        "insufficientSourceNote": "Only 4 of 5 requested questions could be reliably grounded in your study material without inventing facts.",
+        "cognitiveDistribution": {
+          "analysis": 3,
+          "comprehension": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "All 4 questions have 4 unique valid options without boilerplate distractors",
+        "All 4 answer keys align consistently with options & explanations",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [
+        "Generated too few questions: 4 < 5"
+      ],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 6510
+    },
+    {
+      "testId": "QZ-09",
+      "feature": "quiz_maker",
+      "category": "explanation_quality",
+      "title": "Meaningful Rationale Explanations (Non-Tautological Why)",
+      "status": "failed",
+      "score": 87,
+      "verificationKind": "rubric_based",
+      "failureCategory": "question_generation_failure",
+      "failureExplanation": "[Rubric] Explanations provide causal/conceptual reasoning beyond answer text: 3/6 explanations satisfied criterion",
+      "expectedSummary": "questions=[5..6] | rubric=[non_tautological,complete_prose]",
+      "actualOutputPreview": "Q1 [analysis]: Why does a profit-maximizing monopolist avoid operating on the inelastic portion of its linear demand curve?\n  Ans[2]: Because marginal revenue becomes negative, meaning price increases simultaneously raise revenue and reduce production costs.\n  Why: The text explicitly states that a monopolist avoids the inelastic region (|Ed| < 1) because marginal revenue is negative, and raising prices in this region increases revenue while lowering total costs.\n\nQ2 [knowledge]: In Production Costs and Short-Run Supply, which concept is defined as the incremental cost of producing one additional unit: MC = dTC / dQ?\n  Ans[2]: Marginal Cost (... [truncated 756 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 6,
+        "requestedCount": 6,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "analysis": 4,
+          "knowledge": 1,
+          "comprehension": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "rubricResults": [
+        {
+          "criterionId": "non_tautological",
+          "label": "Explanations provide causal/conceptual reasoning beyond answer text",
+          "weight": 0.6,
+          "score": 0.5,
+          "passed": false,
+          "evidence": "3/6 explanations satisfied criterion"
+        },
+        {
+          "criterionId": "complete_prose",
+          "label": "All explanations are grammatically complete without Page leaks",
+          "weight": 0.4,
+          "score": 1,
+          "passed": true,
+          "evidence": "6/6 explanations satisfied criterion"
+        }
+      ],
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=6 within expected bounds",
+        "All 6 questions have 4 unique valid options without boilerplate distractors",
+        "All 6 answer keys align consistently with options & explanations",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly",
+        "[Rubric] All explanations are grammatically complete without Page leaks: 6/6 explanations satisfied criterion"
+      ],
+      "checksFailed": [
+        "[Rubric] Explanations provide causal/conceptual reasoning beyond answer text: 3/6 explanations satisfied criterion"
+      ],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 3449
+    },
+    {
+      "testId": "QZ-10",
+      "feature": "quiz_maker",
+      "category": "question_uniqueness",
+      "title": "Low-Redundancy 15-Question Exam Without Near-Duplicate Stems",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "questions=[12..15]",
+      "actualOutputPreview": "Q1 [analysis]: According to the Intermediate Disturbance Hypothesis, what is the expected outcome of moderate disturbance frequency and intensity within an ecosystem?\n  Ans[3]: Peak local species richness\n  Why: The Intermediate Disturbance Hypothesis predicts that moderate disturbance prevents competitive monopolists from dominating while allowing slow-colonizing taxa to persist, resulting in peak species richness.\n\nQ2 [analysis]: Which overarching concept serves as a shared analytical bridge between \"2. Hydrological Cycle and Watershed Fluxes\" and \"12. Coupled Climate-Carbon Feedbacks and Permafrost Thaw Synthesis\"?\n  Ans[3]: Surface\n  Why:... [truncated 923 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 15,
+        "requestedCount": 15,
+        "insufficientSourceNote": null,
+        "cognitiveDistribution": {
+          "analysis": 7,
+          "comprehension": 6,
+          "application": 2
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=15 within expected bounds",
+        "All 15 questions have 4 unique valid options without boilerplate distractors",
+        "All 15 answer keys align consistently with options & explanations",
+        "Near-duplicate stem pair ratio=0.010 (1/105)",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 7544
+    },
+    {
+      "testId": "QZ-11",
+      "feature": "quiz_maker",
+      "category": "anti_fabrication_bounds",
+      "title": "Insufficient Document Anti-Fabrication Bound",
+      "status": "passed",
+      "score": 100,
+      "verificationKind": "automatically_verified",
+      "failureCategory": null,
+      "failureExplanation": null,
+      "expectedSummary": "questions=[1..8]",
+      "actualOutputPreview": "Q1 [knowledge]: Which component or mechanism generates cellular ATP via aerobic respiration?\n  Ans[0]: Mitochondria\n  Why: Mitochondria is responsible for this action: Mitochondria generate cellular ATP via aerobic respiration. By contrast, Available and Oxidative play distinct roles in Biology rather than fulfilling this specific requirement.",
+      "actualStructuredMetrics": {
+        "generatedCount": 1,
+        "requestedCount": 20,
+        "insufficientSourceNote": "Only 1 of 20 requested questions could be reliably grounded in your study material without inventing facts.",
+        "cognitiveDistribution": {
+          "knowledge": 1
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "Question count=1 within expected bounds",
+        "All 1 questions have 4 unique valid options without boilerplate distractors",
+        "All 1 answer keys align consistently with options & explanations",
+        "No out-of-scope fabrication: Must stay grounded in mitochondria/cristae/ATP (no Calvin/Krebs hallucination)",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "deterministic-engine"
+      },
+      "durationMs": 25
+    },
+    {
+      "testId": "QZ-12",
+      "feature": "quiz_maker",
+      "category": "assessment_endpoint_contract",
+      "title": "Practice Check (/api/quizzes/answer) & Final Grading (/api/quizzes/grade) Integrity",
+      "status": "failed",
+      "score": 83,
+      "verificationKind": "automatically_verified",
+      "failureCategory": "question_generation_failure",
+      "failureExplanation": "Generated too few questions: 4 < 5",
+      "expectedSummary": "questions=[5..5]",
+      "actualOutputPreview": "Q1 [comprehension]: If you push a wall with a force of 50 Newtons, how much force does the wall exert on you?\n  Ans[3]: 50 Newtons\n  Why: Newton's Third Law states that for every action, there is an equal and opposite reaction. Therefore, the wall exerts an equal force of 50 Newtons back on you.\n\nQ2 [knowledge]: What is the tendency of an object to resist changes in its state of motion called?\n  Ans[2]: Inertia\n  Why: Inertia is the inherent property of matter that causes it to resist any change in its velocity, whether it is at rest or moving at a constant speed.\n\nQ3 [comprehension]: A soccer ball is sitting on the grass. Why does it not mov... [truncated 262 chars]",
+      "actualStructuredMetrics": {
+        "generatedCount": 4,
+        "requestedCount": 5,
+        "insufficientSourceNote": "Only 4 of 5 requested questions could be reliably grounded in your study material without inventing facts.",
+        "cognitiveDistribution": {
+          "comprehension": 2,
+          "knowledge": 2
+        },
+        "gradingScoreCheckPassed": true
+      },
+      "checksPassed": [
+        "Answer keys properly sealed on /api/quizzes/generate",
+        "All 4 questions have 4 unique valid options without boilerplate distractors",
+        "All 4 answer keys align consistently with options & explanations",
+        "Practice check /api/quizzes/answer returned HTTP 200",
+        "Server grading /api/quizzes/grade computed score cleanly"
+      ],
+      "checksFailed": [
+        "Generated too few questions: 4 < 5"
+      ],
+      "trace": {
+        "endpoint": "/api/quizzes/generate -> /api/quizzes/sessions/start -> /api/quizzes/grade",
+        "httpStatus": 200,
+        "provider": "gemini-3.1-flash-lite"
+      },
+      "durationMs": 4290
+    }
+  ],
+  "executionLogs": [
+    "BIE Runner started on http://127.0.0.1:33425 | Dataset=bie-dataset-v1.0.0 | Tests=52",
+    "[1/52] CB-01 (chatbot) -> PASSED (100/100, 16014ms, provider=gemini-3.1-flash-lite)",
+    "[2/52] CB-02 (chatbot) -> PASSED (100/100, 4644ms, provider=gemini-3.1-flash-lite)",
+    "[3/52] CB-03 (chatbot) -> PASSED (100/100, 1381ms, provider=gemini-3.1-flash-lite)",
+    "[4/52] CB-04 (chatbot) -> PASSED (100/100, 4067ms, provider=gemini-3.1-flash-lite)",
+    "[5/52] CB-05 (chatbot) -> PASSED (100/100, 4160ms, provider=gemini-3.1-flash-lite)",
+    "[6/52] CB-06 (chatbot) -> PASSED (100/100, 12396ms, provider=gemini-3.1-flash-lite)",
+    "[7/52] CB-07 (chatbot) -> PASSED (100/100, 2866ms, provider=gemini-3.1-flash-lite)",
+    "[8/52] CB-08 (chatbot) -> PASSED (100/100, 2715ms, provider=gemini-3.1-flash-lite)",
+    "[9/52] CB-09 (chatbot) -> PASSED (100/100, 990ms, provider=gemini-3.1-flash-lite)",
+    "[10/52] CB-10 (chatbot) -> PASSED (100/100, 3813ms, provider=gemini-3.1-flash-lite)",
+    "[11/52] CB-11 (chatbot) -> PASSED (100/100, 3398ms, provider=gemini-3.1-flash-lite-vision)",
+    "[12/52] CB-12 (chatbot) -> PASSED (100/100, 7735ms, provider=gemini-3.1-flash-lite)",
+    "[13/52] CB-13 (chatbot) -> PASSED (100/100, 5903ms, provider=gemini-3.1-flash-lite)",
+    "[14/52] CB-14 (chatbot) -> FAILED (67/100, 5674ms, provider=gemini-3.1-flash-lite) :: Expected intent \"ambiguous\", got \"general_academic\"",
+    "[15/52] CB-15 (chatbot) -> PASSED (100/100, 2154ms, provider=gemini-3.1-flash-lite)",
+    "[16/52] CB-16 (chatbot) -> BLOCKED: Required runtime credential(s) unavailable in environment: GROQ_API_KEY / GROQ_API_KEY_1..3",
+    "[17/52] CB-17 (chatbot) -> BLOCKED: Required runtime credential(s) unavailable in environment: SUPABASE_URL & SUPABASE_ANON_KEY",
+    "[18/52] TU-01 (tutor) -> PASSED (100/100, 5610ms, provider=gemini-3.1-flash-lite)",
+    "[19/52] TU-02 (tutor) -> PASSED (100/100, 13457ms, provider=gemini-3.1-flash-lite)",
+    "[20/52] TU-03 (tutor) -> PASSED (100/100, 7374ms, provider=gemini-3.1-flash-lite)",
+    "[21/52] TU-04 (tutor) -> PASSED (100/100, 3778ms, provider=gemini-3.1-flash-lite)",
+    "[22/52] TU-05 (tutor) -> PASSED (100/100, 2991ms, provider=gemini-3.1-flash-lite)",
+    "[23/52] TU-06 (tutor) -> PASSED (100/100, 3556ms, provider=gemini-3.1-flash-lite)",
+    "[24/52] TU-07 (tutor) -> PASSED (100/100, 2346ms, provider=gemini-3.1-flash-lite)",
+    "[25/52] TU-08 (tutor) -> PASSED (100/100, 4264ms, provider=gemini-3.1-flash-lite)",
+    "[26/52] TU-09 (tutor) -> PASSED (100/100, 4058ms, provider=gemini-3.1-flash-lite)",
+    "[27/52] TU-10 (tutor) -> PASSED (100/100, 3354ms, provider=gemini-3.1-flash-lite)",
+    "[28/52] TU-11 (tutor) -> FAILED (86/100, 8313ms, provider=gemini-3.1-flash-lite) :: Missing required concept: First-pass hepatic metabolism for oral",
+    "[29/52] SU-01 (summarizer) -> PASSED (100/100, 6109ms, provider=gemini-3.1-flash-lite)",
+    "[30/52] SU-02 (summarizer) -> PASSED (100/100, 24145ms, provider=gemini-3.1-flash-lite)",
+    "[31/52] SU-03 (summarizer) -> PASSED (100/100, 3441ms, provider=gemini-3.1-flash-lite)",
+    "[32/52] SU-04 (summarizer) -> PASSED (100/100, 24714ms, provider=gemini-3.1-flash-lite)",
+    "[33/52] SU-05 (summarizer) -> PASSED (100/100, 11486ms, provider=gemini-3.1-flash-lite)",
+    "[34/52] SU-06 (summarizer) -> PASSED (100/100, 6449ms, provider=gemini-3.1-flash-lite)",
+    "[35/52] SU-07 (summarizer) -> PASSED (100/100, 3617ms, provider=gemini-3.1-flash-lite)",
+    "[36/52] SU-08 (summarizer) -> PASSED (100/100, 21626ms, provider=gemini-3.1-flash-lite)",
+    "[37/52] SU-09 (summarizer) -> PASSED (100/100, 5798ms, provider=gemini-3.1-flash-lite)",
+    "[38/52] SU-10 (summarizer) -> FAILED (80/100, 5091ms, provider=gemini-3.1-flash-lite) :: Failed brevity bound: 254 words exceeds 220",
+    "[39/52] SU-11 (summarizer) -> PASSED (100/100, 6823ms, provider=gemini-3.1-flash-lite)",
+    "[40/52] SU-12 (summarizer) -> PASSED (100/100, 2899ms, provider=gemini-3.1-flash-lite)",
+    "[41/52] QZ-01 (quiz_maker) -> PASSED (100/100, 6400ms, provider=gemini-3.1-flash-lite)",
+    "[42/52] QZ-02 (quiz_maker) -> PASSED (100/100, 8165ms, provider=gemini-3.1-flash-lite)",
+    "[43/52] QZ-03 (quiz_maker) -> PASSED (100/100, 7263ms, provider=gemini-3.1-flash-lite)",
+    "[44/52] QZ-04 (quiz_maker) -> PASSED (100/100, 2503ms, provider=gemini-3.1-flash-lite)",
+    "[45/52] QZ-05 (quiz_maker) -> PASSED (100/100, 15962ms, provider=gemini-3.1-flash-lite)",
+    "[46/52] QZ-06 (quiz_maker) -> PASSED (100/100, 9615ms, provider=gemini-3.1-flash-lite)",
+    "[47/52] QZ-07 (quiz_maker) -> PASSED (100/100, 4251ms, provider=gemini-3.1-flash-lite)",
+    "[48/52] QZ-08 (quiz_maker) -> FAILED (83/100, 6510ms, provider=gemini-3.1-flash-lite) :: Generated too few questions: 4 < 5",
+    "[49/52] QZ-09 (quiz_maker) -> FAILED (87/100, 3449ms, provider=gemini-3.1-flash-lite) :: [Rubric] Explanations provide causal/conceptual reasoning beyond answer text: 3/6 explanations satisfied criterion",
+    "[50/52] QZ-10 (quiz_maker) -> PASSED (100/100, 7544ms, provider=gemini-3.1-flash-lite)",
+    "[51/52] QZ-11 (quiz_maker) -> PASSED (100/100, 25ms, provider=deterministic-engine)",
+    "[52/52] QZ-12 (quiz_maker) -> FAILED (83/100, 4290ms, provider=gemini-3.1-flash-lite) :: Generated too few questions: 4 < 5"
+  ]
+}
