@@ -1118,15 +1118,26 @@ async function main() {
         continue;
       }
 
-      let res: BieTestResult;
-      if (test.feature === 'chatbot') {
-        res = await runChatbotTest(baseUrl, test, providersObserved, diagramBase64);
-      } else if (test.feature === 'tutor') {
-        res = await runTutorTest(baseUrl, test, providersObserved);
-      } else if (test.feature === 'summarizer') {
-        res = await runSummarizerTest(baseUrl, test, providersObserved);
-      } else {
-        res = await runQuizTest(baseUrl, test, providersObserved);
+      const executeSingleTest = async (): Promise<BieTestResult> => {
+        if (test.feature === 'chatbot') {
+          return runChatbotTest(baseUrl, test, providersObserved, diagramBase64);
+        } else if (test.feature === 'tutor') {
+          return runTutorTest(baseUrl, test, providersObserved);
+        } else if (test.feature === 'summarizer') {
+          return runSummarizerTest(baseUrl, test, providersObserved);
+        }
+        return runQuizTest(baseUrl, test, providersObserved);
+      };
+
+      let res = await executeSingleTest();
+      const rateLimitMatch = (res.failureExplanation || '').match(/wait about (\d+)\s*seconds/i);
+      if (res.status === 'failed' && rateLimitMatch) {
+        const waitSecs = Math.min(62, Math.max(5, Number(rateLimitMatch[1]) + 2));
+        const cooldownMsg = `[BIE Runner] Transient rate-limit on ${test.id}; cooling down ${waitSecs}s before single retry...`;
+        console.log(cooldownMsg);
+        executionLogs.push(cooldownMsg);
+        await new Promise((r) => setTimeout(r, waitSecs * 1000));
+        res = await executeSingleTest();
       }
 
       results.push(res);
@@ -1134,9 +1145,14 @@ async function main() {
       console.log(line);
       executionLogs.push(line);
 
-      // Modest pacing between live provider calls
+      // Pacing between live provider calls (prevent tripping 15 RPM single-provider ceiling)
       if (idx < testsToRun.length - 1) {
-        await new Promise((r) => setTimeout(r, 350));
+        const hasGroqPool =
+          envSnap.credentialsConfigured.groqKey1 ||
+          envSnap.credentialsConfigured.groqKey2 ||
+          envSnap.credentialsConfigured.groqKey3;
+        const paceMs = hasGroqPool ? 500 : 3200;
+        await new Promise((r) => setTimeout(r, paceMs));
       }
     }
   } finally {
