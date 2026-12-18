@@ -292,8 +292,14 @@ async function runUniversalVisualIntegrationTests() {
   try {
     const statusRes = await fetch(`http://127.0.0.1:${port}/api/visuals/status`);
     assert.equal(statusRes.status, 200);
-    const statusJson = (await statusRes.json()) as { configured?: boolean };
+    const statusJson = (await statusRes.json()) as {
+      configured?: boolean;
+      allowLocalImageGen?: boolean;
+      hfTokenAvailable?: boolean;
+    };
     assert.equal(typeof statusJson.configured, 'boolean');
+    assert.equal(typeof statusJson.allowLocalImageGen, 'boolean');
+    assert.equal(typeof statusJson.hfTokenAvailable, 'boolean');
 
     const auditRes = await fetch(`http://127.0.0.1:${port}/api/internal/image-engine/audit`);
     assert.equal(auditRes.status, 200);

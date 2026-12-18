@@ -1,12 +1,32 @@
 import crypto from 'crypto';
-import { AUTHORIZED_GEMINI_MODEL, formatGeminiError, isGeminiConfigured } from './geminiService.ts';
+import {
+  type AiProviderId,
+  type AiTaskType,
+  type GroqReasoningEffort,
+  DEFAULT_GROQ_MODEL,
+  getAllTaskConfigurationSummaries,
+  getRequestedGroqReasoningEffort,
+  logAiRequestHandled,
+  markGroqModelReasoningUnsupportedRuntime,
+  resolveGroqModelSelection,
+  resolveGroqReasoningForModel,
+  resolveProviderPrioritySequence,
+} from './aiModelConfig.ts';
+import {
+  formatGeminiError,
+  getConfiguredGeminiModel,
+  getGeminiFallbackModel,
+  getGeminiModel,
+  isGeminiConfigured,
+} from './geminiService.ts';
 import { logServerError, logServerWarn } from './errorHandler.ts';
 
-export const GROQ_MODEL = 'openai/gpt-oss-20b';
+export { DEFAULT_GROQ_MODEL };
+export const GROQ_MODEL = DEFAULT_GROQ_MODEL;
 const GROQ_SAFE_INPUT_TOKEN_LIMIT = 5600;
 
 export type GroqKeyId = 'groq-key1' | 'groq-key2' | 'groq-key3';
-export type AiRotationProvider = GroqKeyId | 'gemini-3.1-flash-lite';
+export type AiRotationProvider = GroqKeyId | 'gemini-3.1-flash-lite' | (string & {});
 
 export interface GroqMessage {
   role: 'system' | 'user' | 'assistant';
@@ -20,6 +40,8 @@ export interface GroqKeyConfig {
 }
 
 export interface GroqCallOptions {
+  task?: AiTaskType;
+  reasoningEffort?: GroqReasoningEffort;
   systemInstruction?: string;
   jsonMode?: boolean;
   temperature?: number;
@@ -28,6 +50,28 @@ export interface GroqCallOptions {
   totalBudgetMs?: number;
   skipCache?: boolean;
   externalSignal?: AbortSignal;
+}
+
+export function getConfiguredGroqModel(task: AiTaskType = 'default'): string | null {
+  return resolveGroqModelSelection(task).configuredModel;
+}
+
+export function getGroqModel(task: AiTaskType = 'default'): string {
+  return resolveGroqModelSelection(task).activeModel;
+}
+
+export function getGroqFallbackModel(task: AiTaskType = 'default'): string {
+  return resolveGroqModelSelection(task).fallbackModel;
+}
+
+export function resolveGroqReasoningConfigForTask(
+  task: AiTaskType = 'default',
+  modelId?: string,
+  explicitEffort?: GroqReasoningEffort
+) {
+  const targetModel = modelId || getGroqModel(task);
+  const requested = getRequestedGroqReasoningEffort(task, explicitEffort);
+  return resolveGroqReasoningForModel(targetModel, requested);
 }
 
 interface KeyState {
@@ -52,7 +96,7 @@ const GROQ_PRIORITY_SEQUENCE: ReadonlyArray<{
 }> = [
   { id: 'groq-key1', name: 'Groq 1', nextName: 'Groq 2' },
   { id: 'groq-key2', name: 'Groq 2', nextName: 'Groq 3' },
-  { id: 'groq-key3', name: 'Groq 3', nextName: 'Gemini 3.1 Flash-Lite' },
+  { id: 'groq-key3', name: 'Groq 3', nextName: 'Gemini Fallback' },
 ];
 
 const keyStates: Record<GroqKeyId, KeyState> = {
@@ -506,9 +550,17 @@ export function createStreamingReasoningFilter(): {
   return { push, flush };
 }
 
-function hashRequest(messages: GroqMessage[], options: GroqCallOptions): string {
+function hashRequest(
+  messages: GroqMessage[],
+  options: GroqCallOptions,
+  resolvedModel: string,
+  resolvedEffort: string | null
+): string {
   const payload = JSON.stringify({
     messages,
+    model: resolvedModel,
+    task: options.task ?? 'default',
+    reasoningEffort: resolvedEffort,
     jsonMode: Boolean(options.jsonMode),
     temp: options.temperature ?? 0.3,
     tokens: options.maxTokens ?? 0,
@@ -520,8 +572,47 @@ export function clearGenerationCache(): void {
   generationCache.clear();
 }
 
+function isGroqUnsupportedModelError(status: number, errBody: string): boolean {
+  const lower = errBody.toLowerCase();
+  if (status === 404) return true;
+  if (status === 400 || status === 422) {
+    return (
+      lower.includes('model_not_found') ||
+      lower.includes('model_decommissioned') ||
+      lower.includes('does not exist') ||
+      lower.includes('has been decommissioned') ||
+      lower.includes('is not a valid model') ||
+      lower.includes('model is not supported') ||
+      lower.includes('unsupported model')
+    );
+  }
+  if (status === 503 || status === 500 || status === 429) {
+    return (
+      lower.includes('model_not_found') ||
+      lower.includes('model_decommissioned') ||
+      lower.includes('model_overloaded') ||
+      lower.includes('model_not_ready') ||
+      lower.includes('model capacity') ||
+      lower.includes('model is overloaded') ||
+      lower.includes('model is currently overloaded')
+    );
+  }
+  return false;
+}
+
+function classifyGroqReasoningParamError(errBody: string): {
+  mentionsFormat: boolean;
+  mentionsEffort: boolean;
+} {
+  const lower = errBody.toLowerCase();
+  return {
+    mentionsFormat: lower.includes('reasoning_format'),
+    mentionsEffort: lower.includes('reasoning_effort'),
+  };
+}
+
 // ============================================================================
-// SEQUENTIAL FAILOVER SEQUENCE: GROQ 1 -> GROQ 2 -> GROQ 3 -> GEMINI 3.1 FLASH-LITE
+// SEQUENTIAL FAILOVER SEQUENCE: GROQ 1 -> GROQ 2 -> GROQ 3 -> GEMINI FALLBACK
 // ============================================================================
 
 /**
@@ -529,12 +620,19 @@ export function clearGenerationCache(): void {
  * 1. Groq 1
  * 2. Groq 2
  * 3. Groq 3
- * (Caller falls over to 4. Gemini 3.1 Flash-Lite if all Groq providers fail)
+ * (Caller falls over to 4. Gemini fallback if all Groq providers fail)
  */
 export async function callGroqChatCompletionSequence(
   messages: GroqMessage[],
   options: GroqCallOptions = {}
-): Promise<{ text: string; provider: GroqKeyId }> {
+): Promise<{ text: string; provider: GroqKeyId; modelId: string; modelFallbackUsed: boolean }> {
+  const task = options.task ?? 'default';
+  const modelSelection = resolveGroqModelSelection(task);
+  const requestedEffort = getRequestedGroqReasoningEffort(task, options.reasoningEffort);
+  let activeModel = modelSelection.activeModel;
+  const fallbackGroqModel = modelSelection.fallbackModel;
+  let triedFallbackModel = false;
+
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
   const timeoutMs = options.timeoutMs ?? 20000;
   const sequenceDeadline =
@@ -544,6 +642,8 @@ export async function callGroqChatCompletionSequence(
   let lastGroqError: unknown = null;
 
   for (const step of GROQ_PRIORITY_SEQUENCE) {
+    const nextTargetLabel =
+      step.id === 'groq-key3' ? `Gemini (${getGeminiModel(task)})` : step.nextName;
     if (options.externalSignal?.aborted) {
       throw options.externalSignal.reason ?? new Error('Request aborted');
     }
@@ -560,7 +660,7 @@ export async function callGroqChatCompletionSequence(
     }
 
     if (isKeyExhausted(step.id)) {
-      console.log(`[Groq Failover] ${step.name} in cooldown, routing directly to ${step.nextName}.`);
+      console.log(`[Groq Failover] ${step.name} in cooldown, routing directly to ${nextTargetLabel}.`);
       continue;
     }
 
@@ -572,9 +672,14 @@ export async function callGroqChatCompletionSequence(
     );
 
     try {
-      const buildCompletionPayload = (includeReasoningConfig: boolean): Record<string, unknown> => {
+      const executeAttempt = async (
+        targetModel: string,
+        includeEffort: boolean,
+        includeFormat: boolean
+      ) => {
+        const reasoningRes = resolveGroqReasoningForModel(targetModel, requestedEffort);
         const body: Record<string, unknown> = {
-          model: GROQ_MODEL,
+          model: targetModel,
           messages: effectiveMessages,
           temperature: options.temperature ?? 0.3,
         };
@@ -584,35 +689,71 @@ export async function callGroqChatCompletionSequence(
         if (options.maxTokens) {
           body.max_tokens = options.maxTokens;
         }
-        if (includeReasoningConfig && GROQ_MODEL.includes('gpt-oss')) {
-          body.reasoning_effort = 'low';
-          body.reasoning_format = 'hidden';
+        if (includeEffort && reasoningRes.supported && reasoningRes.appliedEffort) {
+          body.reasoning_effort = reasoningRes.appliedEffort;
+          if (includeFormat && reasoningRes.reasoningFormat) {
+            body.reasoning_format = reasoningRes.reasoningFormat;
+          }
         }
-        return body;
-      };
-
-      const sendGroqCompletion = (includeReasoningConfig: boolean) =>
-        fetch('https://api.groq.com/openai/v1/chat/completions', {
+        return fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${keyValue}`,
             'Content-Type': 'application/json',
             'User-Agent': 'aistudio-build',
           },
-          body: JSON.stringify(buildCompletionPayload(includeReasoningConfig)),
+          body: JSON.stringify(body),
           signal: controller.signal,
         });
+      };
 
-      let res = await sendGroqCompletion(true);
-      let errBody = '';
+      const executeWithReasoningRecovery = async (targetModel: string) => {
+        let res = await executeAttempt(targetModel, true, true);
+        let errBody = '';
 
-      if (res.status === 400 && GROQ_MODEL.includes('gpt-oss')) {
-        errBody = await res.text().catch(() => '');
-        const lowerFirstErr = errBody.toLowerCase();
-        if (lowerFirstErr.includes('reasoning_format') || lowerFirstErr.includes('reasoning_effort')) {
-          res = await sendGroqCompletion(false);
-          errBody = '';
+        if (res.status === 400) {
+          errBody = await res.text().catch(() => '');
+          const paramErr = classifyGroqReasoningParamError(errBody);
+          if (paramErr.mentionsFormat && !paramErr.mentionsEffort) {
+            res = await executeAttempt(targetModel, true, false);
+            errBody = res.ok ? '' : await res.text().catch(() => '');
+          }
+          const postFormatErr = res.ok
+            ? { mentionsFormat: false, mentionsEffort: false }
+            : classifyGroqReasoningParamError(errBody);
+          if (!res.ok && (postFormatErr.mentionsEffort || postFormatErr.mentionsFormat)) {
+            markGroqModelReasoningUnsupportedRuntime(
+              targetModel,
+              postFormatErr.mentionsEffort ? 'reasoning_effort rejected' : 'reasoning_format rejected'
+            );
+            res = await executeAttempt(targetModel, false, false);
+            errBody = res.ok ? '' : await res.text().catch(() => '');
+          }
         }
+
+        if (!res.ok && !errBody) {
+          errBody = await res.text().catch(() => '');
+        }
+        return { res, errBody };
+      };
+
+      let { res, errBody } = await executeWithReasoningRecovery(activeModel);
+
+      if (
+        !res.ok &&
+        isGroqUnsupportedModelError(res.status, errBody) &&
+        !triedFallbackModel &&
+        fallbackGroqModel &&
+        fallbackGroqModel !== activeModel
+      ) {
+        logServerWarn(
+          'groq.model_fallback',
+          `Groq primary model "${activeModel}" failed (${res.status}); falling back within Groq to "${fallbackGroqModel}".`,
+          { reason: errBody.slice(0, 140) }
+        );
+        triedFallbackModel = true;
+        activeModel = fallbackGroqModel;
+        ({ res, errBody } = await executeWithReasoningRecovery(activeModel));
       }
 
       if (res.ok) {
@@ -625,24 +766,25 @@ export async function callGroqChatCompletionSequence(
           if (options.jsonMode && !isValidJsonContent(content)) {
             logServerWarn(
               'groq.completion.invalid_json',
-              `${step.name} returned malformed JSON in jsonMode; failing over to ${step.nextName}`
+              `${step.name} returned malformed JSON in jsonMode; failing over to ${nextTargetLabel}`
             );
             markKeyExhausted(step.id, MIN_COOLDOWN_MS, 'invalid_json_response');
             lastGroqError = new Error(`${step.name} returned malformed JSON.`);
             continue;
           }
           markKeyHealthy(step.id);
-          console.log(`[Groq Success] ${step.name} succeeded.`);
-          return { text: content, provider: step.id };
+          return {
+            text: content,
+            provider: step.id,
+            modelId: activeModel,
+            modelFallbackUsed: triedFallbackModel,
+          };
         }
         markKeyExhausted(step.id, TRANSIENT_FAILURE_COOLDOWN_MS, 'empty_response');
         lastGroqError = new Error(`${step.name} returned an empty completion response.`);
         continue;
       }
 
-      if (!errBody) {
-        errBody = await res.text().catch(() => '');
-      }
       const status = res.status;
       const lowerErr = errBody.toLowerCase();
 
@@ -650,6 +792,7 @@ export async function callGroqChatCompletionSequence(
         status === 413 ||
         status === 400 ||
         status === 422 ||
+        status === 404 ||
         lowerErr.includes('request too large') ||
         lowerErr.includes('context_length_exceeded');
 
@@ -667,20 +810,20 @@ export async function callGroqChatCompletionSequence(
       if (isExhausted) {
         const cooldownMs = parseGroqRetryCooldownMs(res, DEFAULT_RATE_LIMIT_COOLDOWN_MS, errBody);
         markKeyExhausted(step.id, cooldownMs, `http_${status}_rate_limit`);
-        console.log(`${step.name} exhausted/rate-limited, switching to ${step.nextName}`);
+        console.log(`${step.name} exhausted/rate-limited, switching to ${nextTargetLabel}`);
         lastGroqError = Object.assign(new Error(`${step.name} rate limited`), { statusCode: 429 });
         continue;
       }
 
       logServerWarn('groq.completion', `${step.name} failed with HTTP ${status}`, {
         status,
+        model: activeModel,
         reason: errBody.slice(0, 160),
       });
 
       if (isPayloadOrClientError) {
-        // Payload rejection isn't a quota outage; hand over to Gemini 3.1 Flash-Lite cleanly
         lastGroqError = Object.assign(
-          new Error(`${step.name} rejected payload with HTTP ${status}`),
+          new Error(`${step.name} rejected payload/model with HTTP ${status}`),
           { statusCode: status === 413 ? 413 : status }
         );
         break;
@@ -712,24 +855,32 @@ export async function callGroqChatCompletionSequence(
     }
   }
 
-  console.log(`Groq sequence unavailable, failing over to Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
   throw lastGroqError || new Error('All Groq providers unavailable.');
 }
 
 /**
  * Executes a streaming chat completion following the strict priority order:
- * 1. Groq 1 -> 2. Groq 2 -> 3. Groq 3 -> 4. Gemini 3.1 Flash-Lite.
+ * 1. Groq 1 -> 2. Groq 2 -> 3. Groq 3 -> 4. Gemini Fallback.
  */
 export async function callGroqChatStreamSequence(
   messages: GroqMessage[],
   onChunk: (text: string) => void,
   options: GroqCallOptions = {}
-): Promise<{ provider: GroqKeyId }> {
+): Promise<{ provider: GroqKeyId; modelId: string; modelFallbackUsed: boolean }> {
+  const task = options.task ?? 'default';
+  const modelSelection = resolveGroqModelSelection(task);
+  const requestedEffort = getRequestedGroqReasoningEffort(task, options.reasoningEffort);
+  let activeModel = modelSelection.activeModel;
+  const fallbackGroqModel = modelSelection.fallbackModel;
+  let triedFallbackModel = false;
+
   const effectiveMessages = normalizeMessagesForGroq(messages, options.jsonMode);
   const timeoutMs = options.timeoutMs ?? 30000;
   let lastGroqError: unknown = null;
 
   for (const step of GROQ_PRIORITY_SEQUENCE) {
+    const nextTargetLabel =
+      step.id === 'groq-key3' ? `Gemini (${getGeminiModel(task)})` : step.nextName;
     if (options.externalSignal?.aborted) {
       throw options.externalSignal.reason ?? new Error('Request aborted');
     }
@@ -737,7 +888,7 @@ export async function callGroqChatStreamSequence(
     const keyValue = getKeyValue(step.id);
     if (!keyValue) continue;
     if (isKeyExhausted(step.id)) {
-      console.log(`[Groq Stream Failover] ${step.name} in cooldown, routing to ${step.nextName}.`);
+      console.log(`[Groq Stream Failover] ${step.name} in cooldown, routing to ${nextTargetLabel}.`);
       continue;
     }
 
@@ -748,9 +899,14 @@ export async function callGroqChatStreamSequence(
     let chunkEmitted = false;
 
     try {
-      const buildStreamPayload = (includeReasoningConfig: boolean): Record<string, unknown> => {
+      const executeStreamAttempt = async (
+        targetModel: string,
+        includeEffort: boolean,
+        includeFormat: boolean
+      ) => {
+        const reasoningRes = resolveGroqReasoningForModel(targetModel, requestedEffort);
         const body: Record<string, unknown> = {
-          model: GROQ_MODEL,
+          model: targetModel,
           messages: effectiveMessages,
           temperature: options.temperature ?? 0.4,
           stream: true,
@@ -758,15 +914,13 @@ export async function callGroqChatStreamSequence(
         if (options.maxTokens) {
           body.max_tokens = options.maxTokens;
         }
-        if (includeReasoningConfig && GROQ_MODEL.includes('gpt-oss')) {
-          body.reasoning_effort = 'low';
-          body.reasoning_format = 'hidden';
+        if (includeEffort && reasoningRes.supported && reasoningRes.appliedEffort) {
+          body.reasoning_effort = reasoningRes.appliedEffort;
+          if (includeFormat && reasoningRes.reasoningFormat) {
+            body.reasoning_format = reasoningRes.reasoningFormat;
+          }
         }
-        return body;
-      };
-
-      const sendGroqStream = (includeReasoningConfig: boolean) =>
-        fetch('https://api.groq.com/openai/v1/chat/completions', {
+        return fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${keyValue}`,
@@ -774,26 +928,61 @@ export async function callGroqChatStreamSequence(
             'Accept': 'text/event-stream',
             'User-Agent': 'aistudio-build',
           },
-          body: JSON.stringify(buildStreamPayload(includeReasoningConfig)),
+          body: JSON.stringify(body),
           signal: controller.signal,
         });
+      };
 
-      let res = await sendGroqStream(true);
-      let errText = '';
+      const executeStreamWithReasoningRecovery = async (targetModel: string) => {
+        let res = await executeStreamAttempt(targetModel, true, true);
+        let errText = '';
 
-      if (res.status === 400 && GROQ_MODEL.includes('gpt-oss')) {
-        errText = await res.text().catch(() => '');
-        const lowerFirstErr = errText.toLowerCase();
-        if (lowerFirstErr.includes('reasoning_format') || lowerFirstErr.includes('reasoning_effort')) {
-          res = await sendGroqStream(false);
-          errText = '';
+        if (res.status === 400) {
+          errText = await res.text().catch(() => '');
+          const paramErr = classifyGroqReasoningParamError(errText);
+          if (paramErr.mentionsFormat && !paramErr.mentionsEffort) {
+            res = await executeStreamAttempt(targetModel, true, false);
+            errText = res.ok ? '' : await res.text().catch(() => '');
+          }
+          const postFormatErr = res.ok
+            ? { mentionsFormat: false, mentionsEffort: false }
+            : classifyGroqReasoningParamError(errText);
+          if (!res.ok && (postFormatErr.mentionsEffort || postFormatErr.mentionsFormat)) {
+            markGroqModelReasoningUnsupportedRuntime(
+              targetModel,
+              postFormatErr.mentionsEffort ? 'reasoning_effort rejected' : 'reasoning_format rejected'
+            );
+            res = await executeStreamAttempt(targetModel, false, false);
+            errText = res.ok ? '' : await res.text().catch(() => '');
+          }
         }
+
+        if (!res.ok && !errText) {
+          errText = await res.text().catch(() => '');
+        }
+        return { res, errText };
+      };
+
+      let { res, errText } = await executeStreamWithReasoningRecovery(activeModel);
+
+      if (
+        !res.ok &&
+        isGroqUnsupportedModelError(res.status, errText) &&
+        !triedFallbackModel &&
+        fallbackGroqModel &&
+        fallbackGroqModel !== activeModel
+      ) {
+        logServerWarn(
+          'groq.stream.model_fallback',
+          `Groq primary stream model "${activeModel}" failed (${res.status}); falling back within Groq to "${fallbackGroqModel}".`,
+          { reason: errText.slice(0, 140) }
+        );
+        triedFallbackModel = true;
+        activeModel = fallbackGroqModel;
+        ({ res, errText } = await executeStreamWithReasoningRecovery(activeModel));
       }
 
       if (!res.ok) {
-        if (!errText) {
-          errText = await res.text().catch(() => '');
-        }
         const status = res.status;
         const lowerErr = errText.toLowerCase();
 
@@ -801,6 +990,7 @@ export async function callGroqChatStreamSequence(
           status === 413 ||
           status === 400 ||
           status === 422 ||
+          status === 404 ||
           lowerErr.includes('request too large') ||
           lowerErr.includes('context_length_exceeded');
 
@@ -818,19 +1008,20 @@ export async function callGroqChatStreamSequence(
         if (isExhausted) {
           const cooldownMs = parseGroqRetryCooldownMs(res, DEFAULT_RATE_LIMIT_COOLDOWN_MS, errText);
           markKeyExhausted(step.id, cooldownMs, `stream_http_${status}_rate_limit`);
-          console.log(`${step.name} exhausted/rate-limited, switching to ${step.nextName}`);
+          console.log(`${step.name} exhausted/rate-limited, switching to ${nextTargetLabel}`);
           lastGroqError = Object.assign(new Error(`${step.name} rate limited`), { statusCode: 429 });
           continue;
         }
 
         logServerWarn('groq.stream', `${step.name} stream failed with HTTP ${status}`, {
           status,
+          model: activeModel,
           reason: errText.slice(0, 160),
         });
 
         if (isPayloadOrClientError) {
           lastGroqError = Object.assign(
-            new Error(`${step.name} stream rejected payload with HTTP ${status}`),
+            new Error(`${step.name} stream rejected payload/model with HTTP ${status}`),
             { statusCode: status === 413 ? 413 : status }
           );
           break;
@@ -903,11 +1094,13 @@ export async function callGroqChatStreamSequence(
       }
 
       markKeyHealthy(step.id);
-      console.log(`[Groq Stream Success] ${step.name} succeeded.`);
-      return { provider: step.id };
+      return {
+        provider: step.id,
+        modelId: activeModel,
+        modelFallbackUsed: triedFallbackModel,
+      };
     } catch (err: unknown) {
       if (chunkEmitted) {
-        // Critical anti-duplication guard: once chunks are sent, never switch providers mid-reply
         throw err;
       }
       if (options.externalSignal?.aborted && !timedOutRef.value) {
@@ -924,15 +1117,17 @@ export async function callGroqChatStreamSequence(
     }
   }
 
-  console.log(`Groq stream sequence unavailable, failing over to Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
   throw lastGroqError || new Error('All Groq providers unavailable.');
 }
 
 // ============================================================================
-// MASTER UNIFIED GENERATION (Groq 1 -> Groq 2 -> Groq 3 -> Gemini 3.1 Flash-Lite)
+// MASTER UNIFIED GENERATION (Groq 1 -> Groq 2 -> Groq 3 -> Gemini Fallback)
 // ============================================================================
 
 export async function runMasterAiGeneration(params: {
+  task?: AiTaskType;
+  preferredProvider?: AiProviderId;
+  reasoningEffort?: GroqReasoningEffort;
   systemInstruction?: string;
   userPrompt: string;
   jsonMode?: boolean;
@@ -942,23 +1137,49 @@ export async function runMasterAiGeneration(params: {
   totalBudgetMs?: number;
   skipCache?: boolean;
   externalSignal?: AbortSignal;
+  geminiModelUsedRef?: { modelId: string; fallbackUsed?: boolean };
   geminiFallback: () => Promise<string>;
 }): Promise<{ text: string; provider: string; modelId: string }> {
+  const task = params.task ?? 'default';
+  const resolvedGroqModel = getGroqModel(task);
+  const resolvedGroqReasoning = resolveGroqReasoningConfigForTask(
+    task,
+    resolvedGroqModel,
+    params.reasoningEffort
+  );
+
   const messages: GroqMessage[] = [];
   if (params.systemInstruction) {
     messages.push({ role: 'system', content: params.systemInstruction });
   }
   messages.push({ role: 'user', content: params.userPrompt });
 
-  const reqHash = hashRequest(messages, {
-    jsonMode: params.jsonMode,
-    temperature: params.temperature,
-    maxTokens: params.maxTokens,
-  });
+  const reqHash = hashRequest(
+    messages,
+    {
+      task,
+      jsonMode: params.jsonMode,
+      temperature: params.temperature,
+      maxTokens: params.maxTokens,
+    },
+    resolvedGroqModel,
+    resolvedGroqReasoning.appliedEffort
+  );
 
   if (!params.skipCache) {
     const cached = generationCache.get(reqHash);
     if (cached && cached.expiresAt > Date.now()) {
+      const cachedProviderType: AiProviderId = cached.result.provider.startsWith('groq')
+        ? 'groq'
+        : 'gemini';
+      logAiRequestHandled({
+        task,
+        provider: cachedProviderType,
+        providerChannel: cached.result.provider,
+        modelId: cached.result.modelId,
+        cached: true,
+        streaming: false,
+      });
       return {
         ...cached.result,
         provider: `${cached.result.provider} (cached)`,
@@ -972,70 +1193,147 @@ export async function runMasterAiGeneration(params: {
   }
 
   const executionPromise = (async () => {
-    let groqError: unknown = null;
     const estTokens = estimateGroqInputTokens(messages);
     const shouldBypassGroqForSize = estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT && isGeminiConfigured();
+    const providerOrder = resolveProviderPrioritySequence(params.preferredProvider);
+    const errors: Partial<Record<AiProviderId, unknown>> = {};
+    let attemptedAnyProvider = false;
 
-    if (isGroqConfigured() && !shouldBypassGroqForSize) {
-      try {
-        const result = await callGroqChatCompletionSequence(messages, {
-          jsonMode: params.jsonMode,
-          maxTokens: params.maxTokens,
-          temperature: params.temperature,
-          timeoutMs: params.timeoutMs,
-          totalBudgetMs: params.totalBudgetMs,
-          externalSignal: params.externalSignal,
-        });
-
-        const output = { text: result.text, provider: result.provider, modelId: GROQ_MODEL };
-        if (!params.jsonMode || isValidJsonContent(output.text)) {
-          setGenerationCacheEntry(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+    const tryGroqProvider = async (
+      providerFallbackUsed: boolean
+    ): Promise<{ text: string; provider: string; modelId: string } | null> => {
+      if (!isGroqConfigured() || shouldBypassGroqForSize) {
+        if (isGroqConfigured() && shouldBypassGroqForSize) {
+          logServerWarn(
+            'ai.master_generation',
+            `Skipping Groq (~${estTokens} estimated tokens exceeds cap); routing to Gemini`,
+            { task }
+          );
         }
-        return output;
-      } catch (err: unknown) {
-        if (params.externalSignal?.aborted) {
-          throw err;
-        }
-        groqError = err;
-        logServerWarn('ai.master_generation', `Groq 1->2->3 failed; routing to ${AUTHORIZED_GEMINI_MODEL}`, {
-          reason: err instanceof Error ? err.message : String(err),
-        });
+        return null;
       }
-    } else if (isGroqConfigured() && shouldBypassGroqForSize) {
-      logServerWarn(
-        'ai.master_generation',
-        `Bypassing Groq (~${estTokens} estimated tokens exceeds cap); routing to ${AUTHORIZED_GEMINI_MODEL}`
-      );
-    }
+      attemptedAnyProvider = true;
+      const result = await callGroqChatCompletionSequence(messages, {
+        task,
+        reasoningEffort: params.reasoningEffort,
+        jsonMode: params.jsonMode,
+        maxTokens: params.maxTokens,
+        temperature: params.temperature,
+        timeoutMs: params.timeoutMs,
+        totalBudgetMs: params.totalBudgetMs,
+        externalSignal: params.externalSignal,
+      });
+      const output = { text: result.text, provider: result.provider, modelId: result.modelId };
+      if (!params.jsonMode || isValidJsonContent(output.text)) {
+        setGenerationCacheEntry(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
+      }
+      logAiRequestHandled({
+        task,
+        provider: 'groq',
+        providerChannel: result.provider,
+        modelId: result.modelId,
+        modelFallbackUsed: result.modelFallbackUsed,
+        providerFallbackUsed,
+        cached: false,
+        streaming: false,
+      });
+      return output;
+    };
 
-    // FINAL PRIORITY 4 FALLBACK: Gemini 3.1 Flash-Lite
-    try {
+    const tryGeminiProvider = async (
+      providerFallbackUsed: boolean
+    ): Promise<{ text: string; provider: string; modelId: string }> => {
+      attemptedAnyProvider = true;
       const geminiRawText = await params.geminiFallback();
+      const actualGeminiModel =
+        params.geminiModelUsedRef?.modelId || getGeminiModel(task);
       const geminiText = params.jsonMode ? geminiRawText.trim() : stripInternalReasoning(geminiRawText);
-      rotationTracker.lastActiveProvider = 'gemini-3.1-flash-lite';
+      rotationTracker.lastActiveProvider = actualGeminiModel;
       const output = {
         text: geminiText,
-        provider: 'gemini-3.1-flash-lite',
-        modelId: AUTHORIZED_GEMINI_MODEL,
+        provider: actualGeminiModel,
+        modelId: actualGeminiModel,
       };
       if (!params.jsonMode || isValidJsonContent(output.text)) {
         setGenerationCacheEntry(reqHash, { result: output, expiresAt: Date.now() + CACHE_TTL_MS });
       }
-      return output;
-    } catch (geminiErr: unknown) {
-      logServerError('ai.master_generation.fallback_failed', geminiErr, {
-        groqError: groqError instanceof Error ? groqError.message : groqError ? String(groqError) : 'bypassed_or_unconfigured',
-        estimatedInputTokens: estTokens,
+      logAiRequestHandled({
+        task,
+        provider: 'gemini',
+        providerChannel: actualGeminiModel,
+        modelId: actualGeminiModel,
+        modelFallbackUsed: Boolean(params.geminiModelUsedRef?.fallbackUsed),
+        providerFallbackUsed,
+        cached: false,
+        streaming: false,
       });
-      const formattedGemini = formatGeminiError(geminiErr);
-      if (formattedGemini.status !== 503 && formattedGemini.status !== 500) {
-        throw geminiErr;
+      return output;
+    };
+
+    for (let idx = 0; idx < providerOrder.length; idx++) {
+      const provider = providerOrder[idx];
+      const nextProvider = providerOrder[idx + 1];
+      const isProviderFallback = attemptedAnyProvider;
+
+      try {
+        if (provider === 'groq') {
+          const groqResult = await tryGroqProvider(isProviderFallback);
+          if (groqResult) return groqResult;
+          continue;
+        }
+        return await tryGeminiProvider(isProviderFallback);
+      } catch (err: unknown) {
+        if (params.externalSignal?.aborted) {
+          throw err;
+        }
+        errors[provider] = err;
+
+        const hasNextGroq = nextProvider === 'groq' && isGroqConfigured() && !shouldBypassGroqForSize;
+        const hasNextGemini = nextProvider === 'gemini';
+        if (hasNextGroq || hasNextGemini) {
+          logServerWarn(
+            'ai.provider_fallback',
+            `Provider "${provider}" failed; failing over to "${nextProvider}"`,
+            {
+              task,
+              failedProvider: provider,
+              nextProvider,
+              reason: err instanceof Error ? err.message : String(err),
+            }
+          );
+          continue;
+        }
       }
-      throw Object.assign(
-        new Error('Brainstine is temporarily unavailable. Please try again shortly.'),
-        { statusCode: 503 }
-      );
     }
+
+    const finalErr = errors[providerOrder[providerOrder.length - 1]] ?? errors.gemini ?? errors.groq;
+    logServerError('ai.master_generation.fallback_failed', finalErr, {
+      task,
+      providerOrder,
+      groqError:
+        errors.groq instanceof Error
+          ? errors.groq.message
+          : errors.groq
+            ? String(errors.groq)
+            : 'unconfigured_or_not_tried',
+      geminiError:
+        errors.gemini instanceof Error
+          ? errors.gemini.message
+          : errors.gemini
+            ? String(errors.gemini)
+            : 'unconfigured_or_not_tried',
+      estimatedInputTokens: estTokens,
+    });
+    if (errors.gemini) {
+      const formattedGemini = formatGeminiError(errors.gemini);
+      if (formattedGemini.status !== 503 && formattedGemini.status !== 500) {
+        throw errors.gemini;
+      }
+    }
+    throw Object.assign(
+      new Error('Brainstine is temporarily unavailable. Please try again shortly.'),
+      { statusCode: 503 }
+    );
   })();
 
   if (!params.skipCache) {
@@ -1053,10 +1351,13 @@ export async function runMasterAiGeneration(params: {
 }
 
 // ============================================================================
-// MASTER UNIFIED STREAM (Groq 1 -> Groq 2 -> Groq 3 -> Gemini 3.1 Flash-Lite)
+// MASTER UNIFIED STREAM (Groq <-> Gemini Provider Fallback)
 // ============================================================================
 
 export async function runMasterAiStream(params: {
+  task?: AiTaskType;
+  preferredProvider?: AiProviderId;
+  reasoningEffort?: GroqReasoningEffort;
   systemInstruction?: string;
   userPrompt?: string;
   messages?: GroqMessage[];
@@ -1065,9 +1366,10 @@ export async function runMasterAiStream(params: {
   maxTokens?: number;
   timeoutMs?: number;
   externalSignal?: AbortSignal;
+  geminiModelUsedRef?: { modelId: string; fallbackUsed?: boolean };
   geminiFallback: () => Promise<void>;
 }): Promise<{ provider: string; modelId: string }> {
-  let groqError: unknown = null;
+  const task = params.task ?? 'default';
   let anyChunkEmitted = false;
 
   const trackedOnChunk = (chunk: string) => {
@@ -1091,51 +1393,122 @@ export async function runMasterAiStream(params: {
 
   const estTokens = estimateGroqInputTokens(msgs);
   const shouldBypassGroqForSize = estTokens > GROQ_SAFE_INPUT_TOKEN_LIMIT && isGeminiConfigured();
+  const providerOrder = resolveProviderPrioritySequence(params.preferredProvider);
+  const errors: Partial<Record<AiProviderId, unknown>> = {};
+  let attemptedAnyProvider = false;
 
-  if (isGroqConfigured() && !shouldBypassGroqForSize) {
-    try {
-      const res = await callGroqChatStreamSequence(msgs, trackedOnChunk, {
-        temperature: params.temperature,
-        maxTokens: params.maxTokens,
-        timeoutMs: params.timeoutMs,
-        externalSignal: params.externalSignal,
-      });
-      return { provider: res.provider, modelId: GROQ_MODEL };
-    } catch (err: unknown) {
-      if (anyChunkEmitted || params.externalSignal?.aborted) {
-        // Never duplicate chunks by failing over after output already started streaming
-        throw err;
+  for (let idx = 0; idx < providerOrder.length; idx++) {
+    const provider = providerOrder[idx];
+    const nextProvider = providerOrder[idx + 1];
+    const isProviderFallback = attemptedAnyProvider;
+
+    if (provider === 'groq') {
+      if (!isGroqConfigured() || shouldBypassGroqForSize) {
+        if (isGroqConfigured() && shouldBypassGroqForSize) {
+          logServerWarn(
+            'ai.master_stream',
+            `Skipping Groq stream (~${estTokens} estimated tokens exceeds cap); routing to Gemini`,
+            { task }
+          );
+        }
+        continue;
       }
-      groqError = err;
-      logServerWarn('ai.master_stream', `Groq 1->2->3 stream failed before output; failing over to ${AUTHORIZED_GEMINI_MODEL}`, {
-        reason: err instanceof Error ? err.message : String(err),
-      });
+      attemptedAnyProvider = true;
+      try {
+        const res = await callGroqChatStreamSequence(msgs, trackedOnChunk, {
+          task,
+          reasoningEffort: params.reasoningEffort,
+          temperature: params.temperature,
+          maxTokens: params.maxTokens,
+          timeoutMs: params.timeoutMs,
+          externalSignal: params.externalSignal,
+        });
+        logAiRequestHandled({
+          task,
+          provider: 'groq',
+          providerChannel: res.provider,
+          modelId: res.modelId,
+          modelFallbackUsed: res.modelFallbackUsed,
+          providerFallbackUsed: isProviderFallback,
+          cached: false,
+          streaming: true,
+        });
+        return { provider: res.provider, modelId: res.modelId };
+      } catch (err: unknown) {
+        if (anyChunkEmitted || params.externalSignal?.aborted) {
+          throw err;
+        }
+        errors.groq = err;
+        if (nextProvider === 'gemini') {
+          logServerWarn(
+            'ai.stream_provider_fallback',
+            `Provider "groq" stream failed before first chunk; failing over to "gemini"`,
+            {
+              task,
+              failedProvider: 'groq',
+              nextProvider: 'gemini',
+              reason: err instanceof Error ? err.message : String(err),
+            }
+          );
+          continue;
+        }
+      }
+    } else {
+      attemptedAnyProvider = true;
+      try {
+        await params.geminiFallback();
+        const actualGeminiModel =
+          params.geminiModelUsedRef?.modelId || getGeminiModel(task);
+        rotationTracker.lastActiveProvider = actualGeminiModel;
+        logAiRequestHandled({
+          task,
+          provider: 'gemini',
+          providerChannel: actualGeminiModel,
+          modelId: actualGeminiModel,
+          modelFallbackUsed: Boolean(params.geminiModelUsedRef?.fallbackUsed),
+          providerFallbackUsed: isProviderFallback,
+          cached: false,
+          streaming: true,
+        });
+        return { provider: actualGeminiModel, modelId: actualGeminiModel };
+      } catch (err: unknown) {
+        if (anyChunkEmitted || params.externalSignal?.aborted) {
+          throw err;
+        }
+        errors.gemini = err;
+        if (nextProvider === 'groq' && isGroqConfigured() && !shouldBypassGroqForSize) {
+          logServerWarn(
+            'ai.stream_provider_fallback',
+            `Provider "gemini" stream failed before first chunk; failing over to "groq"`,
+            {
+              task,
+              failedProvider: 'gemini',
+              nextProvider: 'groq',
+              reason: err instanceof Error ? err.message : String(err),
+            }
+          );
+          continue;
+        }
+      }
     }
-  } else if (isGroqConfigured() && shouldBypassGroqForSize) {
-    logServerWarn(
-      'ai.master_stream',
-      `Bypassing Groq stream (~${estTokens} estimated tokens exceeds cap); routing directly to ${AUTHORIZED_GEMINI_MODEL}`
-    );
   }
 
-  try {
-    await params.geminiFallback();
-    rotationTracker.lastActiveProvider = 'gemini-3.1-flash-lite';
-    return { provider: 'gemini-3.1-flash-lite', modelId: AUTHORIZED_GEMINI_MODEL };
-  } catch (geminiErr: unknown) {
-    logServerError('ai.master_stream.fallback_failed', geminiErr, {
-      groqError: groqError instanceof Error ? groqError.message : groqError ? String(groqError) : 'bypassed_or_unconfigured',
-      estimatedInputTokens: estTokens,
-    });
-    const formattedGemini = formatGeminiError(geminiErr);
+  const finalErr = errors[providerOrder[providerOrder.length - 1]] ?? errors.gemini ?? errors.groq;
+  logServerError('ai.master_stream.fallback_failed', finalErr, {
+    task,
+    providerOrder,
+    estimatedInputTokens: estTokens,
+  });
+  if (errors.gemini) {
+    const formattedGemini = formatGeminiError(errors.gemini);
     if (formattedGemini.status !== 503 && formattedGemini.status !== 500) {
-      throw geminiErr;
+      throw errors.gemini;
     }
-    throw Object.assign(
-      new Error('Brainstine is temporarily unavailable. Please try again shortly.'),
-      { statusCode: 503 }
-    );
   }
+  throw Object.assign(
+    new Error('Brainstine is temporarily unavailable. Please try again shortly.'),
+    { statusCode: 503 }
+  );
 }
 
 // ============================================================================
@@ -1149,6 +1522,7 @@ export async function probeIndividualGroqKey(
   ok: boolean;
   latencyMs: number;
   status?: number;
+  model?: string;
   error?: string;
   rateLimits?: {
     limitRequests: string | null;
@@ -1163,6 +1537,8 @@ export async function probeIndividualGroqKey(
   const start = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const probeModel = getGroqModel('probe');
+  const reasoningRes = resolveGroqReasoningConfigForTask('probe', probeModel);
 
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -1173,12 +1549,17 @@ export async function probeIndividualGroqKey(
         'User-Agent': 'aistudio-build',
       },
       body: JSON.stringify({
-        model: GROQ_MODEL,
+        model: probeModel,
         messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
         max_tokens: 8,
         temperature: 0,
-        ...(GROQ_MODEL.includes('gpt-oss')
-          ? { reasoning_effort: 'low', reasoning_format: 'hidden' }
+        ...(reasoningRes.supported && reasoningRes.appliedEffort
+          ? {
+              reasoning_effort: reasoningRes.appliedEffort,
+              ...(reasoningRes.reasoningFormat
+                ? { reasoning_format: reasoningRes.reasoningFormat }
+                : {}),
+            }
           : {}),
       }),
       signal: controller.signal,
@@ -1195,14 +1576,26 @@ export async function probeIndividualGroqKey(
       retryAfter: res.headers.get('retry-after'),
     };
     if (res.ok) {
-      return { ok: true, latencyMs, status: res.status, rateLimits };
+      return { ok: true, latencyMs, status: res.status, model: probeModel, rateLimits };
     }
     const errText = await res.text().catch(() => '');
-    return { ok: false, latencyMs, status: res.status, error: errText.slice(0, 150), rateLimits };
+    return {
+      ok: false,
+      latencyMs,
+      status: res.status,
+      model: probeModel,
+      error: errText.slice(0, 150),
+      rateLimits,
+    };
   } catch (err: unknown) {
     const latencyMs = Date.now() - start;
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, latencyMs, error: msg.includes('aborted') ? 'Request timed out' : msg };
+    return {
+      ok: false,
+      latencyMs,
+      model: probeModel,
+      error: msg.includes('aborted') ? 'Request timed out' : msg,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -1218,7 +1611,7 @@ export async function testGroqKeyFailover(): Promise<{
   if (cfg.key1) sequenceTested.push('Groq 1');
   if (cfg.key2) sequenceTested.push('Groq 2');
   if (cfg.key3) sequenceTested.push('Groq 3');
-  sequenceTested.push(`Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`);
+  sequenceTested.push(`Gemini Fallback (${getGeminiModel()})`);
 
   return {
     pass: true,
@@ -1229,14 +1622,25 @@ export async function testGroqKeyFailover(): Promise<{
 export function getGroqServiceDiagnostics() {
   const cfg = getGroqKeyConfig();
   const now = Date.now();
+  const activeGroqModel = getGroqModel();
+  const fallbackGroqModel = getGroqFallbackModel();
+  const activeGeminiModel = getGeminiModel();
+  const fallbackGeminiModel = getGeminiFallbackModel();
+
   return {
-    groqModel: GROQ_MODEL,
-    geminiFallbackModel: AUTHORIZED_GEMINI_MODEL,
+    providerPriority: resolveProviderPrioritySequence(),
+    groqModel: activeGroqModel,
+    groqFallbackModel: fallbackGroqModel,
+    configuredGroqModel: getConfiguredGroqModel(),
+    geminiFallbackModel: activeGeminiModel,
+    geminiSecondaryFallbackModel: fallbackGeminiModel,
+    configuredGeminiModel: getConfiguredGeminiModel(),
+    taskConfigurations: getAllTaskConfigurationSummaries(),
     sequenceOrder: [
       'Groq 1',
       'Groq 2',
       'Groq 3',
-      `Gemini 3.1 Flash-Lite (${AUTHORIZED_GEMINI_MODEL})`,
+      `Gemini Fallback (${activeGeminiModel})`,
     ],
     primaryProvider: 'groq-key1',
     lastActiveProvider: rotationTracker.lastActiveProvider,

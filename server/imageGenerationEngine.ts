@@ -1,4 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import {
+  DEFAULT_IMAGE_GEN_MODEL,
+  sanitizeOptionalSecret,
+  validateSafeImageEndpointUrl,
+} from './aiModelConfig.ts';
 
 export type HonestImageResolutionTier = '4K' | '2K' | '1K' | 'HD' | 'Standard';
 
@@ -43,7 +48,18 @@ export interface VisualInfrastructureStatus {
   configured: boolean;
   providerId: string | null;
   providerName: string | null;
+  allowLocalImageGen: boolean;
+  hfTokenAvailable: boolean;
+  openWeightEndpointConfigured: boolean;
   reason?: string;
+}
+
+export function isLocalImageGenEnabled(): boolean {
+  return process.env.ALLOW_LOCAL_IMAGE_GEN?.trim().toLowerCase() === 'true';
+}
+
+export function isHuggingFaceTokenAvailable(): boolean {
+  return sanitizeOptionalSecret(process.env.HF_TOKEN) !== null;
 }
 
 /**
@@ -192,32 +208,7 @@ export function inspectImageBufferMetadata(
   return null;
 }
 
-function validateSafeExternalUrl(rawUrl: string, allowLocalhost: boolean): URL | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.username || parsed.password) return null;
-    const host = parsed.hostname.toLowerCase();
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    if (isLocal) {
-      if (!allowLocalhost) return null;
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
-    }
-    if (parsed.protocol !== 'https:') return null;
-    const isPrivateOrMetadata =
-      host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^fc00:|^fe80:/i.test(host);
-    if (isPrivateOrMetadata) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
+const validateSafeExternalUrl = validateSafeImageEndpointUrl;
 
 function resolveTargetDimensions(aspectRatio: VisualGenerationRequest['aspectRatio']): {
   width: number;
@@ -248,17 +239,17 @@ function buildAcademicVisualPrompt(req: VisualGenerationRequest): string {
 
 /**
  * Provider 1: Open-Weight Self-Hosted / Free HTTP Inference Endpoint (OpenAI-compatible or A1111/Diffusers).
- * Activated via IMAGE_GEN_API_URL (and optional IMAGE_GEN_API_KEY / IMAGE_GEN_MODEL).
+ * Optionally activated via IMAGE_GEN_API_URL (+ optional IMAGE_GEN_API_KEY / IMAGE_GEN_MODEL).
+ * ALLOW_LOCAL_IMAGE_GEN defaults strictly to false.
  */
 export class OpenWeightHttpImageProvider implements ImageGenerationProvider {
   readonly id = 'open-weight-http';
   readonly displayName = 'Open-Weight Diffusion Endpoint';
 
   private getUrl(): URL | null {
-    const raw = (process.env.IMAGE_GEN_API_URL || '').trim();
+    const raw = sanitizeOptionalSecret(process.env.IMAGE_GEN_API_URL);
     if (!raw) return null;
-    const allowLocal = process.env.ALLOW_LOCAL_IMAGE_GEN === 'true';
-    return validateSafeExternalUrl(raw, allowLocal);
+    return validateSafeExternalUrl(raw, isLocalImageGenEnabled());
   }
 
   isConfigured(): boolean {
@@ -268,10 +259,13 @@ export class OpenWeightHttpImageProvider implements ImageGenerationProvider {
   async generateImage(req: VisualGenerationRequest) {
     const endpoint = this.getUrl();
     if (!endpoint) {
-      throw new Error('Open-weight image endpoint URL is missing or blocked by security policy.');
+      throw Object.assign(
+        new Error('Optional open-weight image endpoint (IMAGE_GEN_API_URL) is unavailable or disabled by local-network policy.'),
+        { statusCode: 503 }
+      );
     }
-    const apiKey = (process.env.IMAGE_GEN_API_KEY || '').trim();
-    const modelName = (process.env.IMAGE_GEN_MODEL || 'flux-schnell').trim();
+    const apiKey = sanitizeOptionalSecret(process.env.IMAGE_GEN_API_KEY);
+    const modelName = process.env.IMAGE_GEN_MODEL?.trim() || DEFAULT_IMAGE_GEN_MODEL;
     const dims = resolveTargetDimensions(req.aspectRatio);
     const fullPrompt = buildAcademicVisualPrompt(req);
 
@@ -338,10 +332,7 @@ export class OpenWeightHttpImageProvider implements ImageGenerationProvider {
 
       const remoteUrl = payload.data?.[0]?.url;
       if (typeof remoteUrl === 'string') {
-        const safeRemote = validateSafeExternalUrl(
-          remoteUrl,
-          process.env.ALLOW_LOCAL_IMAGE_GEN === 'true'
-        );
+        const safeRemote = validateSafeExternalUrl(remoteUrl, isLocalImageGenEnabled());
         if (!safeRemote) {
           throw new Error('Provider returned an unsafe or non-HTTPS image URL.');
         }
@@ -368,21 +359,24 @@ export class OpenWeightHttpImageProvider implements ImageGenerationProvider {
 }
 
 /**
- * Provider 2: Hugging Face Open-Weight Inference Provider (FLUX.1-schnell / SDXL).
- * Activated via HF_TOKEN (+ optional HF_IMAGE_MODEL).
+ * Provider 2: Optional Hugging Face Open-Weight Inference Provider (FLUX.1-schnell / SDXL).
+ * Activated only when an optional valid HF_TOKEN is explicitly provided.
  */
 export class HuggingFaceOpenWeightProvider implements ImageGenerationProvider {
   readonly id = 'huggingface-open-weight';
   readonly displayName = 'Hugging Face Open-Weight Inference';
 
   isConfigured(): boolean {
-    return Boolean((process.env.HF_TOKEN || '').trim());
+    return isHuggingFaceTokenAvailable();
   }
 
   async generateImage(req: VisualGenerationRequest) {
-    const token = (process.env.HF_TOKEN || '').trim();
+    const token = sanitizeOptionalSecret(process.env.HF_TOKEN);
     if (!token) {
-      throw new Error('HF_TOKEN is not configured.');
+      throw Object.assign(
+        new Error('Optional Hugging Face credential (HF_TOKEN) is unavailable on this server.'),
+        { statusCode: 503 }
+      );
     }
     const model = (process.env.HF_IMAGE_MODEL || 'black-forest-labs/FLUX.1-schnell').trim();
     if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(model)) {
@@ -434,15 +428,15 @@ export class OptionalGeminiImageProvider implements ImageGenerationProvider {
 
   isConfigured(): boolean {
     return (
-      process.env.ENABLE_GEMINI_IMAGE_GEN === 'true' &&
-      Boolean((process.env.GEMINI_API_KEY || '').trim())
+      process.env.ENABLE_GEMINI_IMAGE_GEN?.trim().toLowerCase() === 'true' &&
+      Boolean(sanitizeOptionalSecret(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY))
     );
   }
 
   async generateImage(req: VisualGenerationRequest) {
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey || process.env.ENABLE_GEMINI_IMAGE_GEN !== 'true') {
-      throw new Error('Optional Gemini image adapter is disabled.');
+    const apiKey = sanitizeOptionalSecret(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+    if (!apiKey || process.env.ENABLE_GEMINI_IMAGE_GEN?.trim().toLowerCase() !== 'true') {
+      throw Object.assign(new Error('Optional Gemini image adapter is disabled.'), { statusCode: 503 });
     }
     const model = (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim();
     const ai = new GoogleGenAI({ apiKey });
@@ -485,19 +479,29 @@ export function getVisualGenerationStatus(
   providers: ImageGenerationProvider[] = DEFAULT_PROVIDERS
 ): VisualInfrastructureStatus {
   const active = resolveActiveImageProvider(providers);
+  const allowLocalImageGen = isLocalImageGenEnabled();
+  const hfTokenAvailable = isHuggingFaceTokenAvailable();
+  const openWeightEndpointConfigured = new OpenWeightHttpImageProvider().isConfigured();
+
   if (active) {
     return {
       configured: true,
       providerId: active.id,
       providerName: active.displayName,
+      allowLocalImageGen,
+      hfTokenAvailable,
+      openWeightEndpointConfigured,
     };
   }
   return {
     configured: false,
     providerId: null,
     providerName: null,
+    allowLocalImageGen,
+    hfTokenAvailable,
+    openWeightEndpointConfigured,
     reason:
-      'On-demand realistic AI image generation is not configured on this server (no IMAGE_GEN_API_URL or HF_TOKEN set). Curated scientific plates and interactive vector diagrams remain active.',
+      'Optional external realistic image generation is disabled because no external image credentials (such as HF_TOKEN or IMAGE_GEN_API_URL) are configured. Core Brainstine features, curated scientific plates, and interactive vector diagrams remain active.',
   };
 }
 
@@ -507,8 +511,11 @@ export async function generateRealisticEducationalVisual(
 ): Promise<GeneratedVisualResult> {
   const provider = resolveActiveImageProvider(providers);
   if (!provider) {
-    throw new Error(
-      'No realistic AI image provider is configured (set IMAGE_GEN_API_URL or HF_TOKEN to enable open-weight image synthesis).'
+    throw Object.assign(
+      new Error(
+        'Optional external realistic image generation is disabled because no external image provider credentials are available on this server.'
+      ),
+      { statusCode: 503 }
     );
   }
 

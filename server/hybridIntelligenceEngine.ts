@@ -22,15 +22,21 @@ import {
 } from './documentEngine.ts';
 import { computeRenderedSummaryWordCount } from './condensationEngine.ts';
 import {
-  AUTHORIZED_GEMINI_MODEL,
+  AiInvalidResponseError,
   getGeminiClient,
+  getGeminiModel,
   getModelThinkingConfig,
   isGeminiConfigured,
   parseAiJsonResponse,
   runWithGeminiModel,
   withRetry,
-  AiInvalidResponseError,
 } from './geminiService.ts';
+import {
+  type AiProviderId,
+  type AiTaskType,
+  type GroqReasoningEffort,
+  logAiRequestHandled,
+} from './aiModelConfig.ts';
 import {
   createStreamingReasoningFilter,
   isGroqConfigured,
@@ -806,6 +812,9 @@ export async function executeHybridSummaryGeneration(params: {
         });
 
         const batchRes = await executeHybridAiRotation({
+          task: 'summarization',
+          thinkingLevel: ThinkingLevel.LOW,
+          reasoningEffort: 'low',
           systemInstruction: `You are extracting complete section-level academic understanding (${attemptLabel}) for ${baseSummary.subjectArea}. You are processing batch ${batchIndex + 1} of ${totalBatches} within a larger document. Return one synthesis entry for EVERY section in this batch, faithfully preserving steps, definitions, advantages/disadvantages, tables, examples, and programming operators/formulas in complete sentences. Return JSON: {"sectionSyntheses":[{"heading":"exact section heading","keySynthesis":"2-4 complete sentences preserving key concepts, ordered steps, advantages/disadvantages, operators/formulas, and examples."}]}`,
           userPrompt: `Extract faithful section syntheses for EVERY section listed in this batch:\n${batchPayload}`,
           jsonMode: true,
@@ -1001,6 +1010,7 @@ Return a valid JSON object:
 
     const userPrompt = `Synthesize clear, complete, subject-appropriate academic study notes from the following validated 50% document structure without dropping any major heading, process, programming construct, advantage/disadvantage, comparison table, or classification:\n${serializedPayload}`;
     const aiResult = await executeHybridAiRotation({
+      task: 'summarization',
       systemInstruction: aiSystemPrompt,
       userPrompt,
       jsonMode: true,
@@ -2251,6 +2261,7 @@ ${buildFormatPromptInstructions(effectiveBatchFormat, Math.max(1, needObjective)
     const userPrompt = `Topic: "${params.topicTitle}"\nRequested batch count: ${askCount} unique questions (remaining needed overall: ${remaining}).${seedNote}${contextBlock}${avoidBlock}`;
 
     const res = await executeHybridAiRotation({
+      task: 'quiz_generation',
       systemInstruction: sysPrompt,
       userPrompt,
       jsonMode: true,
@@ -2340,6 +2351,7 @@ ${buildFormatPromptInstructions(params.format, objNeed, theoryNeed)}`;
   const userPrompt = `Study Material Excerpt:${seedNote}\n${params.sourceExcerpt.slice(0, 16500)}${existingBlock}`;
 
   const res = await executeHybridAiRotation({
+    task: 'quiz_generation',
     systemInstruction: sysPrompt,
     userPrompt,
     jsonMode: true,
@@ -2885,10 +2897,14 @@ function extractCleanGeminiText(response: GeminiResponseLike | undefined, preser
 
 /**
  * Shared 60/40 Hybrid Engine AI Provider Rotation Executor:
- * Priority Sequence: 1. Groq 1 -> 2. Groq 2 -> 3. Groq 3 -> 4. Gemini 3.1 Flash-Lite.
- * Multimodal image parts route directly to Gemini 3.1 Flash-Lite Vision.
+ * Priority Sequence: 1. Groq 1 -> 2. Groq 2 -> 3. Groq 3 -> 4. Groq Fallback Model -> 5. Gemini (+ Fallback Model).
+ * Multimodal image parts route directly to Gemini Vision.
  */
 export async function executeHybridAiRotation(params: {
+  task?: AiTaskType;
+  preferredProvider?: AiProviderId;
+  thinkingLevel?: ThinkingLevel;
+  reasoningEffort?: GroqReasoningEffort;
   parts?: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
   systemInstruction: string;
   geminiSystemInstruction?: string;
@@ -2903,18 +2919,20 @@ export async function executeHybridAiRotation(params: {
   responseSchema?: Record<string, unknown>;
   externalSignal?: AbortSignal;
 }): Promise<{ text: string; provider: string; modelId: string }> {
+  const task: AiTaskType = params.task ?? 'default';
   const hasImage = Boolean(params.parts?.some((p) => 'inlineData' in p));
+  const geminiModelUsedRef = { modelId: getGeminiModel(task), fallbackUsed: false };
 
   const runGemini = async (): Promise<string> => {
     const ai = getGeminiClient();
-    const { result: response } = await runWithGeminiModel(
+    const { result: response, modelUsed, fallbackUsed } = await runWithGeminiModel(
       (model, signal) =>
         ai.models.generateContent({
           model,
           contents: params.parts ? { parts: params.parts } : params.userPrompt,
           config: {
             systemInstruction: params.geminiSystemInstruction ?? params.systemInstruction,
-            ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+            ...getModelThinkingConfig(task, model, params.thinkingLevel),
             abortSignal: signal,
             ...(typeof params.temperature === 'number' ? { temperature: params.temperature } : {}),
             ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
@@ -2922,17 +2940,23 @@ export async function executeHybridAiRotation(params: {
           },
         }),
       {
+        task,
         maxRetries: typeof params.geminiTimeoutMs === 'number' ? 1 : 2,
         timeoutMs: params.geminiTimeoutMs ?? 45000,
         externalSignal: params.externalSignal,
       }
     );
+    geminiModelUsedRef.modelId = modelUsed;
+    geminiModelUsedRef.fallbackUsed = fallbackUsed;
     const extracted = extractCleanGeminiText(response as GeminiResponseLike, Boolean(params.jsonMode));
     return extracted || (params.jsonMode ? '{}' : '');
   };
 
   if (!hasImage) {
     return runMasterAiGeneration({
+      task,
+      preferredProvider: params.preferredProvider,
+      reasoningEffort: params.reasoningEffort,
       systemInstruction: params.systemInstruction,
       userPrompt: params.userPrompt,
       jsonMode: params.jsonMode,
@@ -2942,15 +2966,32 @@ export async function executeHybridAiRotation(params: {
       totalBudgetMs: params.totalBudgetMs,
       skipCache: params.skipCache,
       externalSignal: params.externalSignal,
+      geminiModelUsedRef,
       geminiFallback: runGemini,
     });
   }
 
   const text = await runGemini();
-  return { text, provider: 'gemini-3.1-flash-lite-vision', modelId: AUTHORIZED_GEMINI_MODEL };
+  const visionProvider = `${geminiModelUsedRef.modelId}-vision`;
+  logAiRequestHandled({
+    task,
+    provider: 'gemini',
+    providerChannel: visionProvider,
+    modelId: geminiModelUsedRef.modelId,
+    modelFallbackUsed: geminiModelUsedRef.fallbackUsed,
+    providerFallbackUsed: false,
+    cached: false,
+    streaming: false,
+  });
+  return {
+    text,
+    provider: visionProvider,
+    modelId: geminiModelUsedRef.modelId,
+  };
 }
 
 export async function generateStructuredAiOrVisionJson<T>(params: {
+  task?: AiTaskType;
   parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
   systemInstruction: string;
   jsonSystemInstruction: string;
@@ -2960,6 +3001,7 @@ export async function generateStructuredAiOrVisionJson<T>(params: {
   skipCache?: boolean;
 }): Promise<{ text: string; provider: string }> {
   const res = await executeHybridAiRotation({
+    task: params.task,
     parts: params.parts,
     systemInstruction: params.jsonSystemInstruction,
     geminiSystemInstruction: params.systemInstruction,
@@ -2973,6 +3015,7 @@ export async function generateStructuredAiOrVisionJson<T>(params: {
 }
 
 export async function generatePlainAiOrVisionText(params: {
+  task?: AiTaskType;
   parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
   systemInstruction: string;
   textPrompt: string;
@@ -2980,6 +3023,7 @@ export async function generatePlainAiOrVisionText(params: {
   skipCache?: boolean;
 }): Promise<{ text: string; provider: string }> {
   const res = await executeHybridAiRotation({
+    task: params.task,
     parts: params.parts,
     systemInstruction: params.systemInstruction,
     geminiSystemInstruction: params.systemInstruction,
@@ -3089,6 +3133,7 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
   req: Request;
   res: Response;
   operationName: 'ai.chat.stream' | 'ai.tutor.stream';
+  task?: AiTaskType;
   prepare: () => Promise<{
     parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
     systemInstruction: string;
@@ -3142,13 +3187,17 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
       }
     }, 4000);
 
+    const task: AiTaskType =
+      params.task ?? (params.operationName === 'ai.tutor.stream' ? 'tutor' : 'chatbot');
+    const defaultGeminiModel = getGeminiModel(task);
+    const geminiModelUsedRef = { modelId: defaultGeminiModel, fallbackUsed: false };
     const metaPrefix = prep.metaPrefix;
     const reasoningFilter = createStreamingReasoningFilter();
     let fullText = '';
     let emittedLength = 0;
     let resolvedProvider = prep.hasImage
-      ? 'gemini-3.1-flash-lite-vision'
-      : 'gemini-3.1-flash-lite';
+      ? `${defaultGeminiModel}-vision`
+      : defaultGeminiModel;
 
     const attemptController = new AbortController();
     const abortOnDisconnect = () => attemptController.abort(clientDisconnectController.signal.reason);
@@ -3180,31 +3229,44 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
 
     const runGeminiStream = async () => {
       const ai = getGeminiClient();
-      const { iterator, firstResult } = await openStreamAndPullFirstChunk(
-        (signal) =>
-          ai.models.generateContentStream({
-            model: AUTHORIZED_GEMINI_MODEL,
-            contents: { parts: prep.parts },
-            config: {
-              systemInstruction: prep.systemInstruction,
-              ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
-              abortSignal: signal,
-            },
-          }),
+      const { result: opened, modelUsed, fallbackUsed } = await runWithGeminiModel(
+        async (model) =>
+          openStreamAndPullFirstChunk(
+            (signal) =>
+              ai.models.generateContentStream({
+                model,
+                contents: { parts: prep.parts },
+                config: {
+                  systemInstruction: prep.systemInstruction,
+                  ...getModelThinkingConfig(task, model),
+                  abortSignal: signal,
+                },
+              }),
+            {
+              timeoutMs: 45000,
+              externalSignal: attemptController.signal,
+            }
+          ),
         {
+          task,
+          maxRetries: 0,
           timeoutMs: 45000,
           externalSignal: attemptController.signal,
         }
       );
 
-      let step = firstResult;
+      geminiModelUsedRef.modelId = modelUsed;
+      geminiModelUsedRef.fallbackUsed = fallbackUsed;
+      resolvedProvider = prep.hasImage ? `${modelUsed}-vision` : modelUsed;
+
+      let step = opened.firstResult;
       while (!step.done) {
         if (clientClosed) break;
         const cleanDelta = extractCleanGeminiText(step.value as GeminiResponseLike, false);
         if (cleanDelta) {
           onChunkCallback(cleanDelta);
         }
-        step = await iterator.next();
+        step = await opened.iterator.next();
       }
     };
 
@@ -3212,16 +3274,28 @@ export async function executeHybridStreamingTurn<TMeta extends Record<string, un
       resetStallTimer(60000);
       if (!prep.hasImage) {
         const streamRes = await runMasterAiStream({
+          task,
           systemInstruction: prep.systemInstruction,
           userPrompt: prep.textPrompt,
           maxTokens: prep.maxTokens,
           externalSignal: attemptController.signal,
           onChunk: onChunkCallback,
+          geminiModelUsedRef,
           geminiFallback: runGeminiStream,
         });
         resolvedProvider = streamRes.provider;
       } else {
         await runGeminiStream();
+        logAiRequestHandled({
+          task,
+          provider: 'gemini',
+          providerChannel: resolvedProvider,
+          modelId: geminiModelUsedRef.modelId,
+          modelFallbackUsed: geminiModelUsedRef.fallbackUsed,
+          providerFallbackUsed: false,
+          cached: false,
+          streaming: true,
+        });
       }
     } finally {
       clientDisconnectController.signal.removeEventListener('abort', abortOnDisconnect);

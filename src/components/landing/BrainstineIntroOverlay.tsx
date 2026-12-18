@@ -1,9 +1,11 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { BrainFallbackVisual } from './BrainFallbackVisual';
-
-const BrainstineBrainCanvas = lazy(() => import('./BrainstineBrainCanvas'));
+import {
+  CanvasErrorBoundary,
+  LazyBrainstineBrainCanvas as BrainstineBrainCanvas,
+} from './loadBrainCanvas';
 
 interface BrainstineIntroOverlayProps {
   onComplete: () => void;
@@ -71,12 +73,14 @@ export function BrainstineIntroOverlay({ onComplete }: BrainstineIntroOverlayPro
 
       {/* Full-Viewport 3D Brain Stage — the sculpted human brain dominates the scene */}
       <div className="absolute inset-0 z-10">
-        <Suspense fallback={<BrainFallbackVisual className="h-full w-full" />}>
-          <BrainstineBrainCanvas
-            phase={stage === 3 ? 'transitioning' : 'intro'}
-            interactive={false}
-          />
-        </Suspense>
+        <CanvasErrorBoundary fallback={<BrainFallbackVisual className="h-full w-full" />}>
+          <Suspense fallback={<BrainFallbackVisual className="h-full w-full" />}>
+            <BrainstineBrainCanvas
+              phase={stage === 3 ? 'transitioning' : 'intro'}
+              interactive={false}
+            />
+          </Suspense>
+        </CanvasErrorBoundary>
       </div>
 
       {/* Subtle Bottom Scrim ensuring crisp Brand & Tagline legibility without obscuring the Brain above */}

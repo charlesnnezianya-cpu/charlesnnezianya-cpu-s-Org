@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -25,33 +25,10 @@ import { ThemeSelector } from './ThemeSelector';
 import { BrainFallbackVisual } from './landing/BrainFallbackVisual';
 import { BrainstineIntroOverlay } from './landing/BrainstineIntroOverlay';
 import { FeatureShowcases } from './landing/FeatureShowcases';
-
-const BrainstineBrainCanvas = lazy(() => import('./landing/BrainstineBrainCanvas'));
-
-class CanvasErrorBoundary extends React.Component<
-  { children: React.ReactNode; onError?: () => void },
-  { hasError: boolean }
-> {
-  constructor(props: { children: React.ReactNode; onError?: () => void }) {
-    super(props);
-    this.state = { hasError: false };
-  }
-
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true };
-  }
-
-  componentDidCatch(): void {
-    this.props.onError?.();
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return null;
-    }
-    return this.props.children;
-  }
-}
+import {
+  CanvasErrorBoundary,
+  LazyBrainstineBrainCanvas as BrainstineBrainCanvas,
+} from './landing/loadBrainCanvas';
 
 interface WelcomePageProps {
   onOpenAuth: (mode: AuthModalMode, targetSection?: DashboardSection) => void;

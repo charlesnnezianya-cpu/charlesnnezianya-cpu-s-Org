@@ -3,7 +3,6 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
-import { ThinkingLevel } from '@google/genai';
 import {
   extractPdfContentLocal,
   extractTextFromImageLocal,
@@ -26,7 +25,6 @@ import type {
   TutorMode,
 } from '../src/types/brainstine.ts';
 import {
-  AUTHORIZED_GEMINI_MODEL,
   AiInvalidResponseError,
   ensureResolvedGeminiModel,
   getConfiguredGeminiModel,
@@ -53,8 +51,13 @@ import {
   probeIndividualGroqKey,
   testGroqKeyFailover,
   getGroqServiceDiagnostics,
-  GROQ_MODEL,
+  getConfiguredGroqModel,
+  getGroqModel,
 } from './groqService.ts';
+import {
+  getEnvironmentConfigurationStatus,
+  logAiRequestHandled,
+} from './aiModelConfig.ts';
 import {
   analyzeDocumentIntelligence,
   buildExtractedDocumentSections,
@@ -862,16 +865,17 @@ export function createApiApp() {
         });
       }
 
-      let groqProbe: { ok: boolean; provider?: string; error?: string; latencyMs: number } | null = null;
+      let groqProbe: { ok: boolean; provider?: string; model?: string; error?: string; latencyMs: number } | null = null;
       if (groqConfigured) {
         const groqStart = Date.now();
         try {
           const groqRes = await callGroqChatCompletionSequence([
             { role: 'user', content: 'Reply with the single word OK.' }
-          ], { timeoutMs: 15000 });
+          ], { task: 'probe', timeoutMs: 15000 });
           groqProbe = {
             ok: Boolean(groqRes.text),
             provider: groqRes.provider,
+            model: groqRes.modelId,
             latencyMs: Date.now() - groqStart,
           };
         } catch (err: unknown) {
@@ -1018,6 +1022,8 @@ export function createApiApp() {
         groqIndividualProbes: individualKeyProbes,
         keyFailoverTest: keyFailoverTestResult,
         groqDiagnostics: getGroqServiceDiagnostics(),
+        environmentConfig: getEnvironmentConfigurationStatus(),
+        visualGenerationStatus: getVisualGenerationStatus(),
         assessmentSecretConfigured,
         welcomeEmailConfigured: isResendConfigured(),
         supabaseConfigured,
@@ -1028,6 +1034,8 @@ export function createApiApp() {
       });
     }
 
+      const configuredGroqEnvModel = getConfiguredGroqModel();
+      const visualStatus = getVisualGenerationStatus();
       res.json({
         ok: true,
         aiConfigured,
@@ -1038,10 +1046,22 @@ export function createApiApp() {
           key2: Boolean(groqKeyConfig.key2),
           key3: Boolean(groqKeyConfig.key3),
         },
+        externalImageGenerationConfigured: visualStatus.configured,
+        allowLocalImageGen: visualStatus.allowLocalImageGen,
         welcomeEmailConfigured: isResendConfigured(),
         supabaseConfigured,
-        configuredModel: configuredEnvModel ? 'locked' : 'default',
-        activeModel: groqConfigured ? GROQ_MODEL : (resolvedState ? 'ready' : activeModel ? 'ready' : 'unavailable'),
+        configuredModel: resolvedState?.fallbackUsed
+          ? 'fallback'
+          : configuredEnvModel || configuredGroqEnvModel
+            ? 'configured'
+            : 'default',
+        activeModel: groqConfigured
+          ? getGroqModel()
+          : resolvedState
+            ? 'ready'
+            : activeModel
+              ? 'ready'
+              : 'unavailable',
       });
     } catch (err: unknown) {
       return sendSafeApiError(res, 'api.health', err);
@@ -2274,7 +2294,11 @@ export function createApiApp() {
             try {
               const ai = getGeminiClient();
               const base64Pdf = file.buffer.toString('base64');
-              const { result: pdfAiResponse } = await runWithGeminiModel(
+              const {
+                result: pdfAiResponse,
+                modelUsed: pdfModelUsed,
+                fallbackUsed: pdfModelFallback,
+              } = await runWithGeminiModel(
                 (model, signal) =>
                   ai.models.generateContent({
                     model,
@@ -2292,12 +2316,20 @@ export function createApiApp() {
                       ],
                     },
                     config: {
-                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+                      ...getModelThinkingConfig('extraction', model),
                       abortSignal: signal,
                     },
                   }),
-                { maxRetries: 1, timeoutMs: 42000 }
+                { task: 'extraction', maxRetries: 1, timeoutMs: 42000 }
               );
+              logAiRequestHandled({
+                task: 'extraction',
+                provider: 'gemini',
+                providerChannel: `${pdfModelUsed}-pdf-ocr`,
+                modelId: pdfModelUsed,
+                modelFallbackUsed: pdfModelFallback,
+                providerFallbackUsed: false,
+              });
               const candidateText = (pdfAiResponse.text ?? '').trim();
               if (/\[PDF_ENCRYPTED\]/i.test(candidateText)) {
                 return res.status(422).json({
@@ -2361,7 +2393,11 @@ export function createApiApp() {
             try {
               const ai = getGeminiClient();
               const base64Img = file.buffer.toString('base64');
-              const { result: imgAiResponse } = await runWithGeminiModel(
+              const {
+                result: imgAiResponse,
+                modelUsed: imgModelUsed,
+                fallbackUsed: imgModelFallback,
+              } = await runWithGeminiModel(
                 (model, signal) =>
                   ai.models.generateContent({
                     model,
@@ -2379,12 +2415,20 @@ export function createApiApp() {
                       ],
                     },
                     config: {
-                      ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+                      ...getModelThinkingConfig('extraction', model),
                       abortSignal: signal,
                     },
                   }),
-                { maxRetries: 1, timeoutMs: 35000 }
+                { task: 'extraction', maxRetries: 1, timeoutMs: 35000 }
               );
+              logAiRequestHandled({
+                task: 'extraction',
+                provider: 'gemini',
+                providerChannel: `${imgModelUsed}-image-ocr`,
+                modelId: imgModelUsed,
+                modelFallbackUsed: imgModelFallback,
+                providerFallbackUsed: false,
+              });
               const candidateImgText = (imgAiResponse.text ?? '').trim();
               if (
                 candidateImgText &&
@@ -2424,7 +2468,11 @@ export function createApiApp() {
           }
           const ai = getGeminiClient();
           const base64Audio = file.buffer.toString('base64');
-          const { result: transcriptResponse } = await runWithGeminiModel(
+          const {
+            result: transcriptResponse,
+            modelUsed: audioModelUsed,
+            fallbackUsed: audioModelFallback,
+          } = await runWithGeminiModel(
             (model, signal) =>
               ai.models.generateContent({
                 model,
@@ -2442,12 +2490,20 @@ export function createApiApp() {
                   ],
                 },
                 config: {
-                  ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+                  ...getModelThinkingConfig('extraction', model),
                   abortSignal: signal,
                 },
               }),
-            { maxRetries: 2, timeoutMs: 85000 }
+            { task: 'extraction', maxRetries: 2, timeoutMs: 85000 }
           );
+          logAiRequestHandled({
+            task: 'extraction',
+            provider: 'gemini',
+            providerChannel: `${audioModelUsed}-audio-transcription`,
+            modelId: audioModelUsed,
+            modelFallbackUsed: audioModelFallback,
+            providerFallbackUsed: false,
+          });
           extractedText = (transcriptResponse.text ?? '').trim();
           extractionMethod = 'audio-transcription';
 
@@ -3046,6 +3102,7 @@ export function createApiApp() {
         const chatUserPrompt = `${textPrompt}\n\nRespond with a valid JSON object containing "suggestedTitle", "subjectArea", and "reply".`;
 
         let resAI = await generateStructuredAiOrVisionJson({
+          task: 'chatbot',
           parts,
           systemInstruction,
           jsonSystemInstruction: chatSystemInstruction,
@@ -3084,6 +3141,7 @@ export function createApiApp() {
         });
         if (!reply || !isConversationalReplyComplete(reply)) {
           const retryAI = await generateStructuredAiOrVisionJson({
+            task: 'chatbot',
             parts,
             systemInstruction,
             jsonSystemInstruction: chatSystemInstruction,
@@ -3170,6 +3228,7 @@ export function createApiApp() {
       }
 
       let resAI = await generatePlainAiOrVisionText({
+        task: 'chatbot',
         parts,
         systemInstruction,
         textPrompt,
@@ -3183,6 +3242,7 @@ export function createApiApp() {
       });
       if (!reply || !isConversationalReplyComplete(reply)) {
         const retryAI = await generatePlainAiOrVisionText({
+          task: 'chatbot',
           parts,
           systemInstruction,
           textPrompt: `${textPrompt}\n\nIMPORTANT: Provide a complete, finished response without stopping mid-sentence or leaving any block unclosed.`,
@@ -3248,6 +3308,7 @@ export function createApiApp() {
       req,
       res,
       operationName: 'ai.chat.stream',
+      task: 'chatbot',
       prepare: async () => {
         const { parts, systemInstruction, needsTitle, rag } = await buildAiChatParts(
           req.body || {},
@@ -3348,6 +3409,7 @@ export function createApiApp() {
       const maxTokens = rag.useStructuredLessonPlan ? 3200 : 2500;
 
       let resAI = await generateStructuredAiOrVisionJson({
+        task: 'tutor',
         parts,
         systemInstruction,
         jsonSystemInstruction: tutorSystemInstruction,
@@ -3398,6 +3460,7 @@ export function createApiApp() {
       });
       if (!reply || !isConversationalReplyComplete(reply)) {
         const retryAI = await generateStructuredAiOrVisionJson({
+          task: 'tutor',
           parts,
           systemInstruction,
           jsonSystemInstruction: tutorSystemInstruction,
@@ -3513,6 +3576,7 @@ export function createApiApp() {
       req,
       res,
       operationName: 'ai.tutor.stream',
+      task: 'tutor',
       prepare: async () => {
         const { parts, systemInstruction, currentTopic, rag } = await buildAiTutorParts(
           req.body || {},
@@ -3696,10 +3760,12 @@ export function createApiApp() {
         res.setHeader('Cache-Control', 'no-store');
         return res.status(503).json({
           configured: false,
+          hfTokenAvailable: status.hfTokenAvailable,
+          allowLocalImageGen: status.allowLocalImageGen,
           code: 'visual_provider_unconfigured',
           error:
             status.reason ||
-            'On-demand realistic AI image generation is not configured on this server.',
+            'Optional external realistic image generation is disabled because no external image provider credentials are configured.',
         });
       }
 

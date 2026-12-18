@@ -1,15 +1,23 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import {
+  type AiTaskType,
+  DEFAULT_GEMINI_MODEL,
+  getRequestedGeminiThinkingLevel,
+  markGeminiModelThinkingUnsupportedRuntime,
+  resolveGeminiModelSelection,
+  resolveGeminiThinkingForModel,
+} from './aiModelConfig.ts';
 
 /**
- * Single source of truth for Brainstine's authorized AI model.
- * Locked permanently to Gemini 3.1 Flash-Lite for verified free-tier reliability.
- * Automatic switching to alternate, newer, or paid models is strictly disabled.
+ * Gemini model resolution & execution utilities.
+ * Default primary: 'gemini-3.1-flash-lite'.
+ * Optional fallback via GEMINI_FALLBACK_MODEL only when explicitly configured with a supported model ID.
+ * Env overrides via GEMINI_MODEL / GEMINI_FALLBACK_MODEL (and optional per-task GEMINI_MODEL_<TASK>)
+ * are validated with safe automatic handling when missing, invalid, or unsupported.
  */
-export const AUTHORIZED_GEMINI_MODEL = 'gemini-3.1-flash-lite' as const;
-export const DEFAULT_GEMINI_MODEL = AUTHORIZED_GEMINI_MODEL;
+export { DEFAULT_GEMINI_MODEL };
+export const AUTHORIZED_GEMINI_MODEL = DEFAULT_GEMINI_MODEL;
 export const MODEL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-let hasWarnedUnauthorizedEnvModel = false;
 
 export class AiInvalidResponseError extends Error {
   status = 502;
@@ -47,40 +55,69 @@ export interface ModelProbeResult {
 export interface ResolvedModelState {
   activeModel: string;
   configuredModel: string | null;
-  fallbackUsed: false;
+  fallbackUsed: boolean;
   reason: string | null;
   checkedAt: number;
 }
 
 let resolvedGeminiModelCache: ResolvedModelState | null = null;
 
-export function getConfiguredGeminiModel(): string | null {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  return configured || null;
+export function getConfiguredGeminiModel(task: AiTaskType = 'default'): string | null {
+  return resolveGeminiModelSelection(task).configuredModel;
 }
 
-export function getGeminiModel(): string {
-  const configured = getConfiguredGeminiModel();
-  if (configured && configured !== AUTHORIZED_GEMINI_MODEL && !hasWarnedUnauthorizedEnvModel) {
-    hasWarnedUnauthorizedEnvModel = true;
-    console.warn(
-      `[Gemini Policy] Ignoring GEMINI_MODEL="${configured}". Brainstine is permanently configured to use "${AUTHORIZED_GEMINI_MODEL}" only.`
-    );
+export function getGeminiModel(task: AiTaskType = 'default'): string {
+  const selection = resolveGeminiModelSelection(task);
+  if (
+    resolvedGeminiModelCache &&
+    Date.now() - resolvedGeminiModelCache.checkedAt < MODEL_CACHE_TTL_MS &&
+    resolvedGeminiModelCache.configuredModel === selection.configuredModel &&
+    resolvedGeminiModelCache.fallbackUsed
+  ) {
+    return resolvedGeminiModelCache.activeModel;
   }
-  return AUTHORIZED_GEMINI_MODEL;
+  return selection.activeModel;
+}
+
+export function getGeminiFallbackModel(task: AiTaskType = 'default'): string | null {
+  return resolveGeminiModelSelection(task).fallbackModel;
+}
+
+export function resolveGeminiThinkingConfigForTask(
+  task: AiTaskType = 'default',
+  modelId?: string,
+  explicitLevel?: ThinkingLevel
+) {
+  const targetModel = modelId || getGeminiModel(task);
+  const requested = getRequestedGeminiThinkingLevel(task, explicitLevel);
+  return resolveGeminiThinkingForModel(targetModel, requested);
+}
+
+function isThinkingLevelEnum(value: unknown): value is ThinkingLevel {
+  return typeof value === 'string' && Object.values(ThinkingLevel).includes(value as ThinkingLevel);
 }
 
 export function getModelThinkingConfig(
-  level: ThinkingLevel = ThinkingLevel.MINIMAL
-): { thinkingConfig: { thinkingLevel: ThinkingLevel } } {
-  return { thinkingConfig: { thinkingLevel: level } };
+  levelOrTask: ThinkingLevel | AiTaskType = ThinkingLevel.LOW,
+  modelId?: string,
+  explicitLevel?: ThinkingLevel
+): { thinkingConfig?: { thinkingLevel: ThinkingLevel } } {
+  const resolution = isThinkingLevelEnum(levelOrTask)
+    ? resolveGeminiThinkingForModel(modelId || getGeminiModel(), levelOrTask)
+    : resolveGeminiThinkingConfigForTask(levelOrTask, modelId, explicitLevel);
+
+  return resolution.thinkingConfig ? { thinkingConfig: resolution.thinkingConfig } : {};
 }
 
 export function getResolvedModelState(): ResolvedModelState | null {
-  if (
-    resolvedGeminiModelCache &&
-    Date.now() - resolvedGeminiModelCache.checkedAt >= MODEL_CACHE_TTL_MS
-  ) {
+  if (!resolvedGeminiModelCache) {
+    return null;
+  }
+  if (Date.now() - resolvedGeminiModelCache.checkedAt >= MODEL_CACHE_TTL_MS) {
+    return null;
+  }
+  const currentConfigured = resolveGeminiModelSelection('default').configuredModel;
+  if (resolvedGeminiModelCache.configuredModel !== currentConfigured) {
     return null;
   }
   return resolvedGeminiModelCache;
@@ -249,6 +286,31 @@ export function isUnsupportedModelError(err: unknown): boolean {
   );
 }
 
+export function isUnsupportedThinkingError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  const status = (err as { status?: number })?.status;
+  const isBadArg =
+    status === 400 ||
+    raw.includes('INVALID_ARGUMENT') ||
+    raw.includes('"code":400');
+  if (!isBadArg && !lower.includes('thinking')) {
+    return false;
+  }
+  return (
+    lower.includes('thinking_level') ||
+    lower.includes('thinkinglevel') ||
+    lower.includes('thinking_config') ||
+    lower.includes('thinkingconfig') ||
+    lower.includes('thinking_budget') ||
+    lower.includes('thinkingbudget') ||
+    (lower.includes('thinking') &&
+      (lower.includes('not supported') ||
+        lower.includes('unsupported') ||
+        lower.includes('invalid')))
+  );
+}
+
 export function formatGeminiError(err: unknown): { status: number; message: string } {
   if (err instanceof AiConfigurationError) {
     return {
@@ -388,6 +450,7 @@ export interface RetryOptions {
   maxTotalElapsedMs?: number;
   timeoutMs?: number;
   externalSignal?: AbortSignal;
+  modelId?: string;
 }
 
 export async function withRetry<T>(
@@ -456,7 +519,7 @@ export async function withRetry<T>(
       const quotaInfo = inspectGeminiQuotaError(err);
       if (quotaInfo.isQuotaError) {
         console.warn('[Gemini 429 diagnostic]', {
-          model: AUTHORIZED_GEMINI_MODEL,
+          model: opts.modelId ?? getGeminiModel(),
           quotaScope: quotaInfo.quotaScope,
           quotaMetric: quotaInfo.quotaMetric,
           quotaId: quotaInfo.quotaId,
@@ -478,7 +541,7 @@ export async function withRetry<T>(
         continue;
       }
 
-      if (isInvalidApiKeyError(err) || isUnsupportedModelError(err)) {
+      if (isInvalidApiKeyError(err) || isUnsupportedModelError(err) || isUnsupportedThinkingError(err)) {
         throw err;
       }
 
@@ -505,23 +568,105 @@ export async function withRetry<T>(
   throw lastError;
 }
 
+export interface GeminiRunOptions extends RetryOptions {
+  task?: AiTaskType;
+  fallbackModelId?: string;
+}
+
+function isSafetyOrContentBlockedError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return status === 422 || lower.includes('safety') || lower.includes('blocked');
+}
+
 /**
- * Executes an AI operation strictly on Gemini 3.1 Flash-Lite (`gemini-3.1-flash-lite`).
- * Same-model transient retry only — never switches to another model.
+ * Executes an AI operation within the Gemini provider layer.
+ * Handles runtime thinkingConfig omission AND Gemini model fallback
+ * (primaryModel -> configured fallbackModel) separately from cross-provider fallback.
  */
 export async function runWithGeminiModel<T>(
   operation: (modelId: string, signal?: AbortSignal) => Promise<T>,
-  options: RetryOptions = {}
-): Promise<{ result: T; modelUsed: string }> {
-  const modelId = getGeminiModel();
-  const result = await withRetry((signal) => operation(modelId, signal), {
-    maxRetries: options.maxRetries ?? 2,
-    baseDelayMs: options.baseDelayMs,
-    maxTotalElapsedMs: options.maxTotalElapsedMs,
-    timeoutMs: options.timeoutMs,
-    externalSignal: options.externalSignal,
-  });
-  return { result, modelUsed: modelId };
+  options: GeminiRunOptions = {}
+): Promise<{ result: T; modelUsed: string; fallbackUsed: boolean; fallbackReason: string | null }> {
+  const task = options.task ?? 'default';
+  const selection = resolveGeminiModelSelection(task);
+  const primaryModel = getGeminiModel(task);
+  const fallbackModel = options.fallbackModelId ?? selection.fallbackModel;
+
+  const invokeModel = async (targetModel: string, maxRetriesOverride?: number): Promise<T> => {
+    const retries = maxRetriesOverride ?? options.maxRetries ?? 2;
+    try {
+      return await withRetry((signal) => operation(targetModel, signal), {
+        maxRetries: retries,
+        baseDelayMs: options.baseDelayMs,
+        maxTotalElapsedMs: options.maxTotalElapsedMs,
+        timeoutMs: options.timeoutMs,
+        externalSignal: options.externalSignal,
+        modelId: targetModel,
+      });
+    } catch (err: unknown) {
+      if (isUnsupportedThinkingError(err)) {
+        const readable = extractReadableApiError(err instanceof Error ? err.message : String(err));
+        markGeminiModelThinkingUnsupportedRuntime(targetModel, readable);
+        return await withRetry((signal) => operation(targetModel, signal), {
+          maxRetries: Math.min(1, retries),
+          baseDelayMs: options.baseDelayMs,
+          maxTotalElapsedMs: options.maxTotalElapsedMs,
+          timeoutMs: options.timeoutMs,
+          externalSignal: options.externalSignal,
+          modelId: targetModel,
+        });
+      }
+      throw err;
+    }
+  };
+
+  try {
+    const result = await invokeModel(primaryModel);
+    const activeCache = getResolvedModelState();
+    const cachedFallback = Boolean(activeCache?.fallbackUsed && activeCache.activeModel === primaryModel);
+    return {
+      result,
+      modelUsed: primaryModel,
+      fallbackUsed: selection.usedDefaultFallback || cachedFallback,
+      fallbackReason: selection.validationNote ?? (cachedFallback ? activeCache?.reason ?? null : null),
+    };
+  } catch (err: unknown) {
+    const aborted = Boolean(options.externalSignal?.aborted);
+    if (
+      fallbackModel &&
+      fallbackModel !== primaryModel &&
+      !aborted &&
+      !isInvalidApiKeyError(err) &&
+      !isSafetyOrContentBlockedError(err)
+    ) {
+      const permanentUnsupported = isUnsupportedModelError(err);
+      const readable = extractReadableApiError(err instanceof Error ? err.message : String(err));
+      const fallbackReason = `Gemini model "${primaryModel}" failed (${readable.slice(0, 120)}); falling back to "${fallbackModel}".`;
+      console.warn(`[Gemini Model Fallback] ${fallbackReason}`);
+
+      if (permanentUnsupported) {
+        resolvedGeminiModelCache = {
+          activeModel: fallbackModel,
+          configuredModel: selection.configuredModel,
+          fallbackUsed: true,
+          reason: fallbackReason,
+          checkedAt: Date.now(),
+        };
+      }
+
+      const fallbackRetries = Math.min(1, options.maxRetries ?? 1);
+      const result = await invokeModel(fallbackModel, fallbackRetries);
+      return {
+        result,
+        modelUsed: fallbackModel,
+        fallbackUsed: true,
+        fallbackReason,
+      };
+    }
+    throw err;
+  }
 }
 
 export function parseAiJsonResponse<T>(rawText: string | undefined, contextLabel: string): T {
@@ -562,7 +707,7 @@ export function parseAiJsonResponse<T>(rawText: string | undefined, contextLabel
 
 export async function probeSingleModelQuick(
   ai: GoogleGenAI,
-  modelId: string = AUTHORIZED_GEMINI_MODEL,
+  modelId: string = getGeminiModel('probe'),
   timeoutMs = 20000
 ): Promise<ModelProbeResult> {
   const start = Date.now();
@@ -579,7 +724,7 @@ export async function probeSingleModelQuick(
           model: modelId,
           contents: 'Reply with: OK',
           config: {
-            ...getModelThinkingConfig(ThinkingLevel.MINIMAL),
+            ...getModelThinkingConfig('probe', modelId),
             abortSignal: ac.signal,
           },
         });
@@ -588,6 +733,13 @@ export async function probeSingleModelQuick(
           latencyMs: Date.now() - start,
         };
       } catch (err: unknown) {
+        if (attempt === 0 && isUnsupportedThinkingError(err)) {
+          markGeminiModelThinkingUnsupportedRuntime(
+            modelId,
+            extractReadableApiError(err instanceof Error ? err.message : String(err))
+          );
+          continue;
+        }
         const quota = inspectGeminiQuotaError(err);
         const canRetry =
           attempt === 0 &&
@@ -626,25 +778,24 @@ export async function probeSingleModelQuick(
   }
 }
 
-export async function ensureResolvedGeminiModel(forceRefresh = false): Promise<string> {
-  const configured = getConfiguredGeminiModel();
-  const model = getGeminiModel();
-  const note =
-    configured && configured !== AUTHORIZED_GEMINI_MODEL
-      ? `Ignored GEMINI_MODEL="${configured}"; permanently locked to "${AUTHORIZED_GEMINI_MODEL}".`
-      : null;
+export async function ensureResolvedGeminiModel(
+  forceRefresh = false,
+  task: AiTaskType = 'default'
+): Promise<string> {
+  const selection = resolveGeminiModelSelection(task);
+  const existing = getResolvedModelState();
 
-  if (!forceRefresh && resolvedGeminiModelCache) {
-    return resolvedGeminiModelCache.activeModel;
+  if (!forceRefresh && existing && existing.configuredModel === selection.configuredModel) {
+    return existing.activeModel;
   }
 
   resolvedGeminiModelCache = {
-    activeModel: model,
-    configuredModel: configured,
-    fallbackUsed: false,
-    reason: note,
+    activeModel: selection.activeModel,
+    configuredModel: selection.configuredModel,
+    fallbackUsed: selection.usedDefaultFallback,
+    reason: selection.validationNote,
     checkedAt: Date.now(),
   };
 
-  return model;
+  return selection.activeModel;
 }
